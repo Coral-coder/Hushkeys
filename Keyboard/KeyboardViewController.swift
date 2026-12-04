@@ -116,6 +116,7 @@ final class KeyboardModel: ObservableObject {
                 try await local.start()
             } catch {
                 // Model not downloaded yet, or iOS refused the mic here: let the app do it.
+                await local.cancel()
                 listeningLocally = false
                 startThroughApp()
             }
