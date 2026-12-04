@@ -1,0 +1,19 @@
+import SwiftUI
+
+@main
+struct HushkeysApp: App {
+    @StateObject private var session = DictationSession()
+
+    var body: some Scene {
+        WindowGroup {
+            ContentView()
+                .environmentObject(session)
+                .task { await session.prepareModel() }
+                .onOpenURL { url in
+                    // hushkeys://start comes from the keyboard's mic button when no session is alive.
+                    guard url.scheme == Bridge.urlScheme, url.host == "start" else { return }
+                    Task { await session.startFromKeyboard() }
+                }
+        }
+    }
+}

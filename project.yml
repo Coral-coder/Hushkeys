@@ -1,0 +1,65 @@
+# XcodeGen spec. Run `xcodegen` to make Hushkeys.xcodeproj (your TestFlight workflow does this too).
+name: Hushkeys
+options:
+  bundleIdPrefix: com.coralcoder
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.10"
+packages:
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio.git
+    from: "0.12.4"
+targets:
+  Hushkeys:
+    type: application
+    platform: iOS
+    sources: [App, Shared]
+    dependencies:
+      - target: HushkeysKeyboard
+      - package: FluidAudio
+        product: FluidAudio
+    entitlements:
+      path: App/Hushkeys.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.coralcoder.hushkeys]
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Hushkeys
+        UILaunchScreen: {}
+        NSMicrophoneUsageDescription: Hushkeys listens while you dictate so it can type what you say.
+        UIBackgroundModes: [audio]
+        CFBundleURLTypes:
+          - CFBundleURLName: com.coralcoder.hushkeys
+            CFBundleURLSchemes: [hushkeys]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.coralcoder.hushkeys
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  HushkeysKeyboard:
+    type: app-extension
+    platform: iOS
+    sources: [Keyboard, Shared]
+    entitlements:
+      path: Keyboard/HushkeysKeyboard.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.coralcoder.hushkeys]
+    info:
+      path: Keyboard/Info.plist
+      properties:
+        CFBundleDisplayName: Hushkeys
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: en-US
+            RequestsOpenAccess: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.coralcoder.hushkeys.keyboard
