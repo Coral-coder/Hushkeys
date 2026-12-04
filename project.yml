@@ -1,7 +1,7 @@
 # XcodeGen spec. Run `xcodegen` to make Hushkeys.xcodeproj (your TestFlight workflow does this too).
 name: Hushkeys
 options:
-  bundleIdPrefix: com.coralcoder
+  bundleIdPrefix: com.lightwave
   deploymentTarget:
     iOS: "26.0"
 settings:
@@ -25,7 +25,7 @@ targets:
     entitlements:
       path: App/Hushkeys.entitlements
       properties:
-        com.apple.security.application-groups: [group.com.coralcoder.hushkeys]
+        com.apple.security.application-groups: [group.com.lightwave.hush]
     info:
       path: App/Info.plist
       properties:
@@ -34,11 +34,11 @@ targets:
         NSMicrophoneUsageDescription: Hushkeys listens while you dictate so it can type what you say.
         UIBackgroundModes: [audio]
         CFBundleURLTypes:
-          - CFBundleURLName: com.coralcoder.hushkeys
+          - CFBundleURLName: com.lightwave.hush
             CFBundleURLSchemes: [hushkeys]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.coralcoder.hushkeys
+        PRODUCT_BUNDLE_IDENTIFIER: com.lightwave.hush
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   HushkeysKeyboard:
     type: app-extension
@@ -47,7 +47,7 @@ targets:
     entitlements:
       path: Keyboard/HushkeysKeyboard.entitlements
       properties:
-        com.apple.security.application-groups: [group.com.coralcoder.hushkeys]
+        com.apple.security.application-groups: [group.com.lightwave.hush]
     info:
       path: Keyboard/Info.plist
       properties:
@@ -63,4 +63,4 @@ targets:
             RequestsOpenAccess: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.coralcoder.hushkeys.keyboard
+        PRODUCT_BUNDLE_IDENTIFIER: com.lightwave.hush.keyboard

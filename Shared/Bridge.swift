@@ -4,15 +4,15 @@ import Foundation
 /// can't, the app listens instead (with Parakeet) and the keyboard drives it through Darwin notifications,
 /// reading the text back from the App Group container.
 enum Bridge {
-    static let appGroup = "group.com.coralcoder.hushkeys"
+    static let appGroup = "group.com.lightwave.hush"
     static let urlScheme = "hushkeys"
 
     enum Signal: String {
-        case start = "com.coralcoder.hushkeys.start"   // keyboard -> app: start listening
-        case stop = "com.coralcoder.hushkeys.stop"     // keyboard -> app: stop and transcribe
-        case cancel = "com.coralcoder.hushkeys.cancel" // keyboard -> app: drop this take
-        case text = "com.coralcoder.hushkeys.text"     // app -> keyboard: transcript is ready
-        case state = "com.coralcoder.hushkeys.state"   // app -> keyboard: listening/working changed
+        case start = "com.lightwave.hush.start"   // keyboard -> app: start listening
+        case stop = "com.lightwave.hush.stop"     // keyboard -> app: stop and transcribe
+        case cancel = "com.lightwave.hush.cancel" // keyboard -> app: drop this take
+        case text = "com.lightwave.hush.text"     // app -> keyboard: transcript is ready
+        case state = "com.lightwave.hush.state"   // app -> keyboard: listening/working changed
     }
 
     enum Phase: String { case idle, listening, transcribing }

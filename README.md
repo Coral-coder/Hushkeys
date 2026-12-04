@@ -22,7 +22,7 @@ as you speak. Tap **Done** and the text is typed in.
 refuses the mic inside the keyboard, **Talk** opens the Hushkeys app instead (Apple DTS's suggested way).
 The app listens with NVIDIA **Parakeet TDT 0.6B v3** through
 [FluidAudio](https://github.com/FluidInference/FluidAudio). Swipe back, tap **Done**, and the text comes
-back through the App Group `group.com.coralcoder.hushkeys`. That session stays open for 5 minutes, so
+back through the App Group `group.com.lightwave.hush`. That session stays open for 5 minutes, so
 later dictations skip the app switch.
 
 ## Layout
@@ -42,7 +42,7 @@ xcodegen
 open Hushkeys.xcodeproj
 ```
 
-Bundle IDs are `com.coralcoder.hushkeys` and `com.coralcoder.hushkeys.keyboard`; change them in
+Bundle IDs are `com.lightwave.hush` and `com.lightwave.hush.keyboard`; change them in
 `project.yml` if you use a different prefix. The App Group must be registered for both IDs.
 
 Pushes to `main` build with the TestFlight workflow from Dev_deploy_setup once **Set up app repo**
