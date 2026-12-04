@@ -43,9 +43,7 @@ open Hushkeys.xcodeproj
 ```
 
 Bundle IDs are `com.lightwave.hush` and `com.lightwave.hush.keyboard`; change them in
-`project.yml` if you use a different prefix. The App Group is switched off in `project.yml` for now:
-register `group.com.lightwave.hush` in the Apple Developer portal, assign it to both IDs, then
-restore the two `entitlements` blocks noted there. Until then the app fallback can't hand text back.
+`project.yml` if you use a different prefix. The App Group must be registered for both IDs.
 
 Pushes to `main` build with the TestFlight workflow from Dev_deploy_setup once **Set up app repo**
 has run for this repo. Secrets stay in GitHub Actions secrets, never in this repo.

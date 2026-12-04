@@ -28,13 +28,10 @@ targets:
       - target: HushkeysKeyboard
       - package: FluidAudio
         product: FluidAudio
-    # App Group group.com.lightwave.hush is off until it's registered in the Apple Developer portal
-    # and assigned to both bundle IDs (the API key can't do that). Without it the keyboard's own
-    # dictation works; the app fallback can't hand text back. To turn it on, restore:
-    #   entitlements:
-    #     path: App/Hushkeys.entitlements
-    #     properties:
-    #       com.apple.security.application-groups: [group.com.lightwave.hush]
+    entitlements:
+      path: App/Hushkeys.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.lightwave.hush]
     info:
       path: App/Info.plist
       properties:
@@ -53,13 +50,10 @@ targets:
     type: app-extension
     platform: iOS
     sources: [Keyboard, Shared]
-    # App Group group.com.lightwave.hush is off until it's registered in the Apple Developer portal
-    # and assigned to both bundle IDs (the API key can't do that). Without it the keyboard's own
-    # dictation works; the app fallback can't hand text back. To turn it on, restore:
-    #   entitlements:
-    #     path: Keyboard/HushkeysKeyboard.entitlements
-    #     properties:
-    #       com.apple.security.application-groups: [group.com.lightwave.hush]
+    entitlements:
+      path: Keyboard/HushkeysKeyboard.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.lightwave.hush]
     info:
       path: Keyboard/Info.plist
       properties:
