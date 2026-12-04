@@ -193,7 +193,7 @@ def eye(cx, cy, flip, colors, gx, gy, pupil, idn, open_=1.0, lid=0):
     <path d="M{inner + s_*16} {cy+16} C{inner + s_*40} {cy+bot+6} {outer - s_*40} {cy+bot+4} {outer - s_*10} {cy}" fill="none" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="2"/>'''
 
 BLUE = ("#D8F3FF", "#7CC9F2", "#2C6FA6")
-BROWN = ("#E9B36A", "#A8632A", "#4A2810")
+BROWN = ("#EAF2A4", "#6DC262", "#2A6C36")  # green eye
 face = render(svg(f'<g transform="{HX}">'
     # blue eye looks up and out, brown eye looks at you: gentle wall-eye derp
     + eye(400, 494, False, BLUE, -16, -12, 13, 1, 1.18)
