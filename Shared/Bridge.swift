@@ -1,8 +1,8 @@
 import Foundation
 
-/// What the app and the keyboard share. The app does the listening and runs the speech model; the keyboard
-/// asks for it through Darwin notifications and reads the text back from the App Group container.
-/// Apple documents keyboards as having no microphone, and a keyboard is too small to hold the model.
+/// The fallback path. Normally the keyboard records and transcribes by itself (InKeyboardDictation). When it
+/// can't, the app listens instead (with Parakeet) and the keyboard drives it through Darwin notifications,
+/// reading the text back from the App Group container.
 enum Bridge {
     static let appGroup = "group.com.coralcoder.hushkeys"
     static let urlScheme = "hushkeys"

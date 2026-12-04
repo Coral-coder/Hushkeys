@@ -48,6 +48,7 @@ struct KeyboardView: View {
             .foregroundStyle(.white)
         }
         .disabled(!model.hasFullAccess)
+        .lineLimit(1)
         .accessibilityLabel(micLabel)
     }
 
@@ -64,7 +65,7 @@ struct KeyboardView: View {
         switch model.mic {
         case .idle: return "Talk"
         case .waitingForApp: return "Swipe back, then tap"
-        case .listening: return "Done"
+        case .listening: return model.liveText.isEmpty ? "Done" : String(model.liveText.suffix(28))
         case .transcribing: return "Typing it…"
         }
     }

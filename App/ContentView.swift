@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var session: DictationSession
+    @EnvironmentObject private var setup: KeyboardSetup
 
     var body: some View {
         NavigationStack {
@@ -13,8 +14,12 @@ struct ContentView: View {
                             .font(.headline)
                     }
                 }
-                Section("Status") {
-                    LabeledContent("Speech model", value: session.modelReady ? "Ready (Parakeet)" : "Downloading…")
+                Section("Keyboard dictation") {
+                    LabeledContent("Microphone", value: setup.micAllowed ? "Allowed" : "Not allowed")
+                    LabeledContent("Speech model", value: setup.modelStatus)
+                }
+                Section("Fallback: dictating through this app") {
+                    LabeledContent("Parakeet model", value: session.modelReady ? "Ready" : "Downloading…")
                     LabeledContent("Session", value: session.alive ? "On" : "Off")
                     LabeledContent("Now", value: session.phase.rawValue.capitalized)
                     Button(session.alive ? "End session" : "Start session") {

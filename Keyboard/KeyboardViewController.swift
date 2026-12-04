@@ -37,6 +37,11 @@ final class KeyboardViewController: UIInputViewController {
         listener.on(.state) { [weak self] in self?.model.syncPhase() }
     }
 
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        model.stopIfListening()
+    }
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         model.showsGlobe = needsInputModeSwitchKey
@@ -50,7 +55,7 @@ final class KeyboardViewController: UIInputViewController {
         view.setNeedsLayout()
     }
 
-    /// Apple DTS's suggested way for a keyboard to open its containing app (needs Full Access on iOS 26).
+    /// Fallback only. Apple DTS's suggested way for a keyboard to open its containing app (needs Full Access on iOS 26).
     private func openContainingApp(_ url: URL) {
         var responder: UIResponder? = self
         while let current = responder {
@@ -66,6 +71,12 @@ final class KeyboardViewController: UIInputViewController {
 @MainActor
 final class KeyboardModel: ObservableObject {
     enum MicState { case idle, waitingForApp, listening, transcribing }
+
+    /// Dictation runs in the keyboard when it can (Full Access, mic allowed, speech model installed);
+    /// otherwise it falls back to opening the Hushkeys app to listen.
+    private let local = InKeyboardDictation()
+    private var listeningLocally = false
+    @Published var liveText = ""
 
     @Published var expanded = false { didSet { onResize?() } }
     @Published var shifted = false
@@ -83,22 +94,64 @@ final class KeyboardModel: ObservableObject {
     func micTapped() {
         switch mic {
         case .idle, .waitingForApp:
-            if Bridge.sessionAlive {
-                Bridge.post(.start)
-                mic = .listening
-            } else if let url = URL(string: "\(Bridge.urlScheme)://start") {
-                mic = .waitingForApp
-                openApp(url)
+            if hasFullAccess && InKeyboardDictation.micGranted {
+                startLocal()
+            } else {
+                startThroughApp()
             }
         case .listening:
-            Bridge.post(.stop)
-            mic = .transcribing
+            if listeningLocally { stopLocal() } else { Bridge.post(.stop); mic = .transcribing }
         case .transcribing:
             break
         }
     }
 
+    private func startLocal() {
+        liveText = ""
+        local.onLiveText = { [weak self] text in self?.liveText = text }
+        mic = .listening
+        listeningLocally = true
+        Task {
+            do {
+                try await local.start()
+            } catch {
+                // Model not downloaded yet, or iOS refused the mic here: let the app do it.
+                listeningLocally = false
+                startThroughApp()
+            }
+        }
+    }
+
+    private func stopLocal() {
+        mic = .transcribing
+        Task {
+            let text = await local.stop()
+            listeningLocally = false
+            liveText = ""
+            insert(text)
+            mic = .idle
+        }
+    }
+
+    private func startThroughApp() {
+        if Bridge.sessionAlive {
+            Bridge.post(.start)
+            mic = .listening
+        } else if let url = URL(string: "\(Bridge.urlScheme)://start") {
+            mic = .waitingForApp
+            openApp(url)
+        }
+    }
+
+    func stopIfListening() {
+        guard listeningLocally else { return }
+        listeningLocally = false
+        mic = .idle
+        Task { await local.cancel() }
+    }
+
     func syncPhase() {
+        guard !listeningLocally else { return }
         guard Bridge.sessionAlive else { if mic != .waitingForApp { mic = .idle }; return }
         switch Bridge.phase {
         case .idle: mic = .idle
@@ -108,11 +161,16 @@ final class KeyboardModel: ObservableObject {
     }
 
     func insertPendingTranscript() {
-        guard let text = Bridge.takeTranscript(), let proxy = proxy() else { return }
+        guard let text = Bridge.takeTranscript() else { return }
+        insert(text)
+        mic = .idle
+    }
+
+    private func insert(_ text: String) {
+        guard !text.isEmpty, let proxy = proxy() else { return }
         let before = proxy.documentContextBeforeInput ?? ""
         let needsSpace = !(before.isEmpty || before.last?.isWhitespace == true)
         proxy.insertText((needsSpace ? " " : "") + text)
-        mic = .idle
     }
 
     func type(_ key: String) {

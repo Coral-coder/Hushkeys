@@ -3,7 +3,7 @@ name: Hushkeys
 options:
   bundleIdPrefix: com.coralcoder
   deploymentTarget:
-    iOS: "17.0"
+    iOS: "26.0"
 settings:
   base:
     MARKETING_VERSION: "0.1.0"
@@ -52,6 +52,7 @@ targets:
       path: Keyboard/Info.plist
       properties:
         CFBundleDisplayName: Hushkeys
+        NSMicrophoneUsageDescription: Hushkeys listens while you dictate so it can type what you say.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController
