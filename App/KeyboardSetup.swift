@@ -19,7 +19,7 @@ final class KeyboardSetup: ObservableObject {
             modelStatus = "Your language isn't supported for keyboard dictation"
             return
         }
-        let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveLiveTranscription)
+        let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
         do {
             if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
                 modelStatus = "Downloading…"

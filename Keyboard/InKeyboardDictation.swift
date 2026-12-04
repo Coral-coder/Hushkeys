@@ -29,7 +29,7 @@ final class InKeyboardDictation {
             throw Failure.modelNotInstalled
         }
 
-        let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveLiveTranscription)
+        let transcriber = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
         let analyzer = SpeechAnalyzer(modules: [transcriber])
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
             throw Failure.noAudioFormat
