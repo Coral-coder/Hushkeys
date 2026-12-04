@@ -18,7 +18,8 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    # Intel runner: GitHub's Apple-silicon Mac runners were out of capacity (Dec 2026); this image has Xcode 26.3.
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
