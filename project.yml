@@ -13,6 +13,12 @@ packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
     from: "0.12.4"
+schemes:
+  Hushkeys:
+    build:
+      targets:
+        Hushkeys: all
+        HushkeysKeyboard: all
 targets:
   Hushkeys:
     type: application
