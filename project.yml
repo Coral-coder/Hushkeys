@@ -12,7 +12,7 @@ settings:
 packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
-    from: "0.12.4"
+    exactVersion: "0.18.5"
 schemes:
   Hushkeys:
     build:

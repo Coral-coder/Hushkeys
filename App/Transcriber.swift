@@ -1,4 +1,5 @@
 import FluidAudio
+import Foundation
 
 /// On-device speech to text with NVIDIA Parakeet TDT (Core ML, through FluidAudio).
 /// The model downloads once on first launch, then runs offline.
@@ -18,7 +19,9 @@ actor Transcriber {
     func transcribe(_ samples: [Float]) async throws -> String {
         try await prepare()
         guard let manager else { return "" }
-        let result = try await manager.transcribe(samples)
+        // Each take is independent, so it starts from a fresh decoder state.
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let result = try await manager.transcribe(samples, decoderState: &state)
         return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
