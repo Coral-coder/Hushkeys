@@ -23,8 +23,15 @@ final class DictationSession: ObservableObject {
     private let engine = AVAudioEngine()
     private let capture = SampleCapture()
     private let transcriber = Transcriber()
-    /// Apple's live transcriber runs beside Parakeet so the keyboard can type your words as you speak;
-    /// Parakeet's transcript replaces them when you finish.
+    /// Streaming Parakeet types your words as you speak; the full Parakeet model's transcript replaces
+    /// them when you finish. Apple's live transcriber stands in only until the streaming model is ready,
+    /// or for a language it doesn't cover.
+    private let parakeetLive = ParakeetStream()
+    private var parakeetLiveReady = false
+    private var parakeetLiveLoading = false
+    private var usingParakeetLive = false
+    private var streamFeed: AsyncStream<[Float]>.Continuation?
+    private var streamTask: Task<Void, Never>?
     private let live = LiveTranscriber()
     private let liveSlot = FeederSlot()
     private var liveStart: Task<Void, Never>?
@@ -51,7 +58,23 @@ final class DictationSession: ObservableObject {
 
     func prepareModel() async {
         do { try await transcriber.prepare(); modelReady = true }
-        catch { errorText = "Couldn't load the speech model: \(error.localizedDescription)" }
+        catch { errorText = "Couldn't load the speech model: \(error.localizedDescription)"; return }
+        await prepareLiveModel()
+    }
+
+    /// The streaming model is English only, so other languages keep Apple's live words.
+    private func prepareLiveModel() async {
+        guard !parakeetLiveReady, !parakeetLiveLoading,
+              Locale.current.language.languageCode?.identifier == "en" else { return }
+        parakeetLiveLoading = true
+        defer { parakeetLiveLoading = false }
+        do {
+            // Keeps the order the model produced them in, on the way to the keyboard.
+            try await parakeetLive.prepare { text in DispatchQueue.main.async { Bridge.publishPartial(text) } }
+            parakeetLiveReady = true
+        } catch {
+            // Not fatal: Apple's live words stand in, and Parakeet still writes the final text.
+        }
     }
 
     /// The keyboard opened us because no session was alive: open the mic and start listening at once.
@@ -202,8 +225,9 @@ final class DictationSession: ObservableObject {
     private func beginTake() {
         guard alive else { return }
         lastActivity = Date()
-        capture.start()
+        // Live first, so the streaming model hears the take from its first buffer.
         startLive()
+        capture.start()
         setPhase(.listening)
     }
 
@@ -216,6 +240,18 @@ final class DictationSession: ObservableObject {
     private func startLive() {
         guard let format = inputFormat else { return }
         Bridge.publishPartial("")
+        usingParakeetLive = parakeetLiveReady
+        if usingParakeetLive {
+            // One task feeds the model, so chunks arrive in order and never overlap.
+            let (stream, feed) = AsyncStream<[Float]>.makeStream()
+            streamFeed = feed
+            capture.onChunk = { feed.yield($0) }
+            streamTask = Task { [parakeetLive] in
+                await parakeetLive.start()
+                for await chunk in stream { await parakeetLive.feed(chunk) }
+            }
+            return
+        }
         live.onText = { text in Bridge.publishPartial(text) }
         liveStart = Task { [live, liveSlot] in
             // No live words if Apple's speech model isn't installed; Parakeet still types it all at the end.
@@ -223,9 +259,25 @@ final class DictationSession: ObservableObject {
         }
     }
 
-    /// Returns Apple's transcript of the take, a fallback if Parakeet gives nothing.
+    /// Returns the live transcript of the take, a fallback if the full Parakeet model gives nothing.
     @discardableResult
     private func stopLive(cancel: Bool) async -> String {
+        if usingParakeetLive {
+            usingParakeetLive = false
+            capture.onChunk = nil
+            streamFeed?.finish()
+            streamFeed = nil
+            let feeding = streamTask
+            streamTask = nil
+            if cancel {
+                feeding?.cancel()
+                await feeding?.value
+                await parakeetLive.cancel()
+                return ""
+            }
+            await feeding?.value
+            return await parakeetLive.finish()
+        }
         await liveStart?.value
         liveStart = nil
         liveSlot.set(nil)
@@ -270,6 +322,13 @@ final class SampleCapture: @unchecked Sendable {
     private var samples: [Float] = []
     private var recording = false
     private var converter: AVAudioConverter?
+    private var chunkHandler: (@Sendable ([Float]) -> Void)?
+
+    /// Gets each converted chunk while a take is recording, for the streaming model.
+    var onChunk: (@Sendable ([Float]) -> Void)? {
+        get { lock.withLock { chunkHandler } }
+        set { lock.withLock { chunkHandler = newValue } }
+    }
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
                                        channels: 1, interleaved: false)!
 
@@ -299,6 +358,11 @@ final class SampleCapture: @unchecked Sendable {
         }
         guard error == nil, let channel = out.floatChannelData?[0] else { return }
         let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
-        lock.withLock { if recording { samples.append(contentsOf: chunk) } }
+        let handler: (@Sendable ([Float]) -> Void)? = lock.withLock {
+            guard recording else { return nil }
+            samples.append(contentsOf: chunk)
+            return chunkHandler
+        }
+        handler?(chunk)
     }
 }
