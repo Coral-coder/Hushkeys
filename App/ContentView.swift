@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var doubleSpace = Prefs.doubleSpacePeriod
     @State private var haptics = Prefs.haptics
     @State private var sounds = Prefs.sounds
+    @State private var recordInKeyboard = Prefs.recordInKeyboard
     @State private var sessionMinutes = Prefs.sessionMinutes
     @State private var micProblem = Prefs.keyboardMicProblem
     @State private var micProblemAt = Prefs.keyboardMicProblemAt
@@ -89,7 +90,9 @@ struct ContentView: View {
                     .disabled(clearedLearning)
                 }
 
-                Section("Keyboard dictation") {
+                Section {
+                    Toggle("Record in the keyboard", isOn: $recordInKeyboard)
+                        .onChange(of: recordInKeyboard) { _, on in Prefs.recordInKeyboard = on }
                     LabeledContent("Microphone", value: setup.micAllowed ? "Allowed" : "Not allowed")
                     LabeledContent("Speech model", value: setup.modelStatus)
                     if let micProblem {
@@ -104,6 +107,10 @@ struct ContentView: View {
                             }
                         }
                     }
+                } header: {
+                    Text("Keyboard dictation")
+                } footer: {
+                    Text("Experimental. The keyboard records through a hidden web view, so you don't leave the app you're in, and the mic is on only while you dictate. It uses Apple's on-device speech model. If it can't start, the keyboard opens Hushkeys instead. A future iOS update may stop it working.")
                 }
 
                 Section("Fallback: dictating through this app") {

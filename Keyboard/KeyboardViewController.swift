@@ -18,6 +18,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         model.openApp = { [weak self] url in self?.openContainingApp(url) }
         model.onResize = { [weak self] in self?.updateHeight() }
+        model.micHost = view
 
         let host = UIHostingController(rootView: KeyboardView(model: model))
         host.view.backgroundColor = .clear
@@ -120,6 +121,11 @@ final class KeyboardModel: ObservableObject {
     /// otherwise it falls back to opening the Hushkeys app to listen.
     private let local = InKeyboardDictation()
     private var listeningLocally = false
+    /// The keyboard's view, where the hidden web view that records the mic goes.
+    var micHost: UIView? {
+        get { local.host }
+        set { local.host = newValue }
+    }
 
     let corrector = Corrector()
     let feedback = Feedback()
@@ -228,7 +234,7 @@ final class KeyboardModel: ObservableObject {
         case .asLeft: wanted = Prefs.micWasOn
         }
         guard wanted, hasFullAccess, mic == .idle, !secure else { return }
-        if InKeyboardDictation.micGranted {
+        if InKeyboardDictation.micGranted && Prefs.recordInKeyboard {
             startLocal(automatic: true)
         } else if Bridge.sessionAlive {
             startThroughApp()
@@ -248,7 +254,7 @@ final class KeyboardModel: ObservableObject {
     func micTapped() {
         switch mic {
         case .idle, .waitingForApp:
-            if hasFullAccess && InKeyboardDictation.micGranted {
+            if hasFullAccess && InKeyboardDictation.micGranted && Prefs.recordInKeyboard {
                 startLocal(automatic: false)
             } else {
                 Prefs.noteKeyboardMicProblem(hasFullAccess
@@ -290,6 +296,10 @@ final class KeyboardModel: ObservableObject {
         switch error {
         case InKeyboardDictation.Failure.noMicPermission:
             return "The keyboard doesn't have microphone permission yet. Open Hushkeys once to allow it."
+        case WebMicCapture.Failure.micRefused(let reason):
+            return "iOS wouldn't let the keyboard record (\(reason))."
+        case WebMicCapture.Failure.timedOut, WebMicCapture.Failure.pageFailed, InKeyboardDictation.Failure.noHostView:
+            return "The keyboard's recorder didn't start."
         case LiveTranscriber.Failure.modelNotInstalled:
             return "Apple's speech model for your language isn't downloaded yet. Open Hushkeys to download it."
         case LiveTranscriber.Failure.noAudioFormat:
