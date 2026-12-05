@@ -307,6 +307,7 @@ final class KeyboardModel: ObservableObject {
             level = 0
             finishLive(text)
             mic = .idle
+            if action != nil { flushTyping() }
             action?()
         }
     }
@@ -363,29 +364,89 @@ final class KeyboardModel: ObservableObject {
     // MARK: Live text in the field
 
     private func beginLive() {
+        flushTyping()
         shown = ""
         previouslyShown = ""
         liveLost = false
     }
 
-    /// Makes the take's words in the field read `text`, deleting and typing only the part that changed.
+    // MARK: Typing the words out
+
+    /// What the take's words in the field should read once the typing catches up.
+    private var typingTarget = ""
+    private var typingTask: Task<Void, Never>?
+    /// Run once the typing reaches the target (the end of a take).
+    private var afterTyping: (() -> Void)?
+
+    /// Makes the take's words in the field read `text`, typing them out a letter at a time.
+    /// Only the part that changed is deleted and retyped.
     private func showLive(_ text: String) {
         guard !liveLost, let proxy = proxy() else { return }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if shown.isEmpty {
+        if shown.isEmpty && typingTarget.isEmpty {
             let before = proxy.documentContextBeforeInput ?? ""
             spacer = (before.isEmpty || before.last?.isWhitespace == true) ? "" : " "
-        } else if !cursorIsAfterLiveWords(proxy) {
+        } else if !shown.isEmpty && !cursorIsAfterLiveWords(proxy) {
             liveLost = true
+            typingTask?.cancel()
+            typingTask = nil
             return
         }
-        let target = words.isEmpty ? "" : spacer + words
-        let keep = zip(shown, target).prefix(while: { $0 == $1 }).count
-        for _ in 0..<(shown.count - keep) { proxy.deleteBackward() }
-        let added = String(target.dropFirst(keep))
-        if !added.isEmpty { proxy.insertText(added) }
+        typingTarget = words.isEmpty ? "" : spacer + words
+        startTyping()
+    }
+
+    private func startTyping() {
+        guard typingTask == nil else { return }
+        typingTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled, self.typeStep() {
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.typingTask = nil
+            let done = self.afterTyping
+            self.afterTyping = nil
+            done?()
+        }
+    }
+
+    /// One step toward the target: deletes or types a letter, or a few when it has fallen behind so the
+    /// words never lag much behind your voice. Returns false once the field matches the target.
+    private func typeStep() -> Bool {
+        guard let proxy = proxy() else { return false }
+        let keep = zip(shown, typingTarget).prefix(while: { $0 == $1 }).count
+        let extra = shown.count - keep
+        let missing = typingTarget.count - keep
+        guard extra > 0 || missing > 0 else { return false }
+        let batch = max(1, (extra + missing) / 24)
         previouslyShown = shown
-        shown = target
+        if extra > 0 {
+            let n = min(batch, extra)
+            for _ in 0..<n { proxy.deleteBackward() }
+            shown = String(shown.dropLast(n))
+        } else {
+            let next = String(typingTarget.dropFirst(keep).prefix(batch))
+            proxy.insertText(next)
+            shown += next
+        }
+        return true
+    }
+
+    /// Puts the rest of the words in at once, for when a key is touched or a new take starts mid-typing.
+    private func flushTyping() {
+        guard typingTask != nil else { return }
+        typingTask?.cancel()
+        typingTask = nil
+        if !liveLost, let proxy = proxy() {
+            let keep = zip(shown, typingTarget).prefix(while: { $0 == $1 }).count
+            for _ in 0..<(shown.count - keep) { proxy.deleteBackward() }
+            let added = String(typingTarget.dropFirst(keep))
+            if !added.isEmpty { proxy.insertText(added) }
+            shown = typingTarget
+        }
+        let done = afterTyping
+        afterTyping = nil
+        done?()
     }
 
     /// Some apps update the text before the cursor a moment late, so the previous live words count too.
@@ -397,16 +458,37 @@ final class KeyboardModel: ObservableObject {
         return ends(with: shown) || ends(with: previouslyShown)
     }
 
-    /// The take is over: swap the live words for the final transcript.
+    /// The take is over: type out the final transcript in place of the live words.
     private func finishLive(_ text: String) {
-        defer { beginLive(); refresh() }
-        if shown.isEmpty {
-            insert(text)
-        } else if liveLost {
-            let typed = shown.trimmingCharacters(in: .whitespaces)
-            insert(text.hasPrefix(typed) ? String(text.dropFirst(typed.count)).trimmingCharacters(in: .whitespaces) : "")
-        } else if !text.isEmpty {
+        let wrapUp: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.shown = ""
+            self.previouslyShown = ""
+            self.typingTarget = ""
+            self.liveLost = false
+            self.refresh()
+        }
+        let lostTail = { [weak self] in
+            guard let self else { return }
+            let typed = self.shown.trimmingCharacters(in: .whitespaces)
+            self.insert(text.hasPrefix(typed) ? String(text.dropFirst(typed.count)).trimmingCharacters(in: .whitespaces) : "")
+            wrapUp()
+        }
+        if liveLost {
+            lostTail()
+        } else if text.isEmpty {
+            if typingTask == nil { wrapUp() } else { afterTyping = wrapUp }
+        } else {
+            afterTyping = wrapUp
             showLive(text)
+            if liveLost {
+                // The cursor moved away while finishing; add only what's new at the cursor.
+                afterTyping = nil
+                lostTail()
+            } else if typingTask == nil {
+                afterTyping = nil
+                wrapUp()
+            }
         }
     }
 
@@ -419,6 +501,7 @@ final class KeyboardModel: ObservableObject {
 
     /// Touching a key while listening ends the take first, so the live words stay put.
     func afterListening(_ action: @escaping () -> Void) {
+        flushTyping()
         guard mic == .listening else { action(); return }
         if listeningLocally {
             stopLocal(then: action)
