@@ -37,6 +37,20 @@ struct ContentView: View {
                     }
                 }
 
+                Section {
+                    Text("Turn the mic on from Control Center or the Action Button and the keyboard's Talk button works without this app opening.")
+                    Text("Control Center: swipe down from the top right, tap +, Add a Control, then Hushkeys.")
+                        .font(.footnote)
+                    Text("Action Button: Settings > Action Button, swipe to Controls, then Start Hushkeys.")
+                        .font(.footnote)
+                    Text("Back Tap or Siri: \"Start Hushkeys\" is in the Shortcuts app.")
+                        .font(.footnote)
+                    Text("A Hushkeys card on the Lock Screen and Dynamic Island shows while the mic is ready. Tap Stop there to turn it off.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } header: {
+                    Text("Start without opening the app")
+                }
                 Section("When the keyboard opens") {
                     Picker("Microphone", selection: $startListening) {
                         ForEach(StartListening.allCases) { Text($0.title).tag($0) }

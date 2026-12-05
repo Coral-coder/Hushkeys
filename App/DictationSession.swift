@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import SwiftUI
 
@@ -6,6 +7,9 @@ import SwiftUI
 /// sends start/stop signals. After `idleTimeout` with no dictation the session ends and the mic closes.
 @MainActor
 final class DictationSession: ObservableObject {
+    /// One session for the whole app: the SwiftUI screens and the Start/Stop intents share it.
+    static let shared = DictationSession()
+
     @Published private(set) var alive = false
     @Published private(set) var phase: Bridge.Phase = .idle
     @Published private(set) var modelReady = false
@@ -27,8 +31,16 @@ final class DictationSession: ObservableObject {
     private let listener = SignalListener()
     private var heartbeatTimer: Timer?
     private var lastActivity = Date()
+    private var activity: Activity<ListeningAttributes>?
+    private var activityEndsAt: Date?
 
     init() {
+        // A Live Activity left over from a run that ended without turning the mic off would claim the
+        // mic is still ready. Clear it, but only the ones that exist now, not one this launch starts.
+        let stale = Activity<ListeningAttributes>.activities
+        if !stale.isEmpty {
+            Task { for old in stale { await old.end(nil, dismissalPolicy: .immediate) } }
+        }
         listener.on(.start) { [weak self] in self?.beginTake() }
         listener.on(.stop) { [weak self] in Task { await self?.finishTake() } }
         listener.on(.cancel) { [weak self] in self?.cancelTake() }
@@ -43,6 +55,24 @@ final class DictationSession: ObservableObject {
     func startFromKeyboard() async {
         await startSession()
         beginTake()
+    }
+
+    /// Started from the Control Center button, the Action Button, Siri or Shortcuts, with the app in the
+    /// background. iOS wants the Live Activity up when recording starts, so it goes first.
+    func startFromIntent() async throws {
+        if alive { lastActivity = Date(); updateActivity(); return }
+        startActivity()
+        await startSession()
+        guard alive else {
+            endActivity()
+            throw StartFailure(message: errorText ?? "Couldn't turn on the Hushkeys microphone.")
+        }
+        if !modelReady { Task { await prepareModel() } }
+    }
+
+    struct StartFailure: Error, CustomLocalizedStringResourceConvertible {
+        let message: String
+        var localizedStringResource: LocalizedStringResource { "\(message)" }
     }
 
     func startSession() async {
@@ -73,7 +103,9 @@ final class DictationSession: ObservableObject {
             return
         }
         alive = true
+        errorText = nil
         lastActivity = Date()
+        startActivity()
         heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -90,6 +122,41 @@ final class DictationSession: ObservableObject {
         alive = false
         Bridge.heartbeat = nil
         setPhase(.idle)
+        endActivity()
+    }
+
+    // MARK: Live Activity
+
+    private var endsAt: Date { lastActivity.addingTimeInterval(idleTimeout) }
+
+    private func startActivity() {
+        guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = ListeningAttributes.ContentState(endsAt: endsAt)
+        activity = try? Activity.request(attributes: ListeningAttributes(),
+                                         content: .init(state: state, staleDate: nil))
+        activityEndsAt = state.endsAt
+    }
+
+    /// Moves the "turns off in" time when dictation pushes the timeout back.
+    private func updateActivity() {
+        guard let activity else { return }
+        let target = endsAt
+        if let shown = activityEndsAt, abs(shown.timeIntervalSince(target)) < 5 { return }
+        activityEndsAt = target
+        let state = ListeningAttributes.ContentState(endsAt: target)
+        Task { await activity.update(.init(state: state, staleDate: nil)) }
+    }
+
+    private func endActivity() {
+        activityEndsAt = nil
+        let ending = activity
+        activity = nil
+        // Also catches a Live Activity left over from an earlier launch of the app.
+        let all = Activity<ListeningAttributes>.activities
+        Task {
+            await ending?.end(nil, dismissalPolicy: .immediate)
+            for leftover in all { await leftover.end(nil, dismissalPolicy: .immediate) }
+        }
     }
 
     // MARK: Takes
@@ -154,6 +221,7 @@ final class DictationSession: ObservableObject {
 
     private func tick() {
         Bridge.heartbeat = Date()
+        updateActivity()
         if phase == .idle, Date().timeIntervalSince(lastActivity) > idleTimeout { endSession() }
     }
 }

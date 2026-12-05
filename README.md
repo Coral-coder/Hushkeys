@@ -7,9 +7,11 @@ Speech to text runs on the phone. Nothing leaves it.
 
 ## How dictation works
 
-**In the keyboard (normal path).** Tap **Talk** and the keyboard records and transcribes by itself, the
-way Wispr Flow's keyboard does, so you never leave the app you're typing in. Words show on the button
-as you speak. Tap **Done** and the text is typed in.
+**In the keyboard (probably blocked).** The keyboard tries to record and transcribe by itself first. Apple's
+docs give custom keyboards no microphone ("Configuring open access for a custom keyboard" lists none, even
+with Full Access), developers report "not allowed to start recording because it is an extension", and Wispr
+Flow's help says iOS makes it open its app to turn the mic on. So expect this path to fail on a phone; the
+code is kept in case a future iOS allows it.
 
 - A keyboard extension gets only a few tens of MB of memory (about 30 to 60 MB in reports; Apple
   doesn't publish a number), so Parakeet can't run inside it: even Parakeet 110M peaks around 0.3 GB.
@@ -24,7 +26,14 @@ The app listens with NVIDIA **Parakeet TDT 0.6B v3** through
 [FluidAudio](https://github.com/FluidInference/FluidAudio). Swipe back, tap **Done**, and the text comes
 back through the App Group `group.com.lightwave.hush`. That session stays open for 30 minutes by
 default (5, 15, 30 or 60 in the app), so later dictations skip the app switch. The app shows why the
-keyboard had to fall back, so the cause can be fixed and the keyboard listens by itself next time.
+keyboard had to fall back.
+
+**Starting the mic without the app (untested on a phone).** A **Start Hushkeys** control for Control
+Center, the Lock Screen and the Action Button, plus Start/Stop shortcuts for Siri, Shortcuts and Back Tap.
+The intent is an `AudioRecordingIntent` and a `LiveActivityIntent`, so iOS runs it in the app's process in
+the background, and it shows a Live Activity (with a Stop button) while the mic is ready, which iOS
+requires for recording. Other developers report iOS refusing the Live Activity or the audio session from
+the background (Apple forum threads 815725 and 836958), so the app hop stays as the fallback.
 
 **Why it can't jump you back.** Since iOS 26.4 a keyboard can't learn which app it's typing in, and
 there is no public API to switch back to it (Apple DTS confirmed this on the developer forums, thread
@@ -56,6 +65,8 @@ Word list: [wordfreq](https://github.com/rspeer/wordfreq) frequencies (data CC B
 | `Keyboard/` | Keyboard extension: strip, key grid (`KeyGridView`), swipe decoder, word list and corrector, in-keyboard dictation |
 | `Shared/Bridge.swift` | App Group storage and Darwin notification signals |
 | `Shared/Prefs.swift` | Settings and remembered state shared by app and keyboard |
+| `Intents/` | Start/Stop listening intents and the Live Activity's data, shared by app and widgets |
+| `Widgets/` | Widget extension: Control Center / Action Button control and the Live Activity |
 
 ## Build
 
