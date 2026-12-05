@@ -474,8 +474,8 @@ final class KeyView: UIView {
         shiftOn = false
         label.isHidden = false
         icon.isHidden = true
-        let letterFont = UIFont.systemFont(ofSize: numberRow ? 19 : 23, weight: .regular)
-        let smallFont = UIFont.systemFont(ofSize: 16, weight: .regular)
+        let letterFont = Theme.font(size: numberRow ? 19 : 23)
+        let smallFont = Theme.font(size: 16)
         let symbol = UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)
         func show(symbolNamed name: String) {
             label.isHidden = true
@@ -540,9 +540,17 @@ final class KeyView: UIView {
         let text: UIColor = action ? Theme.actionLabel : Theme.label
         label.textColor = text
         icon.tintColor = text
+        if Theme.glow {
+            // A soft glow in the letter colour while the key is held.
+            layer.shadowColor = (pressed ? Theme.label : Theme.keyShadow).resolvedColor(with: traitCollection).cgColor
+            layer.shadowRadius = pressed ? 9 : 0
+            layer.shadowOffset = pressed ? .zero : CGSize(width: 0, height: 1)
+            layer.shadowOpacity = pressed ? 0.9 : (Theme.keyBorders ? 1 : 0)
+        }
     }
 
     func refreshShadow() {
+        guard !(Theme.glow && layer.shadowRadius > 0) else { return }
         layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: Theme.keyCorner).cgPath
     }
@@ -588,6 +596,7 @@ final class KeyPopupView: UIView {
     func applyTheme() {
         backgroundColor = Theme.key
         label.textColor = Theme.label
+        label.font = Theme.font(size: 32)
     }
 
     override func layoutSubviews() {
@@ -626,7 +635,7 @@ final class AlternatesView: UIView {
             let label = UILabel()
             label.text = text
             label.textAlignment = .center
-            label.font = .systemFont(ofSize: 24)
+            label.font = Theme.font(size: 24)
             label.textColor = Theme.label
             label.layer.cornerRadius = 7
             label.layer.cornerCurve = .continuous

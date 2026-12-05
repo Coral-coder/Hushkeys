@@ -32,6 +32,12 @@ struct ThemeSpec: Codable, Equatable, Identifiable, Sendable {
     var photo: Bool
     /// How much the photo is darkened so the letters stay readable, 0 to 0.8.
     var photoDim: Double
+    /// Monospace key letters, like a terminal.
+    var monospace: Bool? = nil
+    /// Falling green characters behind the keys (the Matrix theme). Can be switched off in the app.
+    var rain: Bool? = nil
+    /// Keys glow in the label colour while pressed.
+    var glow: Bool? = nil
 
     func palette(dark isDark: Bool) -> Palette { isDark ? (dark ?? light) : light }
 }
@@ -103,6 +109,13 @@ extension ThemeSpec {
                            label: "#39FF14", secondary: "#39FF1499", action: "#39FF14", actionLabel: "#000000",
                            shadow: "#39FF1433", trail: "#39FF14A6"),
             dark: nil, keyCorner: 2, keyBorders: true, photo: false, photoDim: 0.35),
+        ThemeSpec(
+            id: "matrix", name: "Matrix",
+            light: Palette(background: "#000000", backgroundEnd: "#000A03", key: "#001A0BCC", special: "#000D05CC",
+                           label: "#00FF41", secondary: "#00FF4199", action: "#00FF41", actionLabel: "#000000",
+                           shadow: "#00FF4126", trail: "#00FF41A6"),
+            dark: nil, keyCorner: 3, keyBorders: true, photo: false, photoDim: 0.35,
+            monospace: true, rain: true, glow: true),
         ThemeSpec(
             id: "contrast", name: "High contrast",
             light: Palette(background: "#FFFFFF", backgroundEnd: nil, key: "#FFFFFF", special: "#000000",

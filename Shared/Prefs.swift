@@ -115,6 +115,12 @@ enum Prefs {
         set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "customTheme") }
     }
 
+    /// Moving theme backgrounds, like the Matrix rain. Off saves a little battery.
+    static var themeAnimation: Bool {
+        get { bool("themeAnimation", default: true) }
+        set { defaults.set(newValue, forKey: "themeAnimation") }
+    }
+
     static var currentTheme: ThemeSpec {
         let id = themeID
         if id == ThemeSpec.customID { return customTheme ?? .system }

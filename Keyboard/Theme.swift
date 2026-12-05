@@ -6,6 +6,8 @@ import UIKit
 enum Theme {
     nonisolated(unsafe) private(set) static var spec = ThemeSpec.system
     nonisolated(unsafe) private(set) static var photo: UIImage?
+    /// Draw the falling-character background (Matrix theme, animation switched on in the app).
+    nonisolated(unsafe) private(set) static var rain = false
 
     /// Reads the chosen theme again. Called each time the keyboard appears.
     /// Returns true if anything changed.
@@ -13,9 +15,11 @@ enum Theme {
     static func reload() -> Bool {
         let new = Prefs.currentTheme
         let newPhoto = new.photo ? UIImage(contentsOfFile: Prefs.themePhotoURL.path) : nil
-        let changed = new != spec || (newPhoto == nil) != (photo == nil) || new.photo
+        let newRain = new.rain == true && Prefs.themeAnimation
+        let changed = new != spec || (newPhoto == nil) != (photo == nil) || new.photo || newRain != rain
         spec = new
         photo = newPhoto
+        rain = newRain
         return changed
     }
 
@@ -43,6 +47,12 @@ enum Theme {
 
     static var keyCorner: CGFloat { CGFloat(spec.keyCorner) }
     static var keyBorders: Bool { spec.keyBorders }
+    static var monospace: Bool { spec.monospace == true }
+    static var glow: Bool { spec.glow == true }
+
+    static func font(size: CGFloat) -> UIFont {
+        monospace ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size, weight: .regular)
+    }
 
     /// The theme draws its own background (a colour, gradient or photo) instead of the system backdrop.
     static var hasBackground: Bool { photo != nil || spec.light.background != nil }
@@ -79,6 +89,9 @@ struct ThemeBackground: View {
                     start
                 }
             }
+        }
+        if Theme.rain {
+            DigitalRain(color: Color(uiColor: Theme.label)).opacity(0.4)
         }
     }
 }

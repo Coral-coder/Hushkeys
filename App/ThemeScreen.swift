@@ -10,6 +10,7 @@ struct ThemeScreen: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var hasPhoto = FileManager.default.fileExists(atPath: Prefs.themePhotoURL.path)
     @State private var photoError: String?
+    @State private var animate = Prefs.themeAnimation
 
     private var current: ThemeSpec {
         selected == ThemeSpec.customID ? custom : (ThemeSpec.presets.first { $0.id == selected } ?? .system)
@@ -30,6 +31,15 @@ struct ThemeScreen: View {
                     swatch(custom, photo: custom.photo ? loadPhoto() : nil)
                 }
                 .padding(.vertical, 6)
+            }
+
+            if current.rain == true {
+                Section {
+                    Toggle("Digital rain", isOn: $animate)
+                        .onChange(of: animate) { _, on in Prefs.themeAnimation = on }
+                } footer: {
+                    Text("Green characters fall behind the keys. It pauses in Low Power Mode and with Reduce Motion on.")
+                }
             }
 
             if selected == ThemeSpec.customID {
@@ -239,7 +249,14 @@ struct ThemePreview: View {
         }
         .padding(compact ? 5 : 8)
         .frame(maxWidth: .infinity)
-        .background { background }
+        .background {
+            ZStack {
+                background
+                if theme.rain == true && !compact {
+                    DigitalRain(color: c(palette.label)).opacity(0.4)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -266,7 +283,8 @@ struct ThemePreview: View {
         let text: Color = isAction ? c(palette.actionLabel) : c(palette.label)
         let height: CGFloat = compact ? 14 : 38
         return Text(key)
-            .font(.system(size: compact ? 8 : (key.count > 1 ? 13 : 18)))
+            .font(.system(size: compact ? 8 : (key.count > 1 ? 13 : 18),
+                          design: theme.monospace == true ? .monospaced : .default))
             .foregroundStyle(text)
             .frame(minWidth: compact ? 12 : 26, maxWidth: key == "space" ? .infinity : 34, minHeight: height, maxHeight: height)
             .background(fill, in: RoundedRectangle(cornerRadius: theme.keyCorner * (compact ? 0.4 : 1), style: .continuous))
