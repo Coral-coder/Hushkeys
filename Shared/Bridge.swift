@@ -37,12 +37,6 @@ enum Bridge {
         set { defaults.set(newValue.rawValue, forKey: "phase") }
     }
 
-    /// Start listening as soon as the keyboard opens (on unless turned off in the Hushkeys app).
-    static var autoListen: Bool {
-        get { defaults.object(forKey: "autoListen") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "autoListen") }
-    }
-
     /// Words heard so far in the app's take, for the keyboard to type live.
     static var partial: String { defaults.string(forKey: "partial") ?? "" }
 

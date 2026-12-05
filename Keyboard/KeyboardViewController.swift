@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// Voice-first keyboard. By default it's a thin strip: a big mic, the globe, delete, return and a small
-/// bars handle. Tapping the bars opens a compact typing keyboard; tapping them again folds it away.
+/// Voice-first keyboard with a full typing keyboard behind it. It comes back the way you left it:
+/// keys or the voice strip, and the mic on or off.
 final class KeyboardViewController: UIInputViewController {
     private let model = KeyboardModel()
     private let listener = SignalListener()
@@ -12,6 +12,10 @@ final class KeyboardViewController: UIInputViewController {
         super.viewDidLoad()
         model.proxy = { [weak self] in self?.textDocumentProxy }
         model.advance = { [weak self] in self?.advanceToNextInputMode() }
+        model.inputModeList = { [weak self] view, event in
+            guard let self else { return }
+            if let event { self.handleInputModeList(from: view, with: event) } else { self.advanceToNextInputMode() }
+        }
         model.openApp = { [weak self] url in self?.openContainingApp(url) }
         model.onResize = { [weak self] in self?.updateHeight() }
 
@@ -36,24 +40,50 @@ final class KeyboardViewController: UIInputViewController {
         listener.on(.text) { [weak self] in self?.model.insertPendingTranscript() }
         listener.on(.state) { [weak self] in self?.model.syncPhase() }
         listener.on(.partial) { [weak self] in self?.model.partialArrived() }
-    }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        model.keyboardAppeared()
-    }
-
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        model.stopIfListening()
+        model.loadWords()
+        requestSupplementaryLexicon { [weak self] lexicon in
+            DispatchQueue.main.async { self?.model.corrector.useSystemLexicon(lexicon) }
+        }
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         model.showsGlobe = needsInputModeSwitchKey
         model.hasFullAccess = hasFullAccess
+        model.isLandscape = traitCollection.verticalSizeClass == .compact
+        applyAppearance()
+        model.keyboardWillAppear()
         model.syncPhase()
         model.insertPendingTranscript()
+        updateHeight()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // iOS holds touches near the screen edges for its own gestures; keys there should react at once.
+        view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
+        model.keyboardAppeared()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        model.keyboardWillDisappear()
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        model.isLandscape = traitCollection.verticalSizeClass == .compact
+    }
+
+    override func textDidChange(_ textInput: UITextInput?) {
+        super.textDidChange(textInput)
+        applyAppearance()
+        model.textDidChange()
+    }
+
+    private func applyAppearance() {
+        view.overrideUserInterfaceStyle = textDocumentProxy.keyboardAppearance == .dark ? .dark : .unspecified
     }
 
     private func updateHeight() {
@@ -74,6 +104,13 @@ final class KeyboardViewController: UIInputViewController {
     }
 }
 
+struct Suggestion: Equatable {
+    enum Kind { case typed, fix, word, prediction, swipe, replacement }
+    var text: String
+    var kind: Kind
+    var isDefault = false
+}
+
 @MainActor
 final class KeyboardModel: ObservableObject {
     enum MicState { case idle, waitingForApp, listening, transcribing }
@@ -83,6 +120,9 @@ final class KeyboardModel: ObservableObject {
     private let local = InKeyboardDictation()
     private var listeningLocally = false
 
+    let corrector = Corrector()
+    let feedback = Feedback()
+
     /// Live words this take has typed into the text field, so each update only rewrites what changed.
     private var shown = ""
     private var previouslyShown = ""
@@ -91,22 +131,99 @@ final class KeyboardModel: ObservableObject {
     /// live typing stops and only the words after the ones already typed go in at the end.
     private var liveLost = false
 
-    @Published var expanded = false { didSet { onResize?() } }
-    @Published var shifted = false
+    /// Keyboard mode (keys showing) or dictation mode (the voice strip). Remembered between opens.
+    @Published var expanded = Prefs.lastExpanded { didSet { onResize?() } }
     @Published var mic: MicState = .idle
     @Published var showsGlobe = true
     @Published var hasFullAccess = false
+    @Published var isLandscape = false { didSet { if isLandscape != oldValue { onResize?() } } }
+    /// Loudness of the mic, 0...1, while the keyboard listens by itself.
+    @Published var level: Float = 0
+
+    // Typing state (see Typing.swift).
+    @Published var layer: KeyLayer = .letters
+    @Published var shift: ShiftState = .off
+    @Published var suggestions: [Suggestion] = []
+    @Published var keyboardType: UIKeyboardType = .default {
+        didSet { if Self.numeric(keyboardType) != Self.numeric(oldValue) { onResize?() } }
+    }
+    @Published var returnLabel: String?
+    @Published var returnIsAction = false
+    @Published var swipeEnabled = Prefs.swipeTyping
+
+    var autoShifted = false
+    var secure = false
+    var autocorrectOn = true
+    var autoCapitalizeOn = true
+    var doubleSpaceOn = true
+    var lastCorrection: (original: String, replacement: String, separator: String)?
+    var lastSwipe: (word: String, options: [String])?
+    var lastInsertWasSwipe = false
+    var lastSpaceWasAuto = false
+    var lastSpaceAt: Date?
 
     var proxy: () -> UITextDocumentProxy? = { nil }
     var advance: () -> Void = {}
+    var inputModeList: (UIView, UIEvent?) -> Void = { _, _ in }
     var openApp: (URL) -> Void = { _ in }
     var onResize: (() -> Void)?
 
-    var height: CGFloat { expanded ? 216 : 52 }
+    static func numeric(_ type: UIKeyboardType) -> Bool {
+        switch type {
+        case .numberPad, .decimalPad, .phonePad, .asciiCapableNumberPad: return true
+        default: return false
+        }
+    }
 
-    /// The keyboard just came up: start listening right away, without a tap, when that can happen here.
+    var isNumeric: Bool { Self.numeric(keyboardType) }
+
+    /// Number fields always show keys; otherwise it's whichever mode you left it in.
+    var showsKeys: Bool { expanded || isNumeric }
+
+    var toolbarHeight: CGFloat { isLandscape ? 36 : 44 }
+    var rowHeight: CGFloat { isLandscape ? 40 : 52 }
+    var numberRowHeight: CGFloat { isLandscape ? 34 : 44 }
+
+    var height: CGFloat {
+        guard showsKeys else { return 58 }
+        let grid = isNumeric ? rowHeight * 4 : numberRowHeight + rowHeight * 4
+        return toolbarHeight + grid + 4
+    }
+
+    func toggleExpanded() {
+        expanded.toggle()
+        Prefs.lastExpanded = expanded
+    }
+
+    func loadWords() {
+        Task {
+            let lexicon = await Task.detached(priority: .userInitiated) { Lexicon.load() }.value
+            corrector.lexicon = lexicon
+            refresh()
+        }
+    }
+
+    // MARK: Showing and hiding
+
+    func keyboardWillAppear() {
+        feedback.reload()
+        corrector.learned.reload()
+        swipeEnabled = Prefs.swipeTyping
+        autoCapitalizeOn = Prefs.autoCapitalize
+        doubleSpaceOn = Prefs.doubleSpacePeriod
+        readTraits()
+        refresh()
+    }
+
+    /// The keyboard just came up: turn the mic on if that's how you left it (or if you chose Always).
     func keyboardAppeared() {
-        guard Bridge.autoListen, hasFullAccess, mic == .idle else { return }
+        let wanted: Bool
+        switch Prefs.startListening {
+        case .always: wanted = true
+        case .never: wanted = false
+        case .asLeft: wanted = Prefs.micWasOn
+        }
+        guard wanted, hasFullAccess, mic == .idle, !secure else { return }
         if InKeyboardDictation.micGranted {
             startLocal(automatic: true)
         } else if Bridge.sessionAlive {
@@ -114,12 +231,23 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
+    func keyboardWillDisappear() {
+        Prefs.micWasOn = mic == .listening || mic == .waitingForApp
+        stopIfListening()
+        corrector.learned.save()
+    }
+
+    // MARK: Dictation
+
     func micTapped() {
         switch mic {
         case .idle, .waitingForApp:
             if hasFullAccess && InKeyboardDictation.micGranted {
                 startLocal(automatic: false)
             } else {
+                Prefs.noteKeyboardMicProblem(hasFullAccess
+                    ? "The keyboard doesn't have microphone permission yet. Open Hushkeys once to allow it."
+                    : "Allow Full Access is off for Hushkeys.")
                 startThroughApp()
             }
         case .listening:
@@ -127,23 +255,41 @@ final class KeyboardModel: ObservableObject {
         case .transcribing:
             break
         }
+        refresh()
     }
 
     private func startLocal(automatic: Bool) {
         beginLive()
         local.onLiveText = { [weak self] text in self?.showLive(text) }
+        local.onLevel = { [weak self] value in self?.level = value }
         mic = .listening
         listeningLocally = true
         Task {
             do {
                 try await local.start()
+                Prefs.clearKeyboardMicProblem()
             } catch {
+                Prefs.noteKeyboardMicProblem(Self.describe(error))
                 // Model not downloaded yet, or iOS refused the mic here. On a tap, let the app do it; when the
                 // keyboard just opened, only use the app if its session is already on, so it never jumps apps.
                 await local.cancel()
                 listeningLocally = false
+                level = 0
                 if !automatic || Bridge.sessionAlive { startThroughApp() } else { mic = .idle }
             }
+        }
+    }
+
+    private static func describe(_ error: Error) -> String {
+        switch error {
+        case InKeyboardDictation.Failure.noMicPermission:
+            return "The keyboard doesn't have microphone permission yet. Open Hushkeys once to allow it."
+        case LiveTranscriber.Failure.modelNotInstalled:
+            return "Apple's speech model for your language isn't downloaded yet. Open Hushkeys to download it."
+        case LiveTranscriber.Failure.noAudioFormat:
+            return "The speech model couldn't take the microphone's audio."
+        default:
+            return "iOS wouldn't let the keyboard use the microphone: \(error.localizedDescription)"
         }
     }
 
@@ -152,6 +298,7 @@ final class KeyboardModel: ObservableObject {
         Task {
             let text = await local.stop()
             listeningLocally = false
+            level = 0
             finishLive(text)
             mic = .idle
             action?()
@@ -174,6 +321,7 @@ final class KeyboardModel: ObservableObject {
         if listeningLocally {
             listeningLocally = false
             mic = .idle
+            level = 0
             Task { await local.cancel() }
         } else if mic == .listening {
             Bridge.post(.cancel)
@@ -245,7 +393,7 @@ final class KeyboardModel: ObservableObject {
 
     /// The take is over: swap the live words for the final transcript.
     private func finishLive(_ text: String) {
-        defer { beginLive() }
+        defer { beginLive(); refresh() }
         if shown.isEmpty {
             insert(text)
         } else if liveLost {
@@ -263,9 +411,8 @@ final class KeyboardModel: ObservableObject {
         proxy.insertText((needsSpace ? " " : "") + text)
     }
 
-    // MARK: Keys. Touching a key while listening ends the take first, so the live words stay put.
-
-    private func afterListening(_ action: @escaping () -> Void) {
+    /// Touching a key while listening ends the take first, so the live words stay put.
+    func afterListening(_ action: @escaping () -> Void) {
         guard mic == .listening else { action(); return }
         if listeningLocally {
             stopLocal(then: action)
@@ -276,16 +423,4 @@ final class KeyboardModel: ObservableObject {
             action()
         }
     }
-
-    func type(_ key: String) {
-        afterListening { [weak self] in
-            guard let self else { return }
-            self.proxy()?.insertText(self.shifted ? key.uppercased() : key)
-            self.shifted = false
-        }
-    }
-
-    func delete() { afterListening { [weak self] in self?.proxy()?.deleteBackward() } }
-    func newline() { afterListening { [weak self] in self?.proxy()?.insertText("\n") } }
-    func space() { afterListening { [weak self] in self?.proxy()?.insertText(" ") } }
 }

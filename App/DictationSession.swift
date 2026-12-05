@@ -12,7 +12,8 @@ final class DictationSession: ObservableObject {
     @Published private(set) var lastText = ""
     @Published var errorText: String?
 
-    var idleTimeout: TimeInterval = 5 * 60
+    /// With nothing said for this long, the session ends and the mic closes. Set in the app (default 30 minutes).
+    var idleTimeout: TimeInterval { TimeInterval(Prefs.sessionMinutes) * 60 }
 
     private let engine = AVAudioEngine()
     private let capture = SampleCapture()
