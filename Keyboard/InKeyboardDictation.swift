@@ -1,62 +1,60 @@
 import AVFoundation
-import UIKit
 
-/// Records and transcribes inside the keyboard itself. The mic is recorded through a hidden web view
-/// (`WebMicCapture`), because iOS gives keyboard extensions no microphone of their own.
+/// Records and transcribes inside the keyboard itself, the way Wispr Flow's keyboard does.
 ///
 /// A keyboard extension only gets a few tens of MB of memory, so Parakeet can't run here (even the 110M
 /// model peaks around 0.3 GB). Apple's SpeechTranscriber (iOS 26) runs outside the caller's memory space,
 /// per WWDC25, so it fits. The containing app downloads its model and asks for the microphone first.
 @MainActor
 final class InKeyboardDictation {
-    enum Failure: Error { case noMicPermission, noHostView }
+    enum Failure: Error { case noMicPermission }
 
     /// Everything said so far, updated while you speak.
     var onLiveText: ((String) -> Void)?
-    /// How loud the mic is, 0...1, about 10 times a second.
+    /// How loud the mic is, 0...1, about 15 times a second.
     var onLevel: ((Float) -> Void)?
-    /// The keyboard's own view. The hidden web view that records sits inside it.
-    weak var host: UIView?
 
-    private let capture = WebMicCapture()
+    private let engine = AVAudioEngine()
     private let live = LiveTranscriber()
 
-    /// Asked of the containing app's permission, which WebKit uses here. Undetermined still tries, since
-    /// the app asks first; denied falls back to the app.
-    static var micGranted: Bool { AVAudioApplication.shared.recordPermission != .denied }
+    static var micGranted: Bool { AVAudioApplication.shared.recordPermission == .granted }
 
     func start() async throws {
         guard Self.micGranted else { throw Failure.noMicPermission }
-        guard let host else { throw Failure.noHostView }
+        let audio = AVAudioSession.sharedInstance()
+        try audio.setCategory(.playAndRecord, mode: .spokenAudio, options: [.mixWithOthers, .defaultToSpeaker])
+        try audio.setActive(true, options: .notifyOthersOnDeactivation)
+
         live.onText = { [weak self] text in self?.onLiveText?(text) }
-        let feeder = try await live.start(inputFormat: WebMicCapture.format)
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        let feeder = try await live.start(inputFormat: format)
         let meter = LevelMeter { [weak self] value in
             Task { @MainActor in self?.onLevel?(value) }
         }
-        capture.onSamples = { buffer in
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 2048, format: format) { buffer, _ in
             feeder.feed(buffer)
             meter.process(buffer)
         }
-        do {
-            try await capture.start(in: host)
-        } catch {
-            capture.onSamples = nil
-            await live.cancel()
-            throw error
-        }
+        engine.prepare()
+        try engine.start()
     }
 
-    /// Stops listening (the mic goes off at once) and returns everything said.
+    /// Stops listening and returns everything said.
     func stop() async -> String {
-        capture.stop()
-        capture.onSamples = nil
-        return await live.finish()
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        let text = await live.finish()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        return text
     }
 
     func cancel() async {
-        capture.stop()
-        capture.onSamples = nil
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
         await live.cancel()
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }
 

@@ -45,12 +45,6 @@ enum Prefs {
         set { defaults.set(newValue.rawValue, forKey: "startListening") }
     }
 
-    /// Record in the keyboard itself (through a hidden web view) instead of opening the app. Experimental.
-    static var recordInKeyboard: Bool {
-        get { bool("recordInKeyboard", default: true) }
-        set { defaults.set(newValue, forKey: "recordInKeyboard") }
-    }
-
     // MARK: Typing
 
     static var haptics: Bool {
