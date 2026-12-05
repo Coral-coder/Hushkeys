@@ -35,6 +35,12 @@ final class KeyboardViewController: UIInputViewController {
 
         listener.on(.text) { [weak self] in self?.model.insertPendingTranscript() }
         listener.on(.state) { [weak self] in self?.model.syncPhase() }
+        listener.on(.partial) { [weak self] in self?.model.partialArrived() }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        model.keyboardAppeared()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -76,7 +82,14 @@ final class KeyboardModel: ObservableObject {
     /// otherwise it falls back to opening the Hushkeys app to listen.
     private let local = InKeyboardDictation()
     private var listeningLocally = false
-    @Published var liveText = ""
+
+    /// Live words this take has typed into the text field, so each update only rewrites what changed.
+    private var shown = ""
+    private var previouslyShown = ""
+    private var spacer = ""
+    /// Set when the cursor isn't right after the live words any more (you tapped elsewhere in the text):
+    /// live typing stops and only the words after the ones already typed go in at the end.
+    private var liveLost = false
 
     @Published var expanded = false { didSet { onResize?() } }
     @Published var shifted = false
@@ -91,11 +104,21 @@ final class KeyboardModel: ObservableObject {
 
     var height: CGFloat { expanded ? 216 : 52 }
 
+    /// The keyboard just came up: start listening right away, without a tap, when that can happen here.
+    func keyboardAppeared() {
+        guard Bridge.autoListen, hasFullAccess, mic == .idle else { return }
+        if InKeyboardDictation.micGranted {
+            startLocal(automatic: true)
+        } else if Bridge.sessionAlive {
+            startThroughApp()
+        }
+    }
+
     func micTapped() {
         switch mic {
         case .idle, .waitingForApp:
             if hasFullAccess && InKeyboardDictation.micGranted {
-                startLocal()
+                startLocal(automatic: false)
             } else {
                 startThroughApp()
             }
@@ -106,36 +129,38 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
-    private func startLocal() {
-        liveText = ""
-        local.onLiveText = { [weak self] text in self?.liveText = text }
+    private func startLocal(automatic: Bool) {
+        beginLive()
+        local.onLiveText = { [weak self] text in self?.showLive(text) }
         mic = .listening
         listeningLocally = true
         Task {
             do {
                 try await local.start()
             } catch {
-                // Model not downloaded yet, or iOS refused the mic here: let the app do it.
+                // Model not downloaded yet, or iOS refused the mic here. On a tap, let the app do it; when the
+                // keyboard just opened, only use the app if its session is already on, so it never jumps apps.
                 await local.cancel()
                 listeningLocally = false
-                startThroughApp()
+                if !automatic || Bridge.sessionAlive { startThroughApp() } else { mic = .idle }
             }
         }
     }
 
-    private func stopLocal() {
+    private func stopLocal(then action: (() -> Void)? = nil) {
         mic = .transcribing
         Task {
             let text = await local.stop()
             listeningLocally = false
-            liveText = ""
-            insert(text)
+            finishLive(text)
             mic = .idle
+            action?()
         }
     }
 
     private func startThroughApp() {
         if Bridge.sessionAlive {
+            beginLive()
             Bridge.post(.start)
             mic = .listening
         } else if let url = URL(string: "\(Bridge.urlScheme)://start") {
@@ -144,11 +169,17 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
+    /// The keyboard is going away. Live words already typed stay where they are.
     func stopIfListening() {
-        guard listeningLocally else { return }
-        listeningLocally = false
-        mic = .idle
-        Task { await local.cancel() }
+        if listeningLocally {
+            listeningLocally = false
+            mic = .idle
+            Task { await local.cancel() }
+        } else if mic == .listening {
+            Bridge.post(.cancel)
+            mic = .idle
+        }
+        beginLive()
     }
 
     func syncPhase() {
@@ -156,15 +187,73 @@ final class KeyboardModel: ObservableObject {
         guard Bridge.sessionAlive else { if mic != .waitingForApp { mic = .idle }; return }
         switch Bridge.phase {
         case .idle: mic = .idle
-        case .listening: mic = .listening
+        case .listening:
+            if mic != .listening { beginLive() }
+            mic = .listening
         case .transcribing: mic = .transcribing
         }
     }
 
+    /// Live words from the app's take.
+    func partialArrived() {
+        guard mic == .listening, !listeningLocally else { return }
+        showLive(Bridge.partial)
+    }
+
     func insertPendingTranscript() {
         guard let text = Bridge.takeTranscript() else { return }
-        insert(text)
+        finishLive(text)
         mic = .idle
+    }
+
+    // MARK: Live text in the field
+
+    private func beginLive() {
+        shown = ""
+        previouslyShown = ""
+        liveLost = false
+    }
+
+    /// Makes the take's words in the field read `text`, deleting and typing only the part that changed.
+    private func showLive(_ text: String) {
+        guard !liveLost, let proxy = proxy() else { return }
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if shown.isEmpty {
+            let before = proxy.documentContextBeforeInput ?? ""
+            spacer = (before.isEmpty || before.last?.isWhitespace == true) ? "" : " "
+        } else if !cursorIsAfterLiveWords(proxy) {
+            liveLost = true
+            return
+        }
+        let target = words.isEmpty ? "" : spacer + words
+        let keep = zip(shown, target).prefix(while: { $0 == $1 }).count
+        for _ in 0..<(shown.count - keep) { proxy.deleteBackward() }
+        let added = String(target.dropFirst(keep))
+        if !added.isEmpty { proxy.insertText(added) }
+        previouslyShown = shown
+        shown = target
+    }
+
+    /// Some apps update the text before the cursor a moment late, so the previous live words count too.
+    private func cursorIsAfterLiveWords(_ proxy: UITextDocumentProxy) -> Bool {
+        let before = proxy.documentContextBeforeInput ?? ""
+        func ends(with words: String) -> Bool {
+            before.count >= words.count ? before.hasSuffix(words) : words.hasSuffix(before)
+        }
+        return ends(with: shown) || ends(with: previouslyShown)
+    }
+
+    /// The take is over: swap the live words for the final transcript.
+    private func finishLive(_ text: String) {
+        defer { beginLive() }
+        if shown.isEmpty {
+            insert(text)
+        } else if liveLost {
+            let typed = shown.trimmingCharacters(in: .whitespaces)
+            insert(text.hasPrefix(typed) ? String(text.dropFirst(typed.count)).trimmingCharacters(in: .whitespaces) : "")
+        } else if !text.isEmpty {
+            showLive(text)
+        }
     }
 
     private func insert(_ text: String) {
@@ -174,12 +263,29 @@ final class KeyboardModel: ObservableObject {
         proxy.insertText((needsSpace ? " " : "") + text)
     }
 
-    func type(_ key: String) {
-        proxy()?.insertText(shifted ? key.uppercased() : key)
-        shifted = false
+    // MARK: Keys. Touching a key while listening ends the take first, so the live words stay put.
+
+    private func afterListening(_ action: @escaping () -> Void) {
+        guard mic == .listening else { action(); return }
+        if listeningLocally {
+            stopLocal(then: action)
+        } else {
+            Bridge.post(.cancel)
+            mic = .idle
+            beginLive()
+            action()
+        }
     }
 
-    func delete() { proxy()?.deleteBackward() }
-    func newline() { proxy()?.insertText("\n") }
-    func space() { proxy()?.insertText(" ") }
+    func type(_ key: String) {
+        afterListening { [weak self] in
+            guard let self else { return }
+            self.proxy()?.insertText(self.shifted ? key.uppercased() : key)
+            self.shifted = false
+        }
+    }
+
+    func delete() { afterListening { [weak self] in self?.proxy()?.deleteBackward() } }
+    func newline() { afterListening { [weak self] in self?.proxy()?.insertText("\n") } }
+    func space() { afterListening { [weak self] in self?.proxy()?.insertText(" ") } }
 }

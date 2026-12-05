@@ -55,7 +55,7 @@ struct KeyboardView: View {
     private var micIcon: String {
         switch model.mic {
         case .idle, .waitingForApp: return "mic.fill"
-        case .listening: return "stop.fill"
+        case .listening: return "waveform"
         case .transcribing: return "ellipsis"
         }
     }
@@ -65,7 +65,7 @@ struct KeyboardView: View {
         switch model.mic {
         case .idle: return "Talk"
         case .waitingForApp: return "Swipe back, then tap"
-        case .listening: return model.liveText.isEmpty ? "Done" : String(model.liveText.suffix(28))
+        case .listening: return "Listening · tap when done"
         case .transcribing: return "Typing it…"
         }
     }

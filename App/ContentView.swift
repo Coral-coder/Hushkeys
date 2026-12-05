@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var session: DictationSession
     @EnvironmentObject private var setup: KeyboardSetup
+    @State private var autoListen = Bridge.autoListen
 
     var body: some View {
         NavigationStack {
@@ -15,6 +16,8 @@ struct ContentView: View {
                     }
                 }
                 Section("Keyboard dictation") {
+                    Toggle("Start listening when the keyboard opens", isOn: $autoListen)
+                        .onChange(of: autoListen) { _, on in Bridge.autoListen = on }
                     LabeledContent("Microphone", value: setup.micAllowed ? "Allowed" : "Not allowed")
                     LabeledContent("Speech model", value: setup.modelStatus)
                 }
@@ -35,7 +38,7 @@ struct ContentView: View {
                 Section("Set up the keyboard") {
                     Text("1. Settings > General > Keyboard > Keyboards > Add New Keyboard > Hushkeys")
                     Text("2. Tap Hushkeys and turn on Allow Full Access")
-                    Text("3. In any app, switch to Hushkeys with the globe key and tap the mic")
+                    Text("3. In any app, switch to Hushkeys with the globe key and just talk. Your words appear as you speak; tap the bar when you're done.")
                 }
             }
             .navigationTitle("Hushkeys")

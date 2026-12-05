@@ -17,6 +17,12 @@ final class DictationSession: ObservableObject {
     private let engine = AVAudioEngine()
     private let capture = SampleCapture()
     private let transcriber = Transcriber()
+    /// Apple's live transcriber runs beside Parakeet so the keyboard can type your words as you speak;
+    /// Parakeet's transcript replaces them when you finish.
+    private let live = LiveTranscriber()
+    private let liveSlot = FeederSlot()
+    private var liveStart: Task<Void, Never>?
+    private var inputFormat: AVAudioFormat?
     private let listener = SignalListener()
     private var heartbeatTimer: Timer?
     private var lastActivity = Date()
@@ -54,8 +60,10 @@ final class DictationSession: ObservableObject {
             let format = input.outputFormat(forBus: 0)
             capture.configure(inputFormat: format)
             input.removeTap(onBus: 0)
-            input.installTap(onBus: 0, bufferSize: 4096, format: format) { [capture] buffer, _ in
+            inputFormat = format
+            input.installTap(onBus: 0, bufferSize: 4096, format: format) { [capture, liveSlot] buffer, _ in
                 capture.append(buffer)
+                liveSlot.feed(buffer)
             }
             engine.prepare()
             try engine.start()
@@ -89,12 +97,34 @@ final class DictationSession: ObservableObject {
         guard alive else { return }
         lastActivity = Date()
         capture.start()
+        startLive()
         setPhase(.listening)
     }
 
     private func cancelTake() {
         _ = capture.stop()
+        Task { await stopLive(cancel: true) }
         setPhase(.idle)
+    }
+
+    private func startLive() {
+        guard let format = inputFormat else { return }
+        Bridge.publishPartial("")
+        live.onText = { text in Bridge.publishPartial(text) }
+        liveStart = Task { [live, liveSlot] in
+            // No live words if Apple's speech model isn't installed; Parakeet still types it all at the end.
+            if let feeder = try? await live.start(inputFormat: format) { liveSlot.set(feeder) }
+        }
+    }
+
+    /// Returns Apple's transcript of the take, a fallback if Parakeet gives nothing.
+    @discardableResult
+    private func stopLive(cancel: Bool) async -> String {
+        await liveStart?.value
+        liveStart = nil
+        liveSlot.set(nil)
+        if cancel { await live.cancel(); return "" }
+        return await live.finish()
     }
 
     private func finishTake() async {
@@ -102,13 +132,16 @@ final class DictationSession: ObservableObject {
         let samples = capture.stop()
         lastActivity = Date()
         setPhase(.transcribing)
+        let liveText = await stopLive(cancel: false)
+        var text = ""
         do {
-            let text = try await transcriber.transcribe(samples)
-            lastText = text
-            if !text.isEmpty { Bridge.publish(text) }
+            text = try await transcriber.transcribe(samples)
         } catch {
             errorText = "Transcription failed: \(error.localizedDescription)"
         }
+        if text.isEmpty { text = liveText }
+        lastText = text
+        if !text.isEmpty { Bridge.publish(text) }
         setPhase(.idle)
     }
 
