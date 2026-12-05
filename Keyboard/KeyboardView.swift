@@ -14,6 +14,10 @@ struct KeyboardView: View {
             }
         }
         .padding(.bottom, 2)
+        .background {
+            if Theme.hasBackground { ThemeBackground().ignoresSafeArea() }
+        }
+        .id(model.themeVersion)
     }
 
     // MARK: Keyboard mode

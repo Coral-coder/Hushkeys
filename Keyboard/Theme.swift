@@ -1,37 +1,84 @@
 import SwiftUI
 import UIKit
 
-/// Keyboard colours that follow the system light/dark look, close to Apple's own keyboard.
-/// The keyboard's background is left clear so iOS draws its standard keyboard backdrop behind the keys.
+/// The keyboard's colours and shapes, from the theme chosen in the Hushkeys app (`ThemeSpec`).
+/// The System theme leaves the background clear so iOS draws its own keyboard backdrop.
 enum Theme {
-    private static func dynamic(light: UIColor, dark: UIColor) -> UIColor {
-        UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+    nonisolated(unsafe) private(set) static var spec = ThemeSpec.system
+    nonisolated(unsafe) private(set) static var photo: UIImage?
+
+    /// Reads the chosen theme again. Called each time the keyboard appears.
+    /// Returns true if anything changed.
+    @discardableResult
+    static func reload() -> Bool {
+        let new = Prefs.currentTheme
+        let newPhoto = new.photo ? UIImage(contentsOfFile: Prefs.themePhotoURL.path) : nil
+        let changed = new != spec || (newPhoto == nil) != (photo == nil) || new.photo
+        spec = new
+        photo = newPhoto
+        return changed
+    }
+
+    private static func color(_ pick: @escaping (ThemeSpec.Palette) -> String) -> UIColor {
+        let theme = spec
+        let light = UIColor(hex: pick(theme.light))
+        guard let dark = theme.dark else { return light }
+        let darkColor = UIColor(hex: pick(dark))
+        return UIColor { $0.userInterfaceStyle == .dark ? darkColor : light }
     }
 
     /// Letter and character keys.
-    static let key = dynamic(light: .white, dark: UIColor(white: 0.42, alpha: 1))
+    static var key: UIColor { color { $0.key } }
     /// Shift, delete, 123, globe, return.
-    static let special = dynamic(light: UIColor(red: 0.67, green: 0.70, blue: 0.74, alpha: 1),
-                                 dark: UIColor(white: 0.27, alpha: 1))
+    static var special: UIColor { color { $0.special } }
     /// The thin shadow under each key.
-    static let keyShadow = dynamic(light: UIColor(red: 0.53, green: 0.54, blue: 0.56, alpha: 1),
-                                   dark: UIColor(white: 0, alpha: 0.55))
-    static let label = dynamic(light: .black, dark: .white)
-    static let secondaryLabel = dynamic(light: UIColor(white: 0.25, alpha: 0.75), dark: UIColor(white: 1, alpha: 0.6))
+    static var keyShadow: UIColor { color { $0.shadow } }
+    static var label: UIColor { color { $0.label } }
+    static var secondaryLabel: UIColor { color { $0.secondary } }
     /// Return key when the field names an action (Send, Go, Search...).
-    static let action = UIColor.systemBlue
-    static let swipeTrail = dynamic(light: UIColor.systemBlue.withAlphaComponent(0.45),
-                                    dark: UIColor.systemTeal.withAlphaComponent(0.55))
+    static var action: UIColor { color { $0.action } }
+    static var actionLabel: UIColor { color { $0.actionLabel } }
+    static var swipeTrail: UIColor { color { $0.trail } }
     static let listening = UIColor.systemRed
 
-    static let keyCorner: CGFloat = 6
+    static var keyCorner: CGFloat { CGFloat(spec.keyCorner) }
+    static var keyBorders: Bool { spec.keyBorders }
+
+    /// The theme draws its own background (a colour, gradient or photo) instead of the system backdrop.
+    static var hasBackground: Bool { photo != nil || spec.light.background != nil }
 }
 
 extension Color {
-    static let hkKey = Color(uiColor: Theme.key)
-    static let hkSpecial = Color(uiColor: Theme.special)
-    static let hkLabel = Color(uiColor: Theme.label)
-    static let hkSecondary = Color(uiColor: Theme.secondaryLabel)
-    static let hkShadow = Color(uiColor: Theme.keyShadow)
-    static let hkListening = Color(uiColor: Theme.listening)
+    static var hkKey: Color { Color(uiColor: Theme.key) }
+    static var hkSpecial: Color { Color(uiColor: Theme.special) }
+    static var hkLabel: Color { Color(uiColor: Theme.label) }
+    static var hkSecondary: Color { Color(uiColor: Theme.secondaryLabel) }
+    static var hkShadow: Color { Color(uiColor: Theme.keyShadow) }
+    static var hkListening: Color { Color(uiColor: Theme.listening) }
+}
+
+/// The keyboard's background for themes that have one.
+struct ThemeBackground: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        if let photo = Theme.photo {
+            Image(uiImage: photo)
+                .resizable()
+                .scaledToFill()
+                .overlay(Color.black.opacity(min(max(Theme.spec.photoDim, 0), 0.8)))
+                .clipped()
+        } else {
+            let palette = Theme.spec.palette(dark: scheme == .dark)
+            if let top = palette.background {
+                let start = Color(uiColor: UIColor(hex: top))
+                if let bottom = palette.backgroundEnd {
+                    LinearGradient(colors: [start, Color(uiColor: UIColor(hex: bottom))],
+                                   startPoint: .top, endPoint: .bottom)
+                } else {
+                    start
+                }
+            }
+        }
+    }
 }

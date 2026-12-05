@@ -10,7 +10,8 @@ extension KeyboardModel: KeyGridHost {
             returnIsAction: returnIsAction,
             swipeEnabled: swipeEnabled && layer == .letters,
             numberRowHeight: numberRowHeight,
-            rowHeight: rowHeight)
+            rowHeight: rowHeight,
+            themeVersion: themeVersion)
     }
 
     // MARK: Reading the text field

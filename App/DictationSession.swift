@@ -16,7 +16,8 @@ final class DictationSession: ObservableObject {
     @Published private(set) var lastText = ""
     @Published var errorText: String?
 
-    /// With nothing said for this long, the session ends and the mic closes. Set in the app (default 30 minutes).
+    /// Safety net: with nothing said for this long, the session ends and the mic closes (default 5 minutes).
+    /// Normally it ends sooner, when the keyboard closes.
     var idleTimeout: TimeInterval { TimeInterval(Prefs.sessionMinutes) * 60 }
 
     private let engine = AVAudioEngine()
@@ -41,7 +42,9 @@ final class DictationSession: ObservableObject {
         if !stale.isEmpty {
             Task { for old in stale { await old.end(nil, dismissalPolicy: .immediate) } }
         }
-        listener.on(.start) { [weak self] in self?.beginTake() }
+        listener.on(.keyboardHidden) { [weak self] in self?.keyboardHidden() }
+        listener.on(.keyboardShown) { [weak self] in self?.keyboardShown() }
+        listener.on(.start) { [weak self] in self?.keyboardShown(); self?.beginTake() }
         listener.on(.stop) { [weak self] in Task { await self?.finishTake() } }
         listener.on(.cancel) { [weak self] in self?.cancelTake() }
     }
@@ -113,6 +116,8 @@ final class DictationSession: ObservableObject {
     }
 
     func endSession() {
+        pendingEnd?.cancel()
+        pendingEnd = nil
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
         engine.inputNode.removeTap(onBus: 0)
@@ -125,9 +130,42 @@ final class DictationSession: ObservableObject {
         endActivity()
     }
 
+    // MARK: Keyboard closing
+
+    /// How long after the keyboard closes the mic stays on, so moving between text fields
+    /// (which closes and reopens the keyboard) doesn't turn it off.
+    static let keyboardGrace: TimeInterval = 10
+    private var pendingEnd: Task<Void, Never>?
+
+    /// The keyboard closed: turn the mic off shortly, unless it comes back. Ignored while this app is on
+    /// screen, because opening the app is itself what closed the keyboard.
+    private func keyboardHidden() {
+        guard alive, UIApplication.shared.applicationState != .active else { return }
+        pendingEnd?.cancel()
+        pendingEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.keyboardGrace))
+            guard !Task.isCancelled, let self, self.alive else { return }
+            if self.phase == .listening { self.cancelTake() }
+            // Let a take that's being transcribed finish first, so its words still arrive.
+            var waited = 0
+            while self.phase == .transcribing, waited < 120, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                waited += 1
+            }
+            guard !Task.isCancelled else { return }
+            self.endSession()
+        }
+    }
+
+    private func keyboardShown() {
+        pendingEnd?.cancel()
+        pendingEnd = nil
+    }
+
     // MARK: Live Activity
 
-    private var endsAt: Date { lastActivity.addingTimeInterval(idleTimeout) }
+    /// The mic now turns off when the keyboard closes, so the Live Activity shows no countdown.
+    private var endsAt: Date? { nil }
 
     private func startActivity() {
         guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
@@ -140,7 +178,7 @@ final class DictationSession: ObservableObject {
     /// Moves the "turns off in" time when dictation pushes the timeout back.
     private func updateActivity() {
         guard let activity else { return }
-        let target = endsAt
+        guard let target = endsAt else { return }
         if let shown = activityEndsAt, abs(shown.timeIntervalSince(target)) < 5 { return }
         activityEndsAt = target
         let state = ListeningAttributes.ContentState(endsAt: target)

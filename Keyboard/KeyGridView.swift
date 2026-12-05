@@ -32,6 +32,8 @@ final class KeyGridView: UIView {
         var swipeEnabled = true
         var numberRowHeight: CGFloat = 44
         var rowHeight: CGFloat = 52
+        /// Bumped when the theme changes, so the keys repaint.
+        var themeVersion = 0
     }
 
     private(set) var config = Config()
@@ -111,6 +113,9 @@ final class KeyGridView: UIView {
     }
 
     private func refreshLabels() {
+        popup.applyTheme()
+        alternates.applyTheme()
+        refreshColors()
         for key in keys { key.view.configure(kind: key.spec.kind, config: config, numberRow: config.rows[key.row].isNumberRow) }
     }
 
@@ -462,6 +467,8 @@ final class KeyView: UIView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     func configure(kind: KeyKind, config: KeyGridView.Config, numberRow: Bool) {
+        layer.cornerRadius = Theme.keyCorner
+        layer.shadowOpacity = Theme.keyBorders ? 1 : 0
         special = kind.isSpecial
         action = false
         shiftOn = false
@@ -524,8 +531,13 @@ final class KeyView: UIView {
         else if shiftOn { base = Theme.key }
         else { base = special ? Theme.special : Theme.key }
         let pressedColor: UIColor = action ? Theme.action.withAlphaComponent(0.7) : (special || shiftOn ? Theme.key : Theme.special)
-        backgroundColor = pressed ? pressedColor : base
-        let text: UIColor = action ? .white : Theme.label
+        if Theme.keyBorders || action || shiftOn {
+            backgroundColor = pressed ? pressedColor : base
+        } else {
+            // Borderless: no key shapes, only a soft highlight under the finger.
+            backgroundColor = pressed ? Theme.special : .clear
+        }
+        let text: UIColor = action ? Theme.actionLabel : Theme.label
         label.textColor = text
         icon.tintColor = text
     }
@@ -573,6 +585,11 @@ final class KeyPopupView: UIView {
 
     func refreshShadow() { layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor }
 
+    func applyTheme() {
+        backgroundColor = Theme.key
+        label.textColor = Theme.label
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         label.frame = bounds.insetBy(dx: 4, dy: 2)
@@ -610,6 +627,7 @@ final class AlternatesView: UIView {
             label.text = text
             label.textAlignment = .center
             label.font = .systemFont(ofSize: 24)
+            label.textColor = Theme.label
             label.layer.cornerRadius = 7
             label.layer.cornerCurve = .continuous
             label.clipsToBounds = true
@@ -628,11 +646,13 @@ final class AlternatesView: UIView {
         guard index != selectedIndex else { return false }
         selectedIndex = index
         for (i, label) in labels.enumerated() {
-            label.backgroundColor = i == index ? .systemBlue : .clear
-            label.textColor = i == index ? .white : Theme.label
+            label.backgroundColor = i == index ? Theme.action : .clear
+            label.textColor = i == index ? Theme.actionLabel : Theme.label
         }
         return true
     }
+
+    func applyTheme() { backgroundColor = Theme.key }
 
     func refreshShadow() { layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor }
 }

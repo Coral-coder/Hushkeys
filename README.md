@@ -24,9 +24,11 @@ code is kept in case a future iOS allows it.
 refuses the mic inside the keyboard, **Talk** opens the Hushkeys app instead (Apple DTS's suggested way).
 The app listens with NVIDIA **Parakeet TDT 0.6B v3** through
 [FluidAudio](https://github.com/FluidInference/FluidAudio). Swipe back, tap **Done**, and the text comes
-back through the App Group `group.com.lightwave.hush`. That session stays open for 30 minutes by
-default (5, 15, 30 or 60 in the app), so later dictations skip the app switch. The app shows why the
-keyboard had to fall back.
+back through the App Group `group.com.lightwave.hush`. The mic stays on while the keyboard is open, so
+later dictations skip the app switch, and turns off about 10 seconds after the keyboard closes (Apple:
+recording must begin in the foreground, so the next one needs the app or the Control Center button
+again). The Parakeet model stays loaded while iOS keeps the app in memory; a cold load takes about 3.4 s
+on an iPhone 16 Pro Max and 4.4 s on an iPhone 13 (FluidAudio's benchmarks).
 
 **Starting the mic without the app (untested on a phone).** A **Start Hushkeys** control for Control
 Center, the Lock Screen and the Action Button, plus Start/Stop shortcuts for Siri, Shortcuts and Back Tap.
@@ -51,10 +53,24 @@ app's name at the top left, and the app shows that hint while it listens.
 - Suggestions, autocorrect (tap delete right after a fix to undo it), next-word predictions from what
   you've typed, your text replacements and contact names (needs Full Access).
 - Auto-capitals, double-space period, haptics and key clicks, each switchable in the app.
-- System light and dark look.
+- Themes: System, Borderless (Gboard-style, no key outlines), Midnight, Ocean, Sakura, Forest, Paper,
+  Terminal, High contrast, or your own colours, corner roundness, outlines and a photo background.
 
 Word list: [wordfreq](https://github.com/rspeer/wordfreq) frequencies (data CC BY-SA 4.0) filtered by
 [SCOWL](http://wordlist.aspell.net/) spellings. `Design/wordlist/make_wordlist.py` rebuilds it.
+
+## Privacy
+
+- No analytics, tracking, ads or crash-reporting SDKs. The only package is FluidAudio, for Parakeet.
+- What you type and say stays on the phone. Typing, swipe, autocorrect, learned words and themes never
+  touch the network.
+- The network is used only to download speech models once: Parakeet (about 480 MB, through FluidAudio)
+  and Apple's speech model for your language (through iOS). After that, dictation works offline.
+- The mic is on only while the keyboard is open after you start it, and turns off about 10 seconds after
+  the keyboard closes. Between dictations the audio is thrown away, not saved.
+- A theme photo is one picture you pick; Hushkeys gets no access to the rest of your library.
+
+Android: see `Design/PORTING.md` for what can be reused.
 
 ## Layout
 

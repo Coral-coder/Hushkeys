@@ -1,0 +1,149 @@
+import Foundation
+import UIKit
+
+/// A keyboard theme as plain data: hex colours and a few numbers. It's stored as JSON in the App Group,
+/// so the same theme files can drive an Android version later. See Design/PORTING.md.
+struct ThemeSpec: Codable, Equatable, Identifiable, Sendable {
+    struct Palette: Codable, Equatable, Sendable {
+        /// Keyboard background. nil means the system keyboard backdrop.
+        var background: String?
+        /// With a background, a second colour makes a top-to-bottom gradient.
+        var backgroundEnd: String?
+        var key: String
+        var special: String
+        var label: String
+        var secondary: String
+        var action: String
+        var actionLabel: String
+        var shadow: String
+        var trail: String
+    }
+
+    var id: String
+    var name: String
+    var light: Palette
+    /// Colours in dark mode. nil means the theme looks the same in light and dark.
+    var dark: Palette?
+    /// Key corner radius in points.
+    var keyCorner: Double
+    /// false draws no key shapes, only the letters, like Gboard's borderless themes.
+    var keyBorders: Bool
+    /// Use the photo picked in the app as the background.
+    var photo: Bool
+    /// How much the photo is darkened so the letters stay readable, 0 to 0.8.
+    var photoDim: Double
+
+    func palette(dark isDark: Bool) -> Palette { isDark ? (dark ?? light) : light }
+}
+
+extension ThemeSpec {
+    static let customID = "custom"
+
+    /// Close to Apple's own keyboard, light and dark.
+    static let system = ThemeSpec(
+        id: "system", name: "System",
+        light: Palette(background: nil, backgroundEnd: nil, key: "#FFFFFF", special: "#ABB3BD",
+                       label: "#000000", secondary: "#404040BF", action: "#0A84FF", actionLabel: "#FFFFFF",
+                       shadow: "#898A8E", trail: "#0A84FF73"),
+        dark: Palette(background: nil, backgroundEnd: nil, key: "#6B6B6B", special: "#454545",
+                      label: "#FFFFFF", secondary: "#FFFFFF99", action: "#0A84FF", actionLabel: "#FFFFFF",
+                      shadow: "#0000008C", trail: "#64D2FF8C"),
+        keyCorner: 6, keyBorders: true, photo: false, photoDim: 0.35)
+
+    static let presets: [ThemeSpec] = [
+        system,
+        ThemeSpec(
+            id: "borderless", name: "Borderless",
+            light: Palette(background: "#ECEFF3", backgroundEnd: nil, key: "#FFFFFF", special: "#D5DAE1",
+                           label: "#1C1C1E", secondary: "#3C3C4399", action: "#1A73E8", actionLabel: "#FFFFFF",
+                           shadow: "#00000000", trail: "#1A73E873"),
+            dark: Palette(background: "#202124", backgroundEnd: nil, key: "#3C4043", special: "#2D2F33",
+                          label: "#E8EAED", secondary: "#E8EAED99", action: "#8AB4F8", actionLabel: "#202124",
+                          shadow: "#00000000", trail: "#8AB4F88C"),
+            keyCorner: 8, keyBorders: false, photo: false, photoDim: 0.35),
+        ThemeSpec(
+            id: "midnight", name: "Midnight",
+            light: Palette(background: "#0D1117", backgroundEnd: "#161B22", key: "#21262D", special: "#161B22",
+                           label: "#E6EDF3", secondary: "#8B949E", action: "#2F81F7", actionLabel: "#FFFFFF",
+                           shadow: "#00000099", trail: "#2F81F78C"),
+            dark: nil, keyCorner: 8, keyBorders: true, photo: false, photoDim: 0.35),
+        ThemeSpec(
+            id: "ocean", name: "Ocean",
+            light: Palette(background: "#0B3D5C", backgroundEnd: "#0E6E8C", key: "#FFFFFF2E", special: "#FFFFFF1A",
+                           label: "#FFFFFF", secondary: "#FFFFFFB3", action: "#2EC4B6", actionLabel: "#00303D",
+                           shadow: "#00000040", trail: "#2EC4B6A6"),
+            dark: nil, keyCorner: 10, keyBorders: true, photo: false, photoDim: 0.35),
+        ThemeSpec(
+            id: "sakura", name: "Sakura",
+            light: Palette(background: "#FCE4EC", backgroundEnd: "#F8BBD0", key: "#FFFFFF", special: "#F3C1D3",
+                           label: "#4A1F33", secondary: "#4A1F3399", action: "#D81B60", actionLabel: "#FFFFFF",
+                           shadow: "#C2185B40", trail: "#D81B6080"),
+            dark: Palette(background: "#2A1420", backgroundEnd: "#3B1A2C", key: "#5A2D43", special: "#3F2030",
+                          label: "#FDE7EF", secondary: "#FDE7EF99", action: "#F06292", actionLabel: "#2A1420",
+                          shadow: "#00000080", trail: "#F062928C"),
+            keyCorner: 12, keyBorders: true, photo: false, photoDim: 0.35),
+        ThemeSpec(
+            id: "forest", name: "Forest",
+            light: Palette(background: "#1B2E22", backgroundEnd: "#24412F", key: "#2F5139", special: "#22392A",
+                           label: "#E8F3EA", secondary: "#B5CDB9", action: "#7BC67E", actionLabel: "#10221A",
+                           shadow: "#00000080", trail: "#7BC67E99"),
+            dark: nil, keyCorner: 7, keyBorders: true, photo: false, photoDim: 0.35),
+        ThemeSpec(
+            id: "paper", name: "Paper",
+            light: Palette(background: "#F4EFE6", backgroundEnd: nil, key: "#FFFDF8", special: "#E4DCCD",
+                           label: "#2B2620", secondary: "#2B262099", action: "#B5651D", actionLabel: "#FFFFFF",
+                           shadow: "#B9AE9C", trail: "#B5651D80"),
+            dark: Palette(background: "#2B2620", backgroundEnd: nil, key: "#4A4239", special: "#3A332B",
+                          label: "#F4EFE6", secondary: "#F4EFE699", action: "#E39B5A", actionLabel: "#2B2620",
+                          shadow: "#00000080", trail: "#E39B5A8C"),
+            keyCorner: 4, keyBorders: true, photo: false, photoDim: 0.35),
+        ThemeSpec(
+            id: "terminal", name: "Terminal",
+            light: Palette(background: "#000000", backgroundEnd: nil, key: "#0A140A", special: "#000000",
+                           label: "#39FF14", secondary: "#39FF1499", action: "#39FF14", actionLabel: "#000000",
+                           shadow: "#39FF1433", trail: "#39FF14A6"),
+            dark: nil, keyCorner: 2, keyBorders: true, photo: false, photoDim: 0.35),
+        ThemeSpec(
+            id: "contrast", name: "High contrast",
+            light: Palette(background: "#FFFFFF", backgroundEnd: nil, key: "#FFFFFF", special: "#000000",
+                           label: "#000000", secondary: "#000000", action: "#000000", actionLabel: "#FFFFFF",
+                           shadow: "#000000", trail: "#000000A6"),
+            dark: Palette(background: "#000000", backgroundEnd: nil, key: "#000000", special: "#FFFFFF",
+                          label: "#FFFFFF", secondary: "#FFFFFF", action: "#FFFFFF", actionLabel: "#000000",
+                          shadow: "#FFFFFF", trail: "#FFFFFFA6"),
+            keyCorner: 6, keyBorders: true, photo: false, photoDim: 0.35),
+    ]
+
+    /// A starting point for the custom theme: a copy of `base` with the custom id.
+    static func custom(from base: ThemeSpec) -> ThemeSpec {
+        var theme = base
+        theme.id = customID
+        theme.name = "Custom"
+        return theme
+    }
+}
+
+extension UIColor {
+    /// "#RRGGBB" or "#RRGGBBAA". Anything else gives clear.
+    convenience init(hex: String) {
+        var text = hex.trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("#") { text.removeFirst() }
+        guard text.count == 6 || text.count == 8, let value = UInt64(text, radix: 16) else {
+            self.init(white: 0, alpha: 0)
+            return
+        }
+        let rgba = text.count == 6 ? (value << 8) | 0xFF : value
+        self.init(red: CGFloat((rgba >> 24) & 0xFF) / 255,
+                  green: CGFloat((rgba >> 16) & 0xFF) / 255,
+                  blue: CGFloat((rgba >> 8) & 0xFF) / 255,
+                  alpha: CGFloat(rgba & 0xFF) / 255)
+    }
+
+    /// "#RRGGBBAA" in sRGB.
+    var hexString: String {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        func byte(_ v: CGFloat) -> Int { Int((min(max(v, 0), 1) * 255).rounded()) }
+        return String(format: "#%02X%02X%02X%02X", byte(r), byte(g), byte(b), byte(a))
+    }
+}

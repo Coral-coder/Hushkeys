@@ -81,7 +81,7 @@ enum Prefs {
 
     /// How long the app keeps its listening session open with nothing said, so the keyboard needn't jump to it.
     static var sessionMinutes: Int {
-        get { (defaults.object(forKey: "sessionMinutes") as? Int) ?? 30 }
+        get { (defaults.object(forKey: "sessionMinutes") as? Int) ?? 5 }
         set { defaults.set(newValue, forKey: "sessionMinutes") }
     }
 
@@ -101,6 +101,35 @@ enum Prefs {
     }
 
     /// Where the keyboard keeps the words it has learned from your typing.
+    // MARK: Theme
+
+    /// The chosen theme: a preset's id, or ThemeSpec.customID.
+    static var themeID: String {
+        get { defaults.string(forKey: "themeID") ?? ThemeSpec.system.id }
+        set { defaults.set(newValue, forKey: "themeID") }
+    }
+
+    /// The theme made in the app, saved as JSON.
+    static var customTheme: ThemeSpec? {
+        get { defaults.data(forKey: "customTheme").flatMap { try? JSONDecoder().decode(ThemeSpec.self, from: $0) } }
+        set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "customTheme") }
+    }
+
+    static var currentTheme: ThemeSpec {
+        let id = themeID
+        if id == ThemeSpec.customID { return customTheme ?? .system }
+        return ThemeSpec.presets.first { $0.id == id } ?? .system
+    }
+
+    /// The custom theme's background photo, already shrunk to keyboard size by the app.
+    static var themePhotoURL: URL { groupFile("theme-photo.jpg") }
+
+    private static func groupFile(_ name: String) -> URL {
+        let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Bridge.appGroup)
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent(name)
+    }
+
     static var learnedWordsURL: URL {
         let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Bridge.appGroup)
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]

@@ -75,7 +75,7 @@ struct ListeningLiveActivity: Widget {
     }
 }
 
-/// "Turns off in 4:59" while a timeout runs, or "On until you stop it".
+/// "Turns off in 4:59" while a timeout runs, otherwise when the keyboard closes.
 private struct OffLine: View {
     let endsAt: Date?
 
@@ -87,7 +87,7 @@ private struct OffLine: View {
                     .monospacedDigit()
             }
         } else {
-            Text("On until you stop it")
+            Text("Turns off when the keyboard closes")
         }
     }
 }

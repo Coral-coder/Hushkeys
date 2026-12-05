@@ -53,6 +53,7 @@ final class KeyboardViewController: UIInputViewController {
         model.hasFullAccess = hasFullAccess
         model.isLandscape = traitCollection.verticalSizeClass == .compact
         applyAppearance()
+        if Theme.reload() { model.themeVersion += 1 }
         model.keyboardWillAppear()
         model.syncPhase()
         model.insertPendingTranscript()
@@ -139,6 +140,8 @@ final class KeyboardModel: ObservableObject {
     @Published var isLandscape = false { didSet { if isLandscape != oldValue { onResize?() } } }
     /// Loudness of the mic, 0...1, while the keyboard listens by itself.
     @Published var level: Float = 0
+    /// Bumped when the theme changes so every view repaints.
+    @Published var themeVersion = 0
 
     // Typing state (see Typing.swift).
     @Published var layer: KeyLayer = .letters
@@ -206,6 +209,7 @@ final class KeyboardModel: ObservableObject {
     // MARK: Showing and hiding
 
     func keyboardWillAppear() {
+        Bridge.post(.keyboardShown)
         feedback.reload()
         corrector.learned.reload()
         swipeEnabled = Prefs.swipeTyping
@@ -233,6 +237,8 @@ final class KeyboardModel: ObservableObject {
 
     func keyboardWillDisappear() {
         Prefs.micWasOn = mic == .listening || mic == .waitingForApp
+        // Tell the app to turn the mic off, unless the keyboard is going away because it just opened the app.
+        if mic != .waitingForApp { Bridge.post(.keyboardHidden) }
         stopIfListening()
         corrector.learned.save()
     }

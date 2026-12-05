@@ -29,7 +29,7 @@ struct ContentView: View {
                                  + "Your words will appear there as you speak.")
                                 .font(.body)
                             Text("iOS doesn't let keyboards send you back on their own, so this one swipe is yours. "
-                                 + "The mic stays ready for \(sessionMinutes) minutes, so you won't land here again until then.")
+                                 + "The mic stays on while the keyboard is open and turns off when it closes.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -51,6 +51,14 @@ struct ContentView: View {
                 } header: {
                     Text("Start without opening the app")
                 }
+                Section {
+                    NavigationLink {
+                        ThemeScreen()
+                    } label: {
+                        LabeledContent("Theme", value: Prefs.currentTheme.name)
+                    }
+                }
+
                 Section("When the keyboard opens") {
                     Picker("Microphone", selection: $startListening) {
                         ForEach(StartListening.allCases) { Text($0.title).tag($0) }
@@ -99,10 +107,11 @@ struct ContentView: View {
                 }
 
                 Section("Fallback: dictating through this app") {
-                    Picker("Keep the mic ready for", selection: $sessionMinutes) {
-                        ForEach([5, 15, 30, 60], id: \.self) { Text("\($0) minutes").tag($0) }
-                    }
-                    .onChange(of: sessionMinutes) { _, value in Prefs.sessionMinutes = value }
+                    Text("The mic turns off about \(Int(DictationSession.keyboardGrace)) seconds after the keyboard closes, "
+                         + "or after \(sessionMinutes) quiet minutes if you started it from Control Center and never opened the keyboard. "
+                         + "The speech model stays loaded while iOS keeps this app in memory, so the next dictation starts faster.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     LabeledContent("Parakeet model", value: session.modelReady ? "Ready" : "Downloading…")
                     LabeledContent("Session", value: session.alive ? "On" : "Off")
                     LabeledContent("Now", value: session.phase.rawValue.capitalized)

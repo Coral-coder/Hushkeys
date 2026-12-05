@@ -14,6 +14,8 @@ enum Bridge {
         case text = "com.lightwave.hush.text"     // app -> keyboard: transcript is ready
         case state = "com.lightwave.hush.state"   // app -> keyboard: listening/working changed
         case partial = "com.lightwave.hush.partial" // app -> keyboard: live words so far
+        case keyboardHidden = "com.lightwave.hush.keyboard-hidden" // keyboard -> app: turn the mic off soon
+        case keyboardShown = "com.lightwave.hush.keyboard-shown"   // keyboard -> app: keep the mic on
     }
 
     enum Phase: String { case idle, listening, transcribing }
