@@ -60,6 +60,7 @@ final class DictationSession: ObservableObject {
         do { try await transcriber.prepare(); modelReady = true }
         catch { errorText = "Couldn't load the speech model: \(error.localizedDescription)"; return }
         await prepareLiveModel()
+        if Prefs.onlyMyVoice { try? await VoiceFilter.shared.prepare() }
     }
 
     /// The streaming model is English only, so other languages keep Apple's live words.
@@ -291,16 +292,57 @@ final class DictationSession: ObservableObject {
         lastActivity = Date()
         setPhase(.transcribing)
         let liveText = await stopLive(cancel: false)
-        var text = ""
-        do {
-            text = try await transcriber.transcribe(samples)
-        } catch {
-            errorText = "Transcription failed: \(error.localizedDescription)"
+
+        // With "Only my voice" on, other people's speech is cut out before Parakeet writes the text.
+        var heard = samples
+        var filtered = false
+        var nobody = false
+        if Prefs.onlyMyVoice {
+            let match = VoiceMatch(rawValue: Prefs.voiceMatchRaw) ?? .normal
+            switch await VoiceFilter.shared.filter(samples, match: match) {
+            case .all: break
+            case .mine(let mine): heard = mine; filtered = true
+            case .nobody: nobody = true
+            }
         }
-        if text.isEmpty { text = liveText }
+
+        var text = ""
+        if !nobody {
+            do {
+                text = try await transcriber.transcribe(heard)
+            } catch {
+                errorText = "Transcription failed: \(error.localizedDescription)"
+            }
+            // The live words heard everyone, so they only stand in when nothing was cut out.
+            if text.isEmpty && !filtered { text = liveText }
+        }
         lastText = text
-        if !text.isEmpty { Bridge.publish(text) }
+        if !text.isEmpty {
+            Bridge.publish(text)
+        } else if nobody {
+            // An empty transcript tells the keyboard to take back the live words it typed.
+            Bridge.publish("")
+        }
         setPhase(.idle)
+    }
+
+    // MARK: Learning your voice
+
+    /// Starts recording a clip of you for your voiceprint. Returns false if the mic couldn't open or
+    /// a dictation is in progress.
+    func startVoiceClip() async -> Bool {
+        guard phase == .idle else { return false }
+        await startSession()
+        guard alive else { return false }
+        lastActivity = Date()
+        capture.start()
+        return true
+    }
+
+    /// Ends the clip and returns it as 16 kHz mono samples.
+    func stopVoiceClip() -> [Float] {
+        lastActivity = Date()
+        return capture.stop()
     }
 
     private func setPhase(_ new: Bridge.Phase) {

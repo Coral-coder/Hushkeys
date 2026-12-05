@@ -57,6 +57,11 @@ struct ContentView: View {
                     } label: {
                         LabeledContent("Theme", value: Prefs.currentTheme.name)
                     }
+                    NavigationLink {
+                        VoiceScreen()
+                    } label: {
+                        LabeledContent("Your voice", value: Prefs.onlyMyVoice ? "Only you" : "Everyone")
+                    }
                 }
 
                 Section("When the keyboard opens") {

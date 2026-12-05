@@ -45,6 +45,20 @@ enum Prefs {
         set { defaults.set(newValue.rawValue, forKey: "startListening") }
     }
 
+    // MARK: Your voice
+
+    /// Only type speech that sounds like the voice learned in the app; other people nearby are left out.
+    static var onlyMyVoice: Bool {
+        get { bool("onlyMyVoice", default: false) }
+        set { defaults.set(newValue, forKey: "onlyMyVoice") }
+    }
+
+    /// How closely a voice must match (a VoiceMatch raw value; the type lives in the app).
+    static var voiceMatchRaw: String {
+        get { defaults.string(forKey: "voiceMatch") ?? "normal" }
+        set { defaults.set(newValue, forKey: "voiceMatch") }
+    }
+
     // MARK: Typing
 
     static var haptics: Bool {

@@ -357,7 +357,8 @@ final class KeyboardModel: ObservableObject {
 
     func insertPendingTranscript() {
         guard let text = Bridge.takeTranscript() else { return }
-        finishLive(text)
+        // Empty means the app heard only other people, so their live words come back out.
+        if text.isEmpty { clearLive() } else { finishLive(text) }
         mic = .idle
     }
 
@@ -456,6 +457,26 @@ final class KeyboardModel: ObservableObject {
             before.count >= words.count ? before.hasSuffix(words) : words.hasSuffix(before)
         }
         return ends(with: shown) || ends(with: previouslyShown)
+    }
+
+    /// Deletes the take's live words, a letter at a time like they came in.
+    private func clearLive() {
+        let wrapUp: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.shown = ""
+            self.previouslyShown = ""
+            self.typingTarget = ""
+            self.liveLost = false
+            self.refresh()
+        }
+        // Words the cursor has moved away from are left alone.
+        guard !liveLost else { wrapUp(); return }
+        afterTyping = wrapUp
+        showLive("")
+        if liveLost || typingTask == nil {
+            afterTyping = nil
+            wrapUp()
+        }
     }
 
     /// The take is over: type out the final transcript in place of the live words.
