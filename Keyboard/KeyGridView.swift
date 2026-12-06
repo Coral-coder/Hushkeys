@@ -5,7 +5,9 @@ import UIKit
 protocol KeyGridHost: AnyObject {
     var shift: ShiftState { get }
     func keyDown(_ kind: KeyKind)
-    func typeLetter(_ letter: String)
+    /// `near`: letter keys close to where the finger landed, with the distance from each key's centre
+    /// in key widths, for autocorrect.
+    func typeLetter(_ letter: String, near: [Character: Float])
     func typeText(_ text: String)
     func deleteBackward(word: Bool)
     func typeSpace()
@@ -196,6 +198,21 @@ final class KeyGridView: UIView {
         return result
     }
 
+    /// Letter keys within reach of `point`, with how far it is from each key's centre in key widths
+    /// (rows count as one key apart).
+    private func lettersNear(_ point: CGPoint) -> [Character: Float] {
+        var result: [Character: Float] = [:]
+        let rowStep = max(config.rowHeight, 1)
+        for key in keys {
+            guard case .letter(let l) = key.spec.kind, let c = l.lowercased().first else { continue }
+            let dx = (point.x - key.visual.midX) / max(unit, 1)
+            let dy = (point.y - key.visual.midY) / rowStep
+            let d = Float(hypot(dx, dy))
+            if d < 1.8 { result[c] = min(result[c] ?? .infinity, d) }
+        }
+        return result
+    }
+
     // MARK: Touches
 
     override func touchesBegan(_ set: Set<UITouch>, with event: UIEvent?) {
@@ -341,7 +358,7 @@ final class KeyGridView: UIView {
         popup.isHidden = true
         state.hold?.cancel()
         switch keys[k].spec.kind {
-        case .letter(let l): host?.typeLetter(l)
+        case .letter(let l): host?.typeLetter(l, near: lettersNear(state.start))
         case .text(let t): host?.typeText(t)
         case .space: host?.typeSpace()
         case .ret: host?.typeReturn()

@@ -7,6 +7,8 @@ import UIKit
 final class Corrector {
     var lexicon: Lexicon?
     let learned = LearnedStore()
+    /// Words in what you're writing right now, so suggestions lean towards your subject.
+    let topic = TopicCache()
     private let checker = UITextChecker()
     private let language: String
     /// Text replacements from Settings > General > Keyboard > Text Replacement: shortcut -> phrase.
@@ -51,47 +53,147 @@ final class Corrector {
         return miss.location == NSNotFound
     }
 
+    // MARK: How likely a word is here
+
+    /// How likely `lower` is as the next word, on the same scale as word frequency (Zipf: 7 is "the"-common,
+    /// 3 is rare), mixing how common the word is, which words usually follow the one before (bundled pairs),
+    /// what you yourself usually type after it, and the words already in what you're writing.
+    func score(_ lower: String, _ context: TypingContext) -> Float {
+        var common: Float = 0
+        let index = lexicon?.index(of: lower)
+        if let index, let lexicon { common = pow(10, lexicon.zipf[index] - 9) }
+        let share = learned.share(of: lower)
+        if share > 0 {
+            // Your own words count even when the list doesn't have them.
+            common = max(common, Float(3.2e-6)) + 0.004 * share
+        }
+        var p = common
+        let previous = context.previous ?? LearnedStore.start
+        if let before = context.previous, let lexicon, let bigrams = lexicon.bigrams,
+           let first = lexicon.index(of: before), bigrams.knows(first) {
+            let pair = index.flatMap { bigrams.logProbability(of: $0, after: first) }.map { pow(10, $0) } ?? 0
+            p = 0.75 * pair + 0.25 * common
+        }
+        let mine = learned.pair(previous, lower)
+        if mine.total > 0 {
+            let weight = Float(mine.total) / Float(mine.total + 4) * 0.6
+            p = (1 - weight) * p + weight * Float(mine.count) / Float(mine.total)
+        }
+        if let before = context.previous, let before2 = context.previous2 {
+            let three = learned.triple(before2, before, lower)
+            if three.total > 0 {
+                let weight = Float(three.total) / Float(three.total + 3) * 0.6
+                p = (1 - weight) * p + weight * Float(three.count) / Float(three.total)
+            }
+        }
+        let topical = topic.share(of: lower)
+        if topical > 0 { p = 0.9 * p + 0.1 * topical }
+        return 9 + log10(max(p, 1e-12))
+    }
+
+    /// The display form of a lowercase word: "i'm" -> "I'm", "nasa" -> "NASA", or how you've typed it.
+    private func display(_ lower: String) -> String {
+        if let lexicon, let index = lexicon.index(of: lower) { return lexicon.words[index] }
+        return learned.form(of: lower) ?? lower
+    }
+
+    // MARK: Fixes
+
     /// The fix autocorrect would make on the next space or punctuation, or nil to leave the word alone.
-    func autocorrection(for word: String) -> String? {
+    func autocorrection(for word: String, _ context: TypingContext = TypingContext()) -> String? {
         guard word.count >= 1 else { return nil }
         if let phrase = replacement(for: word) { return phrase }
         if word == "i" { return "I" }
         guard word.count >= 2 else { return nil }
         if word.lowercased() == "i'm" || word.lowercased() == "im" { return matchCase("I'm", like: word) }
         if isKnown(word) { return nil }
-        guard let best = ranked(for: word).first, best.score >= 2.6 else { return nil }
+        guard let best = ranked(for: word, context).first, best.score >= 2.6 else { return nil }
         return matchCase(best.word, like: word)
     }
 
     /// Up to `limit` fixes for a misspelled word, best first.
-    func corrections(for word: String, limit: Int) -> [String] {
-        ranked(for: word).prefix(limit).map { matchCase($0.word, like: word) }
+    func corrections(for word: String, limit: Int, _ context: TypingContext = TypingContext()) -> [String] {
+        ranked(for: word, context).prefix(limit).map { matchCase($0.word, like: word) }
     }
 
-    /// Completions of a word you're partway through.
-    func completions(for prefix: String, limit: Int) -> [String] {
-        guard let lexicon else { return [] }
-        var result = lexicon.completions(of: prefix, limit: limit)
+    /// Completions of a word you're partway through, the likeliest here first.
+    func completions(for prefix: String, limit: Int, _ context: TypingContext = TypingContext()) -> [String] {
+        guard let lexicon, !prefix.isEmpty else { return [] }
         let lower = prefix.lowercased()
-        for (word, _) in learned.knownWords where word.lowercased().hasPrefix(lower) && word.count > prefix.count {
-            if !result.contains(where: { $0.caseInsensitiveCompare(word) == .orderedSame }) { result.insert(word, at: 0) }
+        var candidates = Set(lexicon.completionIndices(of: lower, limit: 40).map { lexicon.words[$0].lowercased() })
+        candidates.formUnion(learned.words(startingWith: lower))
+        candidates.formUnion(topic.words(startingWith: lower))
+        if let before = context.previous {
+            if let bigrams = lexicon.bigrams, let first = lexicon.index(of: before) {
+                for follower in bigrams.followers(of: first) {
+                    let word = lexicon.words[follower.word].lowercased()
+                    if word.hasPrefix(lower) { candidates.insert(word) }
+                }
+            }
+            for word in learned.followers(of: before, before: context.previous2) where word.hasPrefix(lower) {
+                candidates.insert(word)
+            }
         }
-        return result.prefix(limit).map { matchCase($0, like: prefix) }
+        candidates.remove(lower)
+        return candidates
+            .map { ($0, score($0, context)) }
+            .sorted { $0.1 > $1.1 }
+            .prefix(limit)
+            .map { matchCase(display($0.0), like: prefix) }
+    }
+
+    /// Likely next words after a space, best first. `smart` are guesses from Apple's on-device model,
+    /// best first; they get a lift but still have to make sense here.
+    func predictions(_ context: TypingContext, limit: Int, smart: [String] = []) -> [String] {
+        guard let lexicon else { return [] }
+        var candidates: [String: Float] = [:]
+        if let before = context.previous, let bigrams = lexicon.bigrams, let first = lexicon.index(of: before) {
+            for follower in bigrams.followers(of: first) {
+                candidates[lexicon.words[follower.word].lowercased()] = 0
+            }
+        }
+        for word in learned.followers(of: context.previous ?? LearnedStore.start, before: context.previous2) {
+            candidates[word] = 0
+        }
+        let lift: [Float] = [1.2, 0.8, 0.5]
+        for (rank, word) in smart.enumerated() {
+            let lower = word.lowercased()
+            guard lexicon.contains(lower) || learned.knows(lower) else { continue }
+            candidates[lower] = lift[min(rank, 2)]
+        }
+        if candidates.isEmpty && context.previous == nil {
+            for word in ["i", "the", "it"] { candidates[word] = 0 }
+        }
+        return candidates
+            .map { ($0.key, score($0.key, context) + $0.value) }
+            .sorted { $0.1 > $1.1 }
+            .prefix(limit)
+            .map { display($0.0) }
     }
 
     private struct Candidate { let word: String; let score: Float }
 
-    private func ranked(for word: String) -> [Candidate] {
+    private var rankCache: (key: String, value: [Candidate])?
+
+    private func ranked(for word: String, _ context: TypingContext) -> [Candidate] {
+        let key = [word, context.previous ?? "", context.previous2 ?? "", context.taps == nil ? "" : "t"].joined(separator: "|")
+        if let rankCache, rankCache.key == key { return rankCache.value }
+        let value = rank(word, context)
+        rankCache = (key, value)
+        return value
+    }
+
+    private func rank(_ word: String, _ context: TypingContext) -> [Candidate] {
         guard let lexicon else { return [] }
         let lower = word.lowercased()
+        // Where each letter was tapped: how far the finger was from nearby keys, in key widths.
+        let taps = context.taps?.count == lower.count ? context.taps : nil
         var best: [String: Float] = [:]
         func offer(_ candidate: String, penalty: Float) {
             let key = candidate.lowercased()
-            guard key != lower else { return }
-            let frequency = lexicon.frequency(of: key) ?? (learned.knows(key) ? 4.5 : nil)
-            guard let frequency else { return }
-            let display = lexicon.index(of: key).map { lexicon.words[$0] } ?? learned.form(of: key) ?? candidate
-            best[display] = max(best[display] ?? -.infinity, frequency - penalty)
+            guard key != lower, lexicon.contains(key) || learned.knows(key) else { return }
+            let shown = display(key)
+            best[shown] = max(best[shown] ?? -.infinity, score(key, context) - penalty)
         }
 
         if let fixed = lexicon.withApostrophe(lower) { offer(fixed, penalty: 0.1) }
@@ -99,11 +201,17 @@ final class Corrector {
         let letters = Array(lower)
         let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
         for i in 0..<letters.count {
-            // Wrong key: a neighbour on the keyboard is the likeliest slip.
+            // Wrong key: the closer your finger was to the other key, the likelier the slip.
             for c in alphabet where c != letters[i] {
                 var copy = letters
                 copy[i] = c
-                offer(String(copy), penalty: Self.neighbours(letters[i]).contains(c) ? 0.9 : 2.2)
+                let penalty: Float
+                if let taps {
+                    penalty = taps[i][c].map { min(2.6, 0.3 + 1.1 * $0 * $0) } ?? 2.6
+                } else {
+                    penalty = Self.neighbours(letters[i]).contains(c) ? 0.9 : 2.2
+                }
+                offer(String(copy), penalty: penalty)
             }
             // Extra letter.
             var dropped = letters
@@ -125,8 +233,9 @@ final class Corrector {
             }
         }
         let range = NSRange(location: 0, length: (lower as NSString).length)
-        for guess in (checker.guesses(forWordRange: range, in: lower, language: language) ?? []).prefix(6) {
-            offer(guess, penalty: guess.contains(" ") ? 3.0 : 1.5)
+        for guess in (checker.guesses(forWordRange: range, in: lower, language: language) ?? []).prefix(6)
+        where !guess.contains(" ") {
+            offer(guess, penalty: 1.5)
         }
         return best.map { Candidate(word: $0.key, score: $0.value) }.sorted { $0.score > $1.score }
     }
@@ -157,5 +266,69 @@ final class Corrector {
             }
         }
         return result
+    }
+}
+
+/// What's around the word being typed.
+struct TypingContext {
+    /// The word before, in the same sentence (nil at the start of a sentence).
+    var previous: String?
+    /// The word before that.
+    var previous2: String?
+    /// For each letter of the word being typed: nearby letter keys and how far the tap was from each
+    /// key's centre, in key widths.
+    var taps: [[Character: Float]]?
+}
+
+/// The words in the text you're writing (and the last few hundred you typed this session), kept in memory
+/// only, so completions and predictions lean towards your subject.
+@MainActor
+final class TopicCache {
+    private var document: [String: Int] = [:]
+    private var recent: [String] = []
+    private var recentCounts: [String: Int] = [:]
+    private var lastText = ""
+
+    /// Very common words ("the", "and") say nothing about the subject.
+    private func meaningful(_ lower: String, lexicon: Lexicon?) -> Bool {
+        guard lower.count >= 3 else { return false }
+        if let zipf = lexicon?.frequency(of: lower), zipf > 5.4 { return false }
+        return true
+    }
+
+    /// Re-reads the text around the cursor.
+    func read(_ text: String, lexicon: Lexicon?) {
+        guard text != lastText else { return }
+        lastText = text
+        var counts: [String: Int] = [:]
+        for word in text.split(whereSeparator: { !($0.isLetter || $0 == "'") }) {
+            let lower = word.lowercased()
+            if meaningful(lower, lexicon: lexicon) { counts[lower, default: 0] += 1 }
+        }
+        document = counts
+    }
+
+    /// A word you just finished.
+    func add(_ word: String, lexicon: Lexicon?) {
+        let lower = word.lowercased()
+        guard meaningful(lower, lexicon: lexicon) else { return }
+        recent.append(lower)
+        recentCounts[lower, default: 0] += 1
+        if recent.count > 300 {
+            let old = recent.removeFirst()
+            recentCounts[old, default: 1] -= 1
+            if recentCounts[old] == 0 { recentCounts[old] = nil }
+        }
+    }
+
+    func share(of lower: String) -> Float {
+        let total = document.values.reduce(0, +) + recent.count
+        guard total > 0 else { return 0 }
+        let count = Float(document[lower] ?? 0) + 0.5 * Float(recentCounts[lower] ?? 0)
+        return count / Float(total)
+    }
+
+    func words(startingWith prefix: String) -> [String] {
+        (Array(document.keys) + Array(recentCounts.keys)).filter { $0.hasPrefix(prefix) && $0 != prefix }
     }
 }

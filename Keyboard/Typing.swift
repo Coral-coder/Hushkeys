@@ -23,15 +23,30 @@ extension KeyboardModel: KeyGridHost {
         String(context.reversed().prefix(while: { $0.isLetter || $0 == "'" || $0 == "’" }).reversed())
     }
 
-    /// The word before the one being typed (or before the cursor, after a space).
-    private func previousWord(skippingCurrent: Bool = true) -> String? {
+    /// The words before the one being typed (or before the cursor, after a space), nearest last,
+    /// up to two, within the same sentence.
+    private func wordsBefore(skippingCurrent: Bool = true) -> [String] {
         var text = Substring(context)
         if skippingCurrent { text = text.dropLast(currentWord.count) }
-        let words = text.split(whereSeparator: { !($0.isLetter || $0 == "'") })
-        guard let last = words.last else { return nil }
         // Only within the same sentence.
-        if let tail = text.split(whereSeparator: { ".!?\n".contains($0) }).last, !tail.contains(last) { return nil }
-        return String(last)
+        if let end = text.lastIndex(where: { ".!?\n".contains($0) }) { text = text[text.index(after: end)...] }
+        let words = text.split(whereSeparator: { !($0.isLetter || $0 == "'" || $0 == "’") })
+        return words.suffix(2).map { $0.replacingOccurrences(of: "’", with: "'") }
+    }
+
+    /// What's around the word being typed, for autocorrect, completions and predictions.
+    private func typingContext(skippingCurrent: Bool = true) -> TypingContext {
+        let before = wordsBefore(skippingCurrent: skippingCurrent)
+        let word = currentWord
+        let taps = skippingCurrent && wordTaps?.count == word.count && !word.isEmpty ? wordTaps : nil
+        return TypingContext(previous: before.last, previous2: before.count == 2 ? before.first : nil, taps: taps)
+    }
+
+    /// Reads the text around the cursor so suggestions lean towards what you're writing about.
+    func readTopic() {
+        guard learning, let proxy = proxy() else { return }
+        let text = (proxy.documentContextBeforeInput ?? "") + " " + (proxy.documentContextAfterInput ?? "")
+        corrector.topic.read(text, lexicon: corrector.lexicon)
     }
 
     /// Learning stays off in passwords, email addresses, links and number fields.
@@ -70,6 +85,7 @@ extension KeyboardModel: KeyGridHost {
 
     func textDidChange() {
         readTraits()
+        readTopic()
         refresh()
     }
 
@@ -126,11 +142,20 @@ extension KeyboardModel: KeyGridHost {
     func cursorStep() { feedback.step() }
     func globe(from view: UIView, with event: UIEvent?) { inputModeList(view, event) }
 
-    func typeLetter(_ letter: String) {
+    func typeLetter(_ letter: String, near: [Character: Float]) {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
             // After a swiped word, a tapped letter starts a new word.
             if self.lastInsertWasSwipe, self.context.last?.isLetter == true { proxy.insertText(" ") }
+            let before = self.currentWord
+            if before.isEmpty {
+                self.wordTaps = [near]
+            } else if var taps = self.wordTaps, taps.count == before.count {
+                taps.append(near)
+                self.wordTaps = taps
+            } else {
+                self.wordTaps = nil
+            }
             proxy.insertText(self.shift == .off ? letter : letter.uppercased())
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
             self.clearWordState()
@@ -219,8 +244,13 @@ extension KeyboardModel: KeyGridHost {
             }
             if word {
                 for _ in 0..<self.wordDeleteCount() { proxy.deleteBackward() }
+                self.wordTaps = nil
             } else {
                 proxy.deleteBackward()
+                if var taps = self.wordTaps, taps.count == self.currentWord.count + 1 {
+                    taps.removeLast()
+                    self.wordTaps = taps
+                }
             }
             self.clearWordState()
             self.lastSpaceAt = nil
@@ -244,6 +274,7 @@ extension KeyboardModel: KeyGridHost {
     func moveCursor(by offset: Int) {
         proxy()?.adjustTextPosition(byCharacterOffset: offset)
         clearWordState()
+        wordTaps = nil
     }
 
     private func clearWordState() {
@@ -257,10 +288,12 @@ extension KeyboardModel: KeyGridHost {
     private func commitWord(separator: String) {
         guard let proxy = proxy() else { return }
         let word = currentWord
-        let previous = previousWord()
+        let around = typingContext()
+        let previous = around.previous
         var kept = word
         lastCorrection = nil
-        if !word.isEmpty, autocorrectOn, let fix = corrector.autocorrection(for: word), fix != word {
+        wordTaps = nil
+        if !word.isEmpty, autocorrectOn, let fix = corrector.autocorrection(for: word, around), fix != word {
             for _ in 0..<word.count { proxy.deleteBackward() }
             proxy.insertText(fix + separator)
             lastCorrection = (word, fix, separator)
@@ -268,7 +301,10 @@ extension KeyboardModel: KeyGridHost {
         } else {
             proxy.insertText(separator)
         }
-        if !kept.isEmpty, learning { corrector.learned.note(kept, after: previous) }
+        if !kept.isEmpty, learning {
+            corrector.learned.note(kept, after: previous, before: around.previous2)
+            corrector.topic.add(kept, lexicon: corrector.lexicon)
+        }
         lastSwipe = nil
         lastInsertWasSwipe = false
         lastSpaceWasAuto = false
@@ -282,7 +318,8 @@ extension KeyboardModel: KeyGridHost {
             let words = decoder.decode(path, lexicon: lexicon, learned: self.corrector.learned.knownWords)
             guard let best = words.first else { return }
             let text = self.context
-            let previous = self.previousWord(skippingCurrent: false)
+            let around = self.typingContext(skippingCurrent: false)
+            let previous = around.previous
             let needsSpace = !(text.isEmpty || text.last?.isWhitespace == true || "([{\"'“‘/@#".contains(text.last!))
             let cased = self.swipeCase(best)
             proxy.insertText((needsSpace ? " " : "") + cased)
@@ -292,7 +329,11 @@ extension KeyboardModel: KeyGridHost {
             self.lastSpaceWasAuto = false
             self.lastSwipe = (cased, words.map(self.swipeCase))
             self.lastInsertWasSwipe = true
-            if self.learning { self.corrector.learned.note(best, after: previous) }
+            self.wordTaps = nil
+            if self.learning {
+                self.corrector.learned.note(best, after: previous, before: around.previous2)
+                self.corrector.topic.add(best, lexicon: lexicon)
+            }
             self.refresh()
         }
     }
@@ -324,35 +365,57 @@ extension KeyboardModel: KeyGridHost {
         }
         let word = currentWord
         if word.isEmpty {
-            guard learning, let previous = previousWord(skippingCurrent: false), text.last?.isWhitespace == true else {
+            guard learning, text.isEmpty || text.last?.isWhitespace == true else {
                 suggestions = []
                 return
             }
-            suggestions = corrector.learned.predictions(after: previous, limit: 3).map {
-                Suggestion(text: shift == .on ? $0.prefix(1).uppercased() + $0.dropFirst() : $0, kind: .prediction)
+            let around = typingContext(skippingCurrent: false)
+            // Apple's on-device model, when there is one: asked once you pause, then folded in.
+            let recent = String(text.suffix(240))
+            if smart.onUpdate == nil { smart.onUpdate = { [weak self] in self?.refresh() } }
+            let guesses = smart.words(for: recent)
+            if guesses == nil, !recent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                smart.request(context: recent)
+            }
+            let words = corrector.predictions(around, limit: 3, smart: guesses ?? [])
+            // Likeliest in the middle, like Apple's keyboard.
+            let ordered = words.count == 3 ? [words[1], words[0], words[2]] : words
+            suggestions = ordered.map {
+                Suggestion(text: shift == .on ? $0.prefix(1).uppercased() + $0.dropFirst() : $0, kind: .prediction,
+                           isDefault: $0 == words.first && words.count == 3)
             }
             return
         }
+        let around = typingContext()
         var slots: [Suggestion] = []
         let known = corrector.isKnown(word)
-        let fix = autocorrectOn ? corrector.autocorrection(for: word) : nil
+        let fix = autocorrectOn ? corrector.autocorrection(for: word, around) : nil
         if let fix, fix != word {
             slots.append(Suggestion(text: "“\(word)”", kind: .typed))
             let kind: Suggestion.Kind = corrector.replacement(for: word) != nil ? .replacement : .fix
             slots.append(Suggestion(text: fix, kind: kind, isDefault: true))
-            let more = corrector.corrections(for: word, limit: 3) + corrector.completions(for: word, limit: 2)
+            let more = corrector.corrections(for: word, limit: 3, around) + corrector.completions(for: word, limit: 2, around)
             if let other = more.first(where: { $0 != fix && $0 != word }) { slots.append(Suggestion(text: other, kind: .word)) }
         } else if known {
             slots.append(Suggestion(text: "“\(word)”", kind: .typed))
-            for completion in corrector.completions(for: word, limit: 2) { slots.append(Suggestion(text: completion, kind: .word)) }
+            for completion in corrector.completions(for: word, limit: 2, around) {
+                slots.append(Suggestion(text: completion, kind: .word))
+            }
         } else {
             slots.append(Suggestion(text: "“\(word)”", kind: .typed))
-            let more = corrector.completions(for: word, limit: 1) + corrector.corrections(for: word, limit: 2)
+            let more = corrector.completions(for: word, limit: 1, around) + corrector.corrections(for: word, limit: 2, around)
             for other in more where !slots.contains(where: { $0.text == other }) && slots.count < 3 {
                 slots.append(Suggestion(text: other, kind: .word))
             }
         }
         suggestions = Array(slots.prefix(3))
+    }
+
+    /// Remembers a word you finished, for your own predictions and the subject you're writing about.
+    private func learn(_ word: String, _ around: TypingContext) {
+        guard learning, !word.isEmpty else { return }
+        corrector.learned.note(word, after: around.previous, before: around.previous2)
+        corrector.topic.add(word, lexicon: corrector.lexicon)
     }
 
     func pick(_ suggestion: Suggestion) {
@@ -369,29 +432,30 @@ extension KeyboardModel: KeyGridHost {
             case .typed:
                 let word = self.currentWord
                 if !word.isEmpty && !self.corrector.isKnown(word) { self.corrector.learned.approve(word) }
-                let previous = self.previousWord()
+                let around = self.typingContext()
                 proxy.insertText(" ")
-                if self.learning, !word.isEmpty { self.corrector.learned.note(word, after: previous) }
+                self.learn(word, around)
                 self.clearWordState()
                 self.lastSpaceWasAuto = true
             case .prediction:
                 let text = self.context
-                let previous = self.previousWord(skippingCurrent: false)
+                let around = self.typingContext(skippingCurrent: false)
                 let needsSpace = !(text.isEmpty || text.last?.isWhitespace == true)
                 proxy.insertText((needsSpace ? " " : "") + suggestion.text + " ")
-                if self.learning { self.corrector.learned.note(suggestion.text, after: previous) }
+                self.learn(suggestion.text, around)
                 self.clearWordState()
                 self.lastSpaceWasAuto = true
             case .fix, .word, .replacement:
                 let word = self.currentWord
-                let previous = self.previousWord()
+                let around = self.typingContext()
                 for _ in 0..<word.count { proxy.deleteBackward() }
                 proxy.insertText(suggestion.text + " ")
-                if self.learning { self.corrector.learned.note(suggestion.text, after: previous) }
+                self.learn(suggestion.text, around)
                 self.clearWordState()
                 self.lastSpaceWasAuto = true
             }
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
+            self.wordTaps = nil
             self.lastSpaceAt = nil
             self.refresh()
         }

@@ -8,6 +8,7 @@ struct ContentView: View {
     @State private var swipeTyping = Prefs.swipeTyping
     @State private var autocorrect = Prefs.autocorrect
     @State private var autoCapitalize = Prefs.autoCapitalize
+    @State private var smartPredictions = Prefs.smartPredictions
     @State private var doubleSpace = Prefs.doubleSpacePeriod
     @State private var haptics = Prefs.haptics
     @State private var sounds = Prefs.sounds
@@ -85,6 +86,8 @@ struct ContentView: View {
                         .onChange(of: swipeTyping) { _, on in Prefs.swipeTyping = on }
                     Toggle("Autocorrect", isOn: $autocorrect)
                         .onChange(of: autocorrect) { _, on in Prefs.autocorrect = on }
+                    Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)
+                        .onChange(of: smartPredictions) { _, on in Prefs.smartPredictions = on }
                     Toggle("Auto-capitalization", isOn: $autoCapitalize)
                         .onChange(of: autoCapitalize) { _, on in Prefs.autoCapitalize = on }
                     Toggle("Double space for a full stop", isOn: $doubleSpace)

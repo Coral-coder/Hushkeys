@@ -179,6 +179,10 @@ final class KeyboardModel: ObservableObject {
     var lastInsertWasSwipe = false
     var lastSpaceWasAuto = false
     var lastSpaceAt: Date?
+    /// Where each letter of the word being typed was tapped (see KeyGridHost.typeLetter).
+    var wordTaps: [[Character: Float]]?
+    /// Next-word guesses from Apple's on-device model, when the phone has Apple Intelligence.
+    let smart = SmartPredictor()
 
     var proxy: () -> UITextDocumentProxy? = { nil }
     var advance: () -> Void = {}
@@ -231,6 +235,7 @@ final class KeyboardModel: ObservableObject {
         autoCapitalizeOn = Prefs.autoCapitalize
         doubleSpaceOn = Prefs.doubleSpacePeriod
         readTraits()
+        readTopic()
         refresh()
     }
 

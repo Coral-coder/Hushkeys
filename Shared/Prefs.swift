@@ -81,6 +81,13 @@ enum Prefs {
         set { defaults.set(newValue, forKey: "autocorrect") }
     }
 
+    /// Next-word guesses from Apple's on-device model (Apple Intelligence), when the phone has it.
+    /// Runs on the phone; nothing is sent anywhere.
+    static var smartPredictions: Bool {
+        get { bool("smartPredictions", default: true) }
+        set { defaults.set(newValue, forKey: "smartPredictions") }
+    }
+
     static var autoCapitalize: Bool {
         get { bool("autoCapitalize", default: true) }
         set { defaults.set(newValue, forKey: "autoCapitalize") }
