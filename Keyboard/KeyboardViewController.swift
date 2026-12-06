@@ -19,6 +19,10 @@ final class KeyboardViewController: UIInputViewController {
         model.openApp = { [weak self] url in self?.openContainingApp(url) }
         model.onResize = { [weak self] in self?.updateHeight() }
         model.micHost = view
+        // iOS gives a keyboard no crash report it can read; keep the reason if it's an exception.
+        NSSetUncaughtExceptionHandler { exception in
+            MicTrace.noteException("\(exception.name.rawValue): \(exception.reason ?? "")")
+        }
 
         let host = UIHostingController(rootView: KeyboardView(model: model))
         host.view.backgroundColor = .clear
@@ -149,6 +153,8 @@ final class KeyboardModel: ObservableObject {
     @Published var micNotice: String?
     private var noticeClear: Task<Void, Never>?
     private var listeningLocally = false
+    /// True from the tap until the mic is open or has failed, so a second tap can't start a second one.
+    private var startingLocally = false
 
     let corrector = Corrector()
     let feedback = Feedback()
@@ -289,6 +295,7 @@ final class KeyboardModel: ObservableObject {
                 showNotice("Open Hushkeys once to allow the microphone.")
             }
         case .listening:
+            if startingLocally { return }
             if listeningLocally { stopLocal() } else { Bridge.post(.stop); mic = .transcribing }
         case .transcribing:
             break
@@ -297,18 +304,25 @@ final class KeyboardModel: ObservableObject {
     }
 
     private func startLocal(automatic: Bool) {
+        guard !startingLocally else { return }
+        MicTrace.begin()
         beginLive()
         local.onLiveText = { [weak self] text in self?.showLive(text) }
         local.onLevel = { [weak self] value in self?.level = value }
         mic = .listening
         listeningLocally = true
+        startingLocally = true
         Task {
             do {
                 try await local.start()
+                startingLocally = false
+                MicTrace.end("listening")
                 Prefs.clearKeyboardMicProblem()
             } catch {
+                startingLocally = false
+                MicTrace.end("didn't start: \(Self.describe(error))")
                 Prefs.noteKeyboardMicProblem(Self.describe(error))
-                // Model not downloaded yet, or iOS refused the mic here. Never jump to the app: use it only if
+                // iOS refused the mic or speech recognition here. Never jump to the app: use it only if
                 // it's already listening in the background (started from the Action Button or Control Center).
                 await local.cancel()
                 listeningLocally = false
@@ -336,7 +350,8 @@ final class KeyboardModel: ObservableObject {
 
     private static func shortReason(_ error: Error) -> String {
         switch error {
-        case LiveTranscriber.Failure.modelNotInstalled: return "Open Hushkeys to download the speech model."
+        case KeyboardRecognizer.Failure.notAuthorized: return "Open Hushkeys once to allow speech recognition."
+        case KeyboardRecognizer.Failure.notOnDevice: return "On-device dictation isn't available for your language."
         case WebMicCapture.Failure.micRefused: return "iOS wouldn't give the keyboard the mic."
         default: return "The mic didn't start. Tap to try again."
         }
@@ -350,10 +365,12 @@ final class KeyboardModel: ObservableObject {
             return "iOS wouldn't let the keyboard record (\(reason))."
         case WebMicCapture.Failure.timedOut, WebMicCapture.Failure.pageFailed, InKeyboardDictation.Failure.noHostView:
             return "The keyboard's recorder didn't start."
-        case LiveTranscriber.Failure.modelNotInstalled:
-            return "Apple's speech model for your language isn't downloaded yet. Open Hushkeys to download it."
-        case LiveTranscriber.Failure.noAudioFormat:
-            return "The speech model couldn't take the microphone's audio."
+        case KeyboardRecognizer.Failure.notAuthorized:
+            return "Speech recognition isn't allowed yet. Open Hushkeys once to allow it."
+        case KeyboardRecognizer.Failure.unavailable:
+            return "Apple's speech recognition isn't available right now."
+        case KeyboardRecognizer.Failure.notOnDevice:
+            return "Apple's on-device speech recognition isn't available for your language, and Hushkeys won't send audio off the phone."
         default:
             return "iOS wouldn't let the keyboard use the microphone: \(error.localizedDescription)"
         }
@@ -361,8 +378,10 @@ final class KeyboardModel: ObservableObject {
 
     private func stopLocal(then action: (() -> Void)? = nil) {
         mic = .transcribing
+        MicTrace.step("stopping")
         Task {
             let text = await local.stop()
+            MicTrace.end("stopped")
             listeningLocally = false
             level = 0
             finishLive(text)
@@ -387,6 +406,8 @@ final class KeyboardModel: ObservableObject {
     func stopIfListening() {
         if listeningLocally {
             listeningLocally = false
+            startingLocally = false
+            MicTrace.end("keyboard closed")
             mic = .idle
             level = 0
             Task { await local.cancel() }

@@ -18,6 +18,9 @@ struct ContentView: View {
     @State private var jumpBack = Prefs.jumpBack
     @State private var micProblem = Prefs.keyboardMicProblem
     @State private var micProblemAt = Prefs.keyboardMicProblemAt
+    @State private var micTrace = MicTrace.steps
+    @State private var traceEndedSilently = MicTrace.endedSilently
+    @State private var traceException = MicTrace.exception
     @State private var clearedLearning = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -122,7 +125,19 @@ struct ContentView: View {
 
                 Section {
                     LabeledContent("Microphone", value: setup.micAllowed ? "Allowed" : "Not allowed")
+                    LabeledContent("Speech recognition", value: setup.speechAllowed ? "Allowed" : "Not allowed")
                     LabeledContent("Speech model", value: setup.modelStatus)
+                    if !micTrace.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(traceEndedSilently ? "The keyboard quit while starting the mic. Its last steps:"
+                                                    : "The keyboard mic's last steps")
+                                .font(.subheadline.weight(.semibold))
+                            if let traceException { Text(traceException).foregroundStyle(.red) }
+                            Text(micTrace.joined(separator: "\n"))
+                                .font(.caption.monospaced())
+                                .textSelection(.enabled)
+                        }
+                    }
                     Toggle("Use AirPods or Bluetooth mic", isOn: $bluetoothMic)
                         .onChange(of: bluetoothMic) { _, on in Prefs.bluetoothMic = on }
                     if let micProblem {
@@ -140,7 +155,7 @@ struct ContentView: View {
                 } header: {
                     Text("Keyboard dictation")
                 } footer: {
-                    Text("The keyboard records by itself through a tiny hidden web view, using Apple's on-device speech model, "
+                    Text("The keyboard records by itself through a tiny hidden web view, using Apple's on-device speech recognition, "
                          + "so you never leave the app you're typing in. The mic and the web view exist only while you dictate, "
                          + "so nothing runs and your music is left alone when the mic is off. A future iOS update could stop it working.")
                 }
@@ -182,6 +197,9 @@ struct ContentView: View {
                 guard phase == .active else { return }
                 micProblem = Prefs.keyboardMicProblem
                 micProblemAt = Prefs.keyboardMicProblemAt
+                micTrace = MicTrace.steps
+                traceEndedSilently = MicTrace.endedSilently
+                traceException = MicTrace.exception
             }
         }
     }

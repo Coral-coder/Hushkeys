@@ -53,6 +53,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         NSMicrophoneUsageDescription: Hushkeys listens while you dictate so it can type what you say.
+        NSSpeechRecognitionUsageDescription: Hushkeys turns what you say into text on your iPhone. Nothing is sent anywhere.
         UIBackgroundModes: [audio]
         NSSupportsLiveActivities: true
         CFBundleURLTypes:
@@ -78,6 +79,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSMicrophoneUsageDescription: Hushkeys listens while you dictate so it can type what you say.
+        NSSpeechRecognitionUsageDescription: Hushkeys turns what you say into text on your iPhone. Nothing is sent anywhere.
         NSExtension:
           NSExtensionPointIdentifier: com.apple.keyboard-service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).KeyboardViewController

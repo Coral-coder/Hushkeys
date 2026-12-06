@@ -4,9 +4,9 @@ import UIKit
 /// Records and transcribes inside the keyboard itself. The mic is recorded through a hidden web view
 /// (`WebMicCapture`), because iOS gives keyboard extensions no microphone of their own.
 ///
-/// A keyboard extension only gets a few tens of MB of memory, so Parakeet can't run here (even the 110M
-/// model peaks around 0.3 GB). Apple's SpeechTranscriber (iOS 26) runs outside the caller's memory space,
-/// per WWDC25, so it fits. The containing app downloads its model and asks for the microphone first.
+/// Words come from Apple's SFSpeechRecognizer, on-device only (see KeyboardRecognizer). The containing app
+/// asks for the microphone and speech recognition first, because a keyboard can't show those prompts.
+/// Each step is written to MicTrace, so if iOS kills the keyboard the app can show where it stopped.
 @MainActor
 final class InKeyboardDictation {
     enum Failure: Error { case noMicPermission, noHostView }
@@ -19,7 +19,7 @@ final class InKeyboardDictation {
     weak var host: UIView?
 
     private let capture = WebMicCapture()
-    private let live = LiveTranscriber()
+    private let words = KeyboardRecognizer()
 
     /// Asked of the containing app's permission, which WebKit uses here. Undetermined still tries, since
     /// the app asks first; denied falls back to the app.
@@ -28,20 +28,23 @@ final class InKeyboardDictation {
     func start() async throws {
         guard Self.micGranted else { throw Failure.noMicPermission }
         guard let host else { throw Failure.noHostView }
-        live.onText = { [weak self] text in self?.onLiveText?(text) }
-        let feeder = try await live.start(inputFormat: WebMicCapture.format)
+        MicTrace.step("starting speech recognition")
+        words.onText = { [weak self] text in self?.onLiveText?(text) }
+        try words.start()
+        MicTrace.step("speech recognition ready")
         let meter = LevelMeter { [weak self] value in
             Task { @MainActor in self?.onLevel?(value) }
         }
-        capture.onSamples = { buffer in
-            feeder.feed(buffer)
+        capture.onSamples = { [weak self] buffer in
+            self?.words.append(buffer)
             meter.process(buffer)
         }
         do {
+            MicTrace.step("opening the web view mic")
             try await capture.start(in: host)
         } catch {
             capture.onSamples = nil
-            await live.cancel()
+            words.cancel()
             throw error
         }
     }
@@ -50,13 +53,13 @@ final class InKeyboardDictation {
     func stop() async -> String {
         capture.stop()
         capture.onSamples = nil
-        return await live.finish()
+        return await words.finish()
     }
 
     func cancel() async {
         capture.stop()
         capture.onSamples = nil
-        await live.cancel()
+        words.cancel()
     }
 }
 

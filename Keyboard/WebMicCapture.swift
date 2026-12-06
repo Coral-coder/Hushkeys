@@ -56,6 +56,7 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
             pageLoaded = cont
             web.loadHTMLString(Self.page, baseURL: URL(string: "https://hushkeys-mic.invalid/"))
         }
+        MicTrace.step("web page loaded, asking for the mic")
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             startContinuation = cont
             web.evaluateJavaScript("hk.start(\(Prefs.bluetoothMic ? "true" : "false"))") { _, _ in }
@@ -65,6 +66,7 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
                 self.finishStart(.failure(Failure.timedOut))
             }
         }
+        MicTrace.step("web view mic open")
         heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.webView?.evaluateJavaScript("hk.ping()") { _, _ in } }
         }
@@ -114,6 +116,7 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
         guard let body = message.body as? [String: Any], let kind = body["kind"] as? String else { return }
         switch kind {
         case "started": finishStart(.success(()))
+        case "step": MicTrace.step("page: " + (body["step"] as? String ?? ""))
         case "error": finishStart(.failure(Failure.micRefused(body["error"] as? String ?? "unknown")))
         case "pcm":
             if let data = (body["pcm"] as? String).flatMap({ Data(base64Encoded: $0) }) { deliver(data) }
@@ -161,7 +164,9 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
       async function start(allowBluetooth) {
         stop();
         try {
+          post({ kind: 'step', step: 'getUserMedia' });
           stream = await navigator.mediaDevices.getUserMedia({ audio: plain });
+          post({ kind: 'step', step: 'got the mic: ' + ((stream.getAudioTracks()[0] || {}).label || 'unnamed') });
           const track = stream.getAudioTracks()[0];
           if (!allowBluetooth && track && remote.test(track.label || '')) {
             // A headset mic was picked: switch to the iPhone's own mic.
@@ -172,6 +177,7 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
               stream = await navigator.mediaDevices.getUserMedia({ audio: { ...plain, deviceId: { exact: builtIn.deviceId } } });
             }
           }
+          post({ kind: 'step', step: 'starting audio' });
           ctx = new AudioContext();
           await ctx.resume();
           src = ctx.createMediaStreamSource(stream);
