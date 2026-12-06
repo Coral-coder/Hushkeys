@@ -1,6 +1,8 @@
 name: TestFlight crash reports
 on:
   workflow_dispatch:
+  push:
+    paths: [.github/workflows/crashes.yml, .github/scripts/crashes.py]
 jobs:
   fetch:
     runs-on: ubuntu-latest
