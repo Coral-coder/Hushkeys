@@ -40,6 +40,13 @@ struct KeyboardView: View {
             Group {
                 if model.mic == .listening || model.mic == .transcribing {
                     listeningBanner
+                } else if let notice = model.micNotice {
+                    Text(notice)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.hkSecondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 6)
                 } else {
                     suggestionBar
                 }
@@ -194,7 +201,7 @@ struct KeyboardView: View {
     private var micLabel: String {
         guard model.hasFullAccess else { return "Turn on Full Access" }
         switch model.mic {
-        case .idle: return "Talk"
+        case .idle: return model.micNotice ?? "Talk"
         case .waitingForApp: return "Swipe back to your app"
         case .listening: return "Listening · tap to stop"
         case .transcribing: return "Typing it…"

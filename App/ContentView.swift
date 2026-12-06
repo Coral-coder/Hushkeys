@@ -108,27 +108,26 @@ struct ContentView: View {
                     Toggle("Stay ready in the background", isOn: $stayReady)
                         .onChange(of: stayReady) { _, on in
                             Prefs.stayReady = on
-                            if on { Task { await session.getReady() } }
                         }
                     Toggle("Jump back to my app", isOn: $jumpBack)
                         .onChange(of: jumpBack) { _, on in Prefs.jumpBack = on }
                 } header: {
-                    Text("No more app hopping")
+                    Text("Dictating through this app")
                 } footer: {
-                    Text("Stay ready keeps Hushkeys running with a hidden, zero-height Picture in Picture window, so once you've opened "
-                         + "this app (after a restart, or a force quit) the keyboard opens the mic itself and you never see this app. The mic is off between takes. "
+                    Text("Stay ready keeps Hushkeys running with a hidden, zero-height Picture in Picture window, for when you start "
+                         + "dictation from the Action Button or Control Center. The keyboard records by itself and never needs this. "
                          + "Jump back uses private iOS calls to return you to the app you were typing in. "
                          + "Neither would pass App Review; that's fine for a build just for the two of you.")
                 }
 
-                Section("Keyboard dictation") {
+                Section {
                     LabeledContent("Microphone", value: setup.micAllowed ? "Allowed" : "Not allowed")
                     LabeledContent("Speech model", value: setup.modelStatus)
                     Toggle("Use AirPods or Bluetooth mic", isOn: $bluetoothMic)
                         .onChange(of: bluetoothMic) { _, on in Prefs.bluetoothMic = on }
                     if let micProblem {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Why the keyboard last opened this app")
+                            Text("Why the keyboard's mic last didn't start")
                                 .font(.subheadline.weight(.semibold))
                             Text(micProblem)
                             if let micProblemAt {
@@ -138,6 +137,12 @@ struct ContentView: View {
                             }
                         }
                     }
+                } header: {
+                    Text("Keyboard dictation")
+                } footer: {
+                    Text("The keyboard records by itself through a tiny hidden web view, using Apple's on-device speech model, "
+                         + "so you never leave the app you're typing in. The mic and the web view exist only while you dictate, "
+                         + "so nothing runs and your music is left alone when the mic is off. A future iOS update could stop it working.")
                 }
 
                 Section("Fallback: dictating through this app") {
@@ -177,9 +182,7 @@ struct ContentView: View {
                 guard phase == .active else { return }
                 micProblem = Prefs.keyboardMicProblem
                 micProblemAt = Prefs.keyboardMicProblemAt
-                Task { await session.getReady() }
             }
-            .task { await session.getReady() }
         }
     }
 }

@@ -18,6 +18,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         model.openApp = { [weak self] url in self?.openContainingApp(url) }
         model.onResize = { [weak self] in self?.updateHeight() }
+        model.micHost = view
 
         let host = UIHostingController(rootView: KeyboardView(model: model))
         host.view.backgroundColor = .clear
@@ -136,9 +137,17 @@ final class KeyboardModel: ObservableObject {
 
     /// Dictation runs in the keyboard when it can (Full Access, mic allowed, speech model installed);
     /// otherwise it falls back to opening the Hushkeys app to listen.
-    /// Not used: iOS won't let a keyboard record ("not allowed to start recording because it is an extension"),
-    /// and trying could take the keyboard down. Kept only so the code is there if Apple ever allows it.
-    private lazy var local = InKeyboardDictation()
+    /// The keyboard records through a hidden web view (see WebMicCapture), because iOS won't let a keyboard
+    /// record by itself. Nothing exists or runs until you tap the mic.
+    private let local = InKeyboardDictation()
+    /// The keyboard's view, where the hidden web view that records the mic goes.
+    var micHost: UIView? {
+        get { local.host }
+        set { local.host = newValue }
+    }
+    /// A short line shown in place of suggestions when the mic couldn't start.
+    @Published var micNotice: String?
+    private var noticeClear: Task<Void, Never>?
     private var listeningLocally = false
 
     let corrector = Corrector()
@@ -252,9 +261,9 @@ final class KeyboardModel: ObservableObject {
         case .never: wanted = false
         case .asLeft: wanted = Prefs.micWasOn
         }
-        // Only when Hushkeys is already listening in the background: opening the keyboard never opens the app.
-        guard wanted, hasFullAccess, mic == .idle, !secure, Bridge.sessionAlive else { return }
-        startThroughApp()
+        // Never opens the app: the keyboard records by itself.
+        guard wanted, hasFullAccess, mic == .idle, !secure else { return }
+        if InKeyboardDictation.micGranted { startLocal(automatic: true) } else if Bridge.sessionAlive { startThroughApp() }
     }
 
     func keyboardWillDisappear() {
@@ -270,8 +279,15 @@ final class KeyboardModel: ObservableObject {
     func micTapped() {
         switch mic {
         case .idle, .waitingForApp:
-            if !hasFullAccess { Prefs.noteKeyboardMicProblem("Allow Full Access is off for Hushkeys.") }
-            startThroughApp()
+            if !hasFullAccess {
+                showNotice("Turn on Allow Full Access for Hushkeys in Settings.")
+            } else if InKeyboardDictation.micGranted {
+                startLocal(automatic: false)
+            } else if Bridge.sessionAlive {
+                startThroughApp()
+            } else {
+                showNotice("Open Hushkeys once to allow the microphone.")
+            }
         case .listening:
             if listeningLocally { stopLocal() } else { Bridge.post(.stop); mic = .transcribing }
         case .transcribing:
@@ -292,13 +308,37 @@ final class KeyboardModel: ObservableObject {
                 Prefs.clearKeyboardMicProblem()
             } catch {
                 Prefs.noteKeyboardMicProblem(Self.describe(error))
-                // Model not downloaded yet, or iOS refused the mic here. On a tap, let the app do it; when the
-                // keyboard just opened, only use the app if its session is already on, so it never jumps apps.
+                // Model not downloaded yet, or iOS refused the mic here. Never jump to the app: use it only if
+                // it's already listening in the background (started from the Action Button or Control Center).
                 await local.cancel()
                 listeningLocally = false
                 level = 0
-                if !automatic || Bridge.sessionAlive { startThroughApp() } else { mic = .idle }
+                if Bridge.sessionAlive {
+                    startThroughApp()
+                } else {
+                    mic = .idle
+                    clearLive()
+                    if !automatic { showNotice(Self.shortReason(error)) }
+                }
             }
+        }
+    }
+
+    private func showNotice(_ text: String) {
+        micNotice = text
+        noticeClear?.cancel()
+        noticeClear = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            self?.micNotice = nil
+        }
+    }
+
+    private static func shortReason(_ error: Error) -> String {
+        switch error {
+        case LiveTranscriber.Failure.modelNotInstalled: return "Open Hushkeys to download the speech model."
+        case WebMicCapture.Failure.micRefused: return "iOS wouldn't give the keyboard the mic."
+        default: return "The mic didn't start. Tap to try again."
         }
     }
 
@@ -306,6 +346,10 @@ final class KeyboardModel: ObservableObject {
         switch error {
         case InKeyboardDictation.Failure.noMicPermission:
             return "The keyboard doesn't have microphone permission yet. Open Hushkeys once to allow it."
+        case WebMicCapture.Failure.micRefused(let reason):
+            return "iOS wouldn't let the keyboard record (\(reason))."
+        case WebMicCapture.Failure.timedOut, WebMicCapture.Failure.pageFailed, InKeyboardDictation.Failure.noHostView:
+            return "The keyboard's recorder didn't start."
         case LiveTranscriber.Failure.modelNotInstalled:
             return "Apple's speech model for your language isn't downloaded yet. Open Hushkeys to download it."
         case LiveTranscriber.Failure.noAudioFormat:
