@@ -150,6 +150,33 @@ final class DictationSession: ObservableObject {
         tick()
     }
 
+    /// Gets Hushkeys ready while it's on screen, with the mic still off: the audio session goes active and
+    /// the hidden window is armed, so it comes up by itself the moment you leave the app. From then on the
+    /// keyboard's mic starts a take in place, without ever bringing this app forward. Opening Hushkeys once
+    /// (after a restart or a force quit) is all it takes.
+    func getReady() async {
+        guard Prefs.stayReady, PiPKeeper.isSupported else { return }
+        if alive { keeper.arm(); return }
+        guard await AVAudioApplication.requestRecordPermission() else { return }
+        if alive { keeper.arm(); return }
+        do {
+            let audio = AVAudioSession.sharedInstance()
+            try audio.setCategory(.playAndRecord, mode: .measurement,
+                                  options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
+            try audio.setActive(true)
+        } catch {
+            return
+        }
+        alive = true
+        lastActivity = Date()
+        keeper.arm()
+        heartbeatTimer?.invalidate()
+        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        tick()
+    }
+
     /// Opens the mic. From the background this only works while the hidden window is up.
     @discardableResult
     private func openMic() -> Bool {
@@ -418,6 +445,8 @@ final class DictationSession: ObservableObject {
         Bridge.heartbeat = Date()
         updateActivity()
         guard phase == .idle, Date().timeIntervalSince(lastActivity) > idleTimeout else { return }
+        // On screen, a ready session stays: leaving the app is what puts up the hidden window.
+        if UIApplication.shared.applicationState == .active { closeMic(); return }
         // Quiet for a while: the mic goes off. The session itself stays while the hidden window keeps
         // Hushkeys ready, which costs no mic and little battery.
         if keeper.isActive { closeMic() } else { endSession() }

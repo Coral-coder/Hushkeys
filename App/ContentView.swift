@@ -105,14 +105,17 @@ struct ContentView: View {
 
                 Section {
                     Toggle("Stay ready in the background", isOn: $stayReady)
-                        .onChange(of: stayReady) { _, on in Prefs.stayReady = on }
+                        .onChange(of: stayReady) { _, on in
+                            Prefs.stayReady = on
+                            if on { Task { await session.getReady() } }
+                        }
                     Toggle("Jump back to my app", isOn: $jumpBack)
                         .onChange(of: jumpBack) { _, on in Prefs.jumpBack = on }
                 } header: {
                     Text("No more app hopping")
                 } footer: {
-                    Text("Stay ready keeps Hushkeys running with a hidden, zero-height Picture in Picture window, so after the first "
-                         + "Talk the keyboard opens the mic itself and you never see this app. The mic is off between takes. "
+                    Text("Stay ready keeps Hushkeys running with a hidden, zero-height Picture in Picture window, so once you've opened "
+                         + "this app (after a restart, or a force quit) the keyboard opens the mic itself and you never see this app. The mic is off between takes. "
                          + "Jump back uses private iOS calls to return you to the app you were typing in. "
                          + "Neither would pass App Review; that's fine for a build just for the two of you.")
                 }
@@ -171,7 +174,9 @@ struct ContentView: View {
                 guard phase == .active else { return }
                 micProblem = Prefs.keyboardMicProblem
                 micProblemAt = Prefs.keyboardMicProblemAt
+                Task { await session.getReady() }
             }
+            .task { await session.getReady() }
         }
     }
 }
