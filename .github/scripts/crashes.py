@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Downloads TestFlight crash reports (the ones sent from the TestFlight crash prompt) for Hushkeys
+"""Downloads TestFlight crash reports and screenshot feedback (the ones sent from the TestFlight crash prompt) for Hushkeys
 into ./crashes, newest first. Uses the same App Store Connect key as the upload."""
 import os
 import sys
@@ -26,3 +26,12 @@ for sub in subs.get("data", []):
         text = "could not fetch: {}".format(error)
     with open("crashes/{}.txt".format(sub["id"]), "w") as f:
         f.write(text)
+
+shots = call("GET", "/apps/{}/betaFeedbackScreenshotSubmissions?limit=10&sort=-createdDate".format(app["id"]), token)
+print("screenshot feedback:", len(shots.get("data", [])))
+for sub in shots.get("data", []):
+    a = sub["attributes"]
+    print(sub["id"], a.get("createdDate"), a.get("osVersion"), a.get("deviceModel"), repr((a.get("comment") or "")[:200]))
+builds = call("GET", "/builds?filter[app]={}&limit=3&sort=-uploadedDate".format(app["id"]), token)
+for b in builds.get("data", []):
+    print("build", b["attributes"].get("version"), b["attributes"].get("processingState"), b["attributes"].get("uploadedDate"))
