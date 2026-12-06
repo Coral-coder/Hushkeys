@@ -12,6 +12,8 @@ struct ContentView: View {
     @State private var haptics = Prefs.haptics
     @State private var sounds = Prefs.sounds
     @State private var sessionMinutes = Prefs.sessionMinutes
+    @State private var stayReady = Prefs.stayReady
+    @State private var jumpBack = Prefs.jumpBack
     @State private var micProblem = Prefs.keyboardMicProblem
     @State private var micProblemAt = Prefs.keyboardMicProblemAt
     @State private var clearedLearning = false
@@ -25,11 +27,15 @@ struct ContentView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Listening", systemImage: "waveform")
                                 .font(.title2.weight(.semibold))
-                            Text("Swipe right along the bottom edge of the screen to go back to your app. "
-                                 + "Your words will appear there as you speak.")
+                            Text(jumpBack
+                                 ? "Sending you back to your app. If you're still here in a second, swipe right along the bottom edge."
+                                 : "Swipe right along the bottom edge of the screen to go back to your app. "
+                                   + "Your words will appear there as you speak.")
                                 .font(.body)
-                            Text("iOS doesn't let keyboards send you back on their own, so this one swipe is yours. "
-                                 + "The mic stays on while the keyboard is open and turns off when it closes.")
+                            Text(stayReady
+                                 ? "Hushkeys now stays ready in the background, so the Talk button works without coming here. "
+                                   + "The mic turns off when the keyboard closes and comes back when you tap Talk."
+                                 : "The mic stays on while the keyboard is open and turns off when it closes.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -94,6 +100,20 @@ struct ContentView: View {
                     .disabled(clearedLearning)
                 }
 
+                Section {
+                    Toggle("Stay ready in the background", isOn: $stayReady)
+                        .onChange(of: stayReady) { _, on in Prefs.stayReady = on }
+                    Toggle("Jump back to my app", isOn: $jumpBack)
+                        .onChange(of: jumpBack) { _, on in Prefs.jumpBack = on }
+                } header: {
+                    Text("No more app hopping")
+                } footer: {
+                    Text("Stay ready keeps Hushkeys running with a hidden, zero-height Picture in Picture window, so after the first "
+                         + "Talk the keyboard opens the mic itself and you never see this app. The mic is off between takes. "
+                         + "Jump back uses private iOS calls to return you to the app you were typing in. "
+                         + "Neither would pass App Review; that's fine for a build just for the two of you.")
+                }
+
                 Section("Keyboard dictation") {
                     LabeledContent("Microphone", value: setup.micAllowed ? "Allowed" : "Not allowed")
                     LabeledContent("Speech model", value: setup.modelStatus)
@@ -142,6 +162,8 @@ struct ContentView: View {
                 }
             }
             .navigationTitle("Hushkeys")
+            // The hidden Picture in Picture window starts from this layer, so it has to be on screen.
+            .background(alignment: .topLeading) { PiPSource().frame(width: 369, height: 1).allowsHitTesting(false) }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 micProblem = Prefs.keyboardMicProblem

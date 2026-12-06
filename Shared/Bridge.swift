@@ -28,10 +28,17 @@ enum Bridge {
         set { defaults.set(newValue, forKey: "heartbeat") }
     }
 
-    /// True when the app is alive in the background with the mic open, so the keyboard needn't open it.
+    /// True when the app is alive in the background and can take a dictation, so the keyboard needn't open it.
     static var sessionAlive: Bool {
         guard let beat = heartbeat else { return false }
         return Date().timeIntervalSince(beat) < 3
+    }
+
+    /// Set by the app when iOS wouldn't let it open the mic from the background, so the keyboard should
+    /// hop through the app instead.
+    static var hopNeededAt: Date? {
+        get { defaults.object(forKey: "hopNeededAt") as? Date }
+        set { defaults.set(newValue, forKey: "hopNeededAt") }
     }
 
     static var phase: Phase {

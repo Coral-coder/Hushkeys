@@ -93,6 +93,19 @@ enum Prefs {
 
     // MARK: Fallback session in the app
 
+    /// Keep Hushkeys running between dictations with a hidden Picture in Picture window, so the keyboard
+    /// can start the mic without the app opening. Hacky; App Review wouldn't allow it.
+    static var stayReady: Bool {
+        get { bool("stayReady", default: true) }
+        set { defaults.set(newValue, forKey: "stayReady") }
+    }
+
+    /// After the keyboard opens Hushkeys, jump straight back to the app you were in (private iOS calls).
+    static var jumpBack: Bool {
+        get { bool("jumpBack", default: true) }
+        set { defaults.set(newValue, forKey: "jumpBack") }
+    }
+
     /// How long the app keeps its listening session open with nothing said, so the keyboard needn't jump to it.
     static var sessionMinutes: Int {
         get { (defaults.object(forKey: "sessionMinutes") as? Int) ?? 5 }

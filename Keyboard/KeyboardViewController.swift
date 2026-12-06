@@ -87,6 +87,15 @@ final class KeyboardViewController: UIInputViewController {
         view.overrideUserInterfaceStyle = textDocumentProxy.keyboardAppearance == .dark ? .dark : .unspecified
     }
 
+    /// The app this keyboard is typing into. Private and empty since iOS 26.4; the app has its own way then.
+    private var hostBundleID: String? {
+        let key = ["_host", "Bundle", "ID"].joined()
+        guard let parent, parent.responds(to: NSSelectorFromString(key)),
+              let value = parent.value(forKey: key) as? String,
+              !value.isEmpty, value != "<null>" else { return nil }
+        return value
+    }
+
     private func updateHeight() {
         heightConstraint?.constant = model.height
         view.setNeedsLayout()
@@ -94,6 +103,12 @@ final class KeyboardViewController: UIInputViewController {
 
     /// Fallback only. Apple DTS's suggested way for a keyboard to open its containing app (needs Full Access on iOS 26).
     private func openContainingApp(_ url: URL) {
+        var url = url
+        // Tell the app where to send you back to, when iOS still says (before iOS 26.4).
+        if let host = hostBundleID, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "host", value: host)]
+            url = parts.url ?? url
+        }
         var responder: UIResponder? = self
         while let current = responder {
             if let application = current as? UIApplication {
@@ -339,6 +354,14 @@ final class KeyboardModel: ObservableObject {
 
     func syncPhase() {
         guard !listeningLocally else { return }
+        // The app is alive but iOS wouldn't let it open the mic from the background: hop through it.
+        if mic == .listening, let at = Bridge.hopNeededAt, Date().timeIntervalSince(at) < 3,
+           let url = URL(string: "\(Bridge.urlScheme)://start") {
+            Bridge.hopNeededAt = nil
+            mic = .waitingForApp
+            openApp(url)
+            return
+        }
         guard Bridge.sessionAlive else { if mic != .waitingForApp { mic = .idle }; return }
         switch Bridge.phase {
         case .idle: mic = .idle

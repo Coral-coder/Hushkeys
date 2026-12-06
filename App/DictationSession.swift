@@ -41,6 +41,10 @@ final class DictationSession: ObservableObject {
     private var lastActivity = Date()
     private var activity: Activity<ListeningAttributes>?
     private var activityEndsAt: Date?
+    /// The mic itself is open. With the hidden Picture in Picture window up, the session stays alive with
+    /// the mic closed (no orange dot) and opens it again for the next take, without the app coming forward.
+    private var micOpen = false
+    private let keeper = PiPKeeper.shared
 
     init() {
         // A Live Activity left over from a run that ended without turning the mic off would claim the
@@ -54,6 +58,7 @@ final class DictationSession: ObservableObject {
         listener.on(.start) { [weak self] in self?.keyboardShown(); self?.beginTake() }
         listener.on(.stop) { [weak self] in Task { await self?.finishTake() } }
         listener.on(.cancel) { [weak self] in self?.cancelTake() }
+        keeper.onStop = { [weak self] in self?.keeperStopped() }
     }
 
     func prepareModel() async {
@@ -78,10 +83,35 @@ final class DictationSession: ObservableObject {
         }
     }
 
-    /// The keyboard opened us because no session was alive: open the mic and start listening at once.
-    func startFromKeyboard() async {
+    /// The keyboard opened us because no session was alive: open the mic and start listening at once,
+    /// put up the hidden window that keeps Hushkeys ready, and send you back to the app you were in.
+    /// `host` is that app's bundle ID when the keyboard could tell.
+    func startFromKeyboard(host: String?) async {
+        let openedAt = Date()
         await startSession()
         beginTake()
+        guard alive else { return }
+        if Prefs.stayReady { keeper.start() }
+        if Prefs.jumpBack { returnToHost(host, since: openedAt) }
+    }
+
+    private func returnToHost(_ host: String?, since: Date) {
+        let go: (String?) -> Void = { [weak self] bundle in
+            guard let bundle else { return }
+            Task { @MainActor in
+                // Let the hidden window come up first (at most 1.5 s), so Hushkeys keeps running once we leave.
+                for _ in 0..<15 where Prefs.stayReady && self?.keeper.isActive == false {
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                HostReturn.open(bundleID: bundle)
+            }
+        }
+        if let host, !host.isEmpty {
+            go(host)
+        } else {
+            // iOS 26.4 and later: the keyboard can't tell, but UIKit here sees it shortly after the hop.
+            HostAppObserver.shared.waitForHost(since: since.addingTimeInterval(-5), timeout: 2, done: go)
+        }
     }
 
     /// Started from the Control Center button, the Action Button, Siri or Shortcuts, with the app in the
@@ -103,11 +133,27 @@ final class DictationSession: ObservableObject {
     }
 
     func startSession() async {
-        guard !alive else { return }
+        guard !alive else { openMic(); return }
         guard await AVAudioApplication.requestRecordPermission() else {
             errorText = "Microphone access is off. Turn it on in Settings > Hushkeys."
             return
         }
+        guard openMic() else { return }
+        alive = true
+        errorText = nil
+        lastActivity = Date()
+        startActivity()
+        if Prefs.stayReady { keeper.arm() }
+        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick() }
+        }
+        tick()
+    }
+
+    /// Opens the mic. From the background this only works while the hidden window is up.
+    @discardableResult
+    private func openMic() -> Bool {
+        guard !micOpen else { return true }
         do {
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.playAndRecord, mode: .measurement,
@@ -126,17 +172,27 @@ final class DictationSession: ObservableObject {
             engine.prepare()
             try engine.start()
         } catch {
+            engine.inputNode.removeTap(onBus: 0)
             errorText = "Couldn't open the microphone: \(error.localizedDescription)"
-            return
+            return false
         }
-        alive = true
-        errorText = nil
-        lastActivity = Date()
-        startActivity()
-        heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick() }
-        }
-        tick()
+        micOpen = true
+        return true
+    }
+
+    /// Closes the mic but keeps the session: the audio session stays active, which the hidden window
+    /// needs, and without input running iOS shows no orange dot.
+    private func closeMic() {
+        guard micOpen else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        micOpen = false
+    }
+
+    /// iOS took the hidden window away. Without it Hushkeys can't open the mic from the background,
+    /// so a session with the mic closed is over.
+    private func keeperStopped() {
+        if alive && !micOpen && phase == .idle { endSession() }
     }
 
     func endSession() {
@@ -144,8 +200,8 @@ final class DictationSession: ObservableObject {
         pendingEnd = nil
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        closeMic()
+        keeper.disarm()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         capture.stop()
         alive = false
@@ -177,7 +233,8 @@ final class DictationSession: ObservableObject {
                 waited += 1
             }
             guard !Task.isCancelled else { return }
-            self.endSession()
+            // With the hidden window up, only the mic goes off; the next take opens it again in place.
+            if self.keeper.isActive { self.closeMic() } else { self.endSession() }
         }
     }
 
@@ -225,6 +282,12 @@ final class DictationSession: ObservableObject {
 
     private func beginTake() {
         guard alive else { return }
+        guard openMic() else {
+            // iOS wouldn't open the mic from the background: ask the keyboard to hop through the app.
+            Bridge.hopNeededAt = Date()
+            setPhase(.idle)
+            return
+        }
         lastActivity = Date()
         // Live first, so the streaming model hears the take from its first buffer.
         startLive()
@@ -354,7 +417,10 @@ final class DictationSession: ObservableObject {
     private func tick() {
         Bridge.heartbeat = Date()
         updateActivity()
-        if phase == .idle, Date().timeIntervalSince(lastActivity) > idleTimeout { endSession() }
+        guard phase == .idle, Date().timeIntervalSince(lastActivity) > idleTimeout else { return }
+        // Quiet for a while: the mic goes off. The session itself stays while the hidden window keeps
+        // Hushkeys ready, which costs no mic and little battery.
+        if keeper.isActive { closeMic() } else { endSession() }
     }
 }
 
