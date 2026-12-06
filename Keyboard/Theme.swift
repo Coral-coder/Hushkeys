@@ -43,12 +43,15 @@ enum Theme {
     static var action: UIColor { color { $0.action } }
     static var actionLabel: UIColor { color { $0.actionLabel } }
     static var swipeTrail: UIColor { color { $0.trail } }
-    static let listening = UIColor.systemRed
+    static var listening: UIColor { vfd ? UIColor(hex: VFD.alarm) : .systemRed }
 
     static var keyCorner: CGFloat { CGFloat(spec.keyCorner) }
     static var keyBorders: Bool { spec.keyBorders }
     static var monospace: Bool { spec.monospace == true }
     static var glow: Bool { spec.glow == true }
+    /// Draw the keys as a dot-matrix display (Amber VFD).
+    static var vfd: Bool { spec.vfd == true }
+    static var vfdColors: VFDColors { VFDColors(spec.light) }
 
     static func font(size: CGFloat) -> UIFont {
         monospace ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size, weight: .regular)
@@ -72,7 +75,9 @@ struct ThemeBackground: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if let photo = Theme.photo {
+        if Theme.vfd {
+            VFDBackground()
+        } else if let photo = Theme.photo {
             Image(uiImage: photo)
                 .resizable()
                 .scaledToFill()

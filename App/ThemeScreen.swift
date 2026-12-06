@@ -11,9 +11,12 @@ struct ThemeScreen: View {
     @State private var hasPhoto = FileManager.default.fileExists(atPath: Prefs.themePhotoURL.path)
     @State private var photoError: String?
     @State private var animate = Prefs.themeAnimation
+    @State private var vfdBase = Prefs.vfdBase
 
     private var current: ThemeSpec {
-        selected == ThemeSpec.customID ? custom : (ThemeSpec.presets.first { $0.id == selected } ?? .system)
+        if selected == ThemeSpec.customID { return custom }
+        if selected == "vfd" { return .vfd(base: vfdBase) }
+        return ThemeSpec.presets.first { $0.id == selected } ?? .system
     }
 
     var body: some View {
@@ -26,7 +29,7 @@ struct ThemeScreen: View {
             Section("Themes") {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 12)], spacing: 12) {
                     ForEach(ThemeSpec.presets) { theme in
-                        swatch(theme, photo: nil)
+                        swatch(theme.id == "vfd" ? .vfd(base: vfdBase) : theme, photo: nil)
                     }
                     swatch(custom, photo: custom.photo ? loadPhoto() : nil)
                 }
@@ -40,6 +43,34 @@ struct ThemeScreen: View {
                 } footer: {
                     Text("Green characters fall behind the keys. It pauses in Low Power Mode and with Reduce Motion on.")
                 }
+            }
+
+            if selected == "vfd" {
+                Section {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 12)], spacing: 12) {
+                        ForEach(VFD.bases, id: \.hex) { base in
+                            Button { vfdBase = base.hex } label: {
+                                Circle()
+                                    .fill(Color(uiColor: UIColor(hex: base.hex)))
+                                    .frame(width: 34, height: 34)
+                                    .overlay(Circle().stroke(Color.primary, lineWidth: vfdBase == base.hex ? 3 : 0).padding(-4))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(base.name)
+                            .accessibilityAddTraits(vfdBase == base.hex ? .isSelected : [])
+                        }
+                    }
+                    .padding(.vertical, 6)
+                    ColorPicker("Custom glow", selection: Binding(
+                        get: { Color(uiColor: UIColor(hex: vfdBase)) },
+                        set: { vfdBase = String(UIColor($0).hexString.prefix(7)) }
+                    ), supportsOpacity: false)
+                } header: {
+                    Text("Display colour")
+                } footer: {
+                    Text("Amber is the classic. Text and dim dots follow the colour you pick.")
+                }
+                .onChange(of: vfdBase) { _, value in Prefs.vfdBase = value }
             }
 
             if selected == ThemeSpec.customID {
@@ -243,7 +274,9 @@ struct ThemePreview: View {
         VStack(spacing: compact ? 3 : 8) {
             ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                 HStack(spacing: compact ? 3 : 5) {
-                    ForEach(row, id: \.self) { key in keyView(key) }
+                    ForEach(row, id: \.self) { key in
+                        if theme.vfd == true { vfdKey(key) } else { keyView(key) }
+                    }
                 }
             }
         }
@@ -251,7 +284,7 @@ struct ThemePreview: View {
         .frame(maxWidth: .infinity)
         .background {
             ZStack {
-                background
+                if theme.vfd == true { VFDBackground() } else { background }
                 if theme.rain == true && !compact {
                     DigitalRain(color: c(palette.label)).opacity(0.4)
                 }
@@ -274,6 +307,17 @@ struct ThemePreview: View {
         } else {
             Color(uiColor: scheme == .dark ? UIColor(white: 0.17, alpha: 1) : UIColor(red: 0.82, green: 0.84, blue: 0.86, alpha: 1))
         }
+    }
+
+    /// A key on the dot-matrix panel: outlined letters, highlight-coloured function keys, return lit.
+    private func vfdKey(_ key: String) -> some View {
+        let height: CGFloat = compact ? 14 : 38
+        let isAction = key == "return" || key == "⏎"
+        let color: UInt8 = ["⇧", "⌫", "⏎", "123", "return"].contains(key) ? VFDFrame.highlight
+            : (key == "space" ? VFDFrame.dim : VFDFrame.text)
+        return VFDKeyFace(label: key, color: color, maxSize: key.count > 1 ? 1 : 2, inverted: isAction,
+                          colors: VFDColors(palette))
+            .frame(minWidth: compact ? 12 : 26, maxWidth: key == "space" ? .infinity : 34, minHeight: height, maxHeight: height)
     }
 
     private func keyView(_ key: String) -> some View {

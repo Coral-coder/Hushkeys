@@ -135,9 +135,16 @@ enum Prefs {
         set { defaults.set(newValue, forKey: "themeAnimation") }
     }
 
+    /// The Amber VFD theme's base colour, "#RRGGBB". Amber unless changed in the app.
+    static var vfdBase: String {
+        get { defaults.string(forKey: "vfdBase") ?? VFD.amber }
+        set { defaults.set(newValue, forKey: "vfdBase") }
+    }
+
     static var currentTheme: ThemeSpec {
         let id = themeID
         if id == ThemeSpec.customID { return customTheme ?? .system }
+        if id == "vfd" { return .vfd(base: vfdBase) }
         return ThemeSpec.presets.first { $0.id == id } ?? .system
     }
 

@@ -38,6 +38,8 @@ struct ThemeSpec: Codable, Equatable, Identifiable, Sendable {
     var rain: Bool? = nil
     /// Keys glow in the label colour while pressed.
     var glow: Bool? = nil
+    /// Draw the keyboard as a dot-matrix VFD panel (the Amber VFD theme). See Shared/VFD.swift.
+    var vfd: Bool? = nil
 
     func palette(dark isDark: Bool) -> Palette { isDark ? (dark ?? light) : light }
 }
@@ -116,6 +118,7 @@ extension ThemeSpec {
                            shadow: "#00FF4126", trail: "#00FF41A6"),
             dark: nil, keyCorner: 3, keyBorders: true, photo: false, photoDim: 0.35,
             monospace: true, rain: true, glow: true),
+        ThemeSpec.vfd(),
         ThemeSpec(
             id: "contrast", name: "High contrast",
             light: Palette(background: "#FFFFFF", backgroundEnd: nil, key: "#FFFFFF", special: "#000000",

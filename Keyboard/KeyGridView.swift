@@ -88,6 +88,14 @@ final class KeyGridView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, Theme.vfd else { return }
+        // The screen's scale is known now, so the dot grid can be drawn at the right size.
+        refreshColors()
+        keys.forEach { $0.view.setNeedsLayout() }
+    }
+
     func apply(_ new: Config) {
         guard new != config else { return }
         let rebuild = new.rows != config.rows
@@ -121,6 +129,8 @@ final class KeyGridView: UIView {
 
     private func refreshColors() {
         trail.strokeColor = Theme.swipeTrail.resolvedColor(with: traitCollection).cgColor
+        // Amber VFD: the whole grid is one panel of unlit dots; keys light the dots they cover.
+        backgroundColor = Theme.vfd ? UIColor(patternImage: VFD.unlitTile(scale: VFD.scale(traitCollection))) : .clear
         keys.forEach { $0.view.refreshShadow() }
         popup.refreshShadow()
         alternates.refreshShadow()
@@ -447,10 +457,20 @@ final class KeyView: UIView {
     private var action = false
     private var shiftOn = false
     private(set) var title = ""
+    /// Amber VFD: the dots, and what they show.
+    private let dots = VFDCanvasView()
+    private var isPressed = false
+    private var vfdFace = (label: "", color: VFDFrame.text, maxSize: 2)
+
+    override var frame: CGRect {
+        didSet { if Theme.vfd && frame != oldValue { renderVFD() } }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
+        dots.isHidden = true
+        addSubview(dots)
         layer.cornerRadius = Theme.keyCorner
         layer.cornerCurve = .continuous
         layer.shadowOffset = CGSize(width: 0, height: 1)
@@ -522,10 +542,56 @@ final class KeyView: UIView {
             label.text = title
             label.font = smallFont
         }
+        if Theme.vfd {
+            label.isHidden = true
+            icon.isHidden = true
+            dots.isHidden = false
+            dots.colors = Theme.vfdColors
+            layer.cornerRadius = 0
+            layer.shadowOpacity = 0
+            vfdFace = Self.face(kind: kind, title: title, config: config)
+        } else {
+            dots.isHidden = true
+            dots.frameData = nil
+        }
         setPressed(false)
     }
 
+    /// The label, colour and largest text size a key shows on the VFD panel.
+    private static func face(kind: KeyKind, title: String, config: KeyGridView.Config) -> (label: String, color: UInt8, maxSize: Int) {
+        switch kind {
+        case .letter: return (title.uppercased(), VFDFrame.text, 2)
+        case .text(let t): return (t.uppercased(), VFDFrame.text, t.count > 1 ? 1 : 2)
+        case .shift: return (config.shift == .locked ? "⇪" : "⇧", VFDFrame.highlight, 2)
+        case .delete: return ("⌫", VFDFrame.highlight, 2)
+        case .globe: return ("◎", VFDFrame.highlight, 2)
+        case .space: return ("SPACE", VFDFrame.dim, 1)
+        case .ret:
+            if let text = config.returnLabel { return (text.uppercased(), VFDFrame.highlight, 1) }
+            return ("⏎", VFDFrame.highlight, 2)
+        case .layer: return (title.uppercased(), VFDFrame.highlight, 1)
+        }
+    }
+
+    /// Lights the dots this key covers. Cells are counted from the grid's top-left, so every key
+    /// lines up with the unlit dots behind it.
+    private func renderVFD() {
+        guard Theme.vfd, !dots.isHidden else { return }
+        let cells = VFDCanvasView.cells(in: frame, scale: VFD.scale(traitCollection))
+        // The return key with an action and shift while on are lit; pressing flips a key.
+        let inverted = (action || shiftOn) != isPressed
+        dots.origin = cells.origin
+        dots.frameData = VFDFrame.key(cols: cells.cols, rows: cells.rows, label: vfdFace.label,
+                                      maxSize: vfdFace.maxSize, color: vfdFace.color, inverted: inverted)
+    }
+
     func setPressed(_ pressed: Bool) {
+        isPressed = pressed
+        if Theme.vfd {
+            backgroundColor = .clear
+            renderVFD()
+            return
+        }
         let base: UIColor
         if action { base = Theme.action }
         else if shiftOn { base = Theme.key }
@@ -550,7 +616,7 @@ final class KeyView: UIView {
     }
 
     func refreshShadow() {
-        guard !(Theme.glow && layer.shadowRadius > 0) else { return }
+        guard !(Theme.glow && layer.shadowRadius > 0), !Theme.vfd else { return }
         layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: Theme.keyCorner).cgPath
     }
@@ -559,6 +625,8 @@ final class KeyView: UIView {
         super.layoutSubviews()
         label.frame = bounds.insetBy(dx: 2, dy: 0)
         icon.frame = bounds
+        dots.frame = bounds
+        renderVFD()
         refreshShadow()
     }
 }
@@ -566,10 +634,14 @@ final class KeyView: UIView {
 /// The enlarged letter shown above a key while it's held.
 final class KeyPopupView: UIView {
     private let label = UILabel()
+    private let dots = VFDCanvasView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
+        dots.drawUnlit = true
+        dots.isHidden = true
+        addSubview(dots)
         backgroundColor = Theme.key
         layer.cornerRadius = 9
         layer.cornerCurve = .continuous
@@ -587,6 +659,20 @@ final class KeyPopupView: UIView {
 
     func show(_ text: String) {
         label.text = text
+        if Theme.vfd {
+            // A lit outline around the letter, three times the size, on the same dot grid.
+            let cells = VFDCanvasView.cells(in: frame, scale: VFD.scale(traitCollection))
+            let face = text.uppercased()
+            let (fitted, size) = VFDFrame.fit(face, w: cells.cols, h: cells.rows, maxSize: 3, margin: 3)
+            var dotsFrame = VFDFrame(cols: cells.cols, rows: cells.rows)
+            dotsFrame.box(0, 0, cells.cols, cells.rows, VFDFrame.highlight)
+            dotsFrame.centered(fitted, 0, 0, cells.cols, cells.rows, size: size, VFDFrame.text)
+            dots.colors = Theme.vfdColors
+            dots.origin = cells.origin
+            dots.frameData = dotsFrame
+            dots.frame = bounds
+            dots.setNeedsDisplay()
+        }
         isHidden = false
         superview?.bringSubviewToFront(self)
     }
@@ -594,14 +680,19 @@ final class KeyPopupView: UIView {
     func refreshShadow() { layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor }
 
     func applyTheme() {
-        backgroundColor = Theme.key
+        backgroundColor = Theme.vfd ? .black : Theme.key
         label.textColor = Theme.label
         label.font = Theme.font(size: 32)
+        label.isHidden = Theme.vfd
+        dots.isHidden = !Theme.vfd
+        layer.cornerRadius = Theme.vfd ? 0 : 9
+        layer.shadowOpacity = Theme.vfd ? 0 : 0.35
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         label.frame = bounds.insetBy(dx: 4, dy: 2)
+        dots.frame = bounds
     }
 }
 
@@ -637,7 +728,7 @@ final class AlternatesView: UIView {
             label.textAlignment = .center
             label.font = Theme.font(size: 24)
             label.textColor = Theme.label
-            label.layer.cornerRadius = 7
+            label.layer.cornerRadius = Theme.vfd ? 0 : 7
             label.layer.cornerCurve = .continuous
             label.clipsToBounds = true
             label.frame = CGRect(x: CGFloat(index) * cellWidth + 2, y: 3, width: cellWidth - 4, height: bounds.height - 6)
@@ -661,7 +752,13 @@ final class AlternatesView: UIView {
         return true
     }
 
-    func applyTheme() { backgroundColor = Theme.key }
+    func applyTheme() {
+        backgroundColor = Theme.vfd ? .black : Theme.key
+        layer.cornerRadius = Theme.vfd ? 0 : 9
+        layer.borderWidth = Theme.vfd ? 1 : 0
+        layer.borderColor = Theme.vfd ? Theme.action.cgColor : nil
+        layer.shadowOpacity = Theme.vfd ? 0 : 0.4
+    }
 
     func refreshShadow() { layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor }
 }

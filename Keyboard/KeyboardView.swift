@@ -58,17 +58,26 @@ struct KeyboardView: View {
                     Rectangle().fill(Color.hkSecondary.opacity(0.35)).frame(width: 1, height: 22)
                 }
                 Button { model.pick(suggestion) } label: {
-                    Text(suggestion.text)
-                        .font(.system(size: 17, weight: suggestion.isDefault ? .semibold : .regular))
-                        .foregroundStyle(Color.hkLabel)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(suggestion.isDefault ? Color.hkKey.opacity(0.55) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .padding(.vertical, 5)
-                        .padding(.horizontal, 2)
-                        .contentShape(Rectangle())
+                    Group {
+                        if Theme.vfd {
+                            // The likeliest word lights in the highlight colour, like the preview.
+                            VFDText(suggestion.text, color: suggestion.isDefault ? Color(uiColor: Theme.action) : .hkLabel)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                        } else {
+                            Text(suggestion.text)
+                                .font(.system(size: 17, weight: suggestion.isDefault ? .semibold : .regular))
+                                .foregroundStyle(Color.hkLabel)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(suggestion.isDefault ? Color.hkKey.opacity(0.55) : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    }
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 2)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -79,9 +88,13 @@ struct KeyboardView: View {
         HStack(spacing: 8) {
             LevelBars(level: model.mic == .listening ? model.level : 0, color: .hkListening)
                 .frame(width: 34, height: 18)
-            Text(model.mic == .listening ? "Listening" : "Finishing…")
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(Color.hkSecondary)
+            if Theme.vfd {
+                VFDText(model.mic == .listening ? "Listening" : "Finishing", color: .hkLabel)
+            } else {
+                Text(model.mic == .listening ? "Listening" : "Finishing…")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.hkSecondary)
+            }
         }
     }
 
@@ -123,7 +136,11 @@ struct KeyboardView: View {
                     } else {
                         Image(systemName: micIcon)
                     }
-                    Text(micLabel).lineLimit(1).minimumScaleFactor(0.7)
+                    if Theme.vfd {
+                        VFDText(micLabel, color: model.mic == .listening ? .white : .hkLabel)
+                    } else {
+                        Text(micLabel).lineLimit(1).minimumScaleFactor(0.7)
+                    }
                 }
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(model.mic == .listening ? Color.white : Color.hkLabel)
