@@ -14,6 +14,8 @@ enum Bridge {
         case text = "com.lightwave.hush.text"     // app -> keyboard: transcript is ready
         case state = "com.lightwave.hush.state"   // app -> keyboard: listening/working changed
         case partial = "com.lightwave.hush.partial" // app -> keyboard: live words so far
+        case keyboardHidden = "com.lightwave.hush.keyboard-hidden" // keyboard -> app: turn the mic off soon
+        case keyboardShown = "com.lightwave.hush.keyboard-shown"   // keyboard -> app: keep the mic on
     }
 
     enum Phase: String { case idle, listening, transcribing }
@@ -35,12 +37,6 @@ enum Bridge {
     static var phase: Phase {
         get { Phase(rawValue: defaults.string(forKey: "phase") ?? "") ?? .idle }
         set { defaults.set(newValue.rawValue, forKey: "phase") }
-    }
-
-    /// Start listening as soon as the keyboard opens (on unless turned off in the Hushkeys app).
-    static var autoListen: Bool {
-        get { defaults.object(forKey: "autoListen") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "autoListen") }
     }
 
     /// Words heard so far in the app's take, for the keyboard to type live.

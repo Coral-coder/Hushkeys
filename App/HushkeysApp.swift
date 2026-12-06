@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct HushkeysApp: App {
-    @StateObject private var session = DictationSession()
+    @StateObject private var session = DictationSession.shared
     @StateObject private var setup = KeyboardSetup()
 
     var body: some Scene {

@@ -1,0 +1,51 @@
+import SwiftUI
+
+/// Falling green characters for the Matrix theme, drawn in one Canvas at 15 frames a second.
+/// It freezes on one frame when Reduce Motion or Low Power Mode is on, and the app has a switch to turn it off.
+struct DigitalRain: View {
+    var color: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let glyphs: [String] =
+        Array("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789").map(String.init)
+    private static let column: CGFloat = 14
+    private static let row: CGFloat = 15
+    private static let tail = 14
+
+    var body: some View {
+        let frozen = reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: frozen)) { timeline in
+            Canvas { context, size in
+                Self.draw(in: &context, size: size, color: color,
+                          time: timeline.date.timeIntervalSinceReferenceDate)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private static func draw(in context: inout GraphicsContext, size: CGSize, color: Color, time: Double) {
+        let columns = Int(size.width / column) + 1
+        let rows = Int(size.height / row) + 1
+        let font = Font.system(size: 12, weight: .medium, design: .monospaced)
+        let resolved = glyphs.map { context.resolve(Text($0).font(font).foregroundStyle(color)) }
+        for c in 0..<columns {
+            // Each column gets its own speed and starting point.
+            let seed = UInt64(c + 1) &* 0x9E37_79B9_7F4A_7C15
+            let speed = 4 + Double(seed % 7)
+            let span = Double(rows + tail + Int((seed >> 20) % UInt64(max(rows, 1))))
+            let offset = Double((seed >> 8) % 1000) / 1000 * span
+            let head = Int((time * speed + offset).truncatingRemainder(dividingBy: span))
+            let x = CGFloat(c) * column + column / 2
+            for i in 0..<tail {
+                let r = head - i
+                guard r >= 0, r < rows else { continue }
+                // Each character changes a few times a second, on its own beat.
+                let tick = Int(time * 3) &+ r &* 7 &+ c &* 13
+                let pick = Int(UInt(bitPattern: tick &* 2_654_435_761) % UInt(resolved.count))
+                context.opacity = i == 0 ? 1 : (1 - Double(i) / Double(tail)) * 0.7
+                context.draw(resolved[pick], at: CGPoint(x: x, y: CGFloat(r) * row + row / 2))
+            }
+        }
+    }
+}

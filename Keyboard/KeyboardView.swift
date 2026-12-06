@@ -3,53 +3,184 @@ import SwiftUI
 struct KeyboardView: View {
     @ObservedObject var model: KeyboardModel
 
-    private let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"].map { $0.map(String.init) }
-
     var body: some View {
-        VStack(spacing: 6) {
-            if model.expanded { typingKeys }
-            voiceStrip
+        VStack(spacing: 0) {
+            if model.showsKeys {
+                toolbar
+                    .frame(height: model.toolbarHeight)
+                KeyGrid(model: model)
+            } else {
+                voiceStrip
+            }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 4)
+        .padding(.bottom, 2)
+        .background {
+            if Theme.hasBackground { ThemeBackground().ignoresSafeArea() }
+        }
+        .id(model.themeVersion)
     }
 
-    /// Always visible: globe, bars handle, the mic, delete, return.
+    // MARK: Keyboard mode
+
+    /// Above the keys: switch to the voice strip, three suggestions, and the mic.
+    private var toolbar: some View {
+        HStack(spacing: 0) {
+            Button { model.toggleExpanded() } label: {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.system(size: 17, weight: .regular))
+                    .foregroundStyle(Color.hkSecondary)
+                    .frame(width: 44, height: model.toolbarHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Voice only")
+            .opacity(model.isNumeric ? 0 : 1)
+            .disabled(model.isNumeric)
+
+            Group {
+                if model.mic == .listening || model.mic == .transcribing {
+                    listeningBanner
+                } else {
+                    suggestionBar
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            smallMic
+                .frame(width: 48, height: model.toolbarHeight)
+        }
+    }
+
+    private var suggestionBar: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(model.suggestions.enumerated()), id: \.offset) { index, suggestion in
+                if index > 0 {
+                    Rectangle().fill(Color.hkSecondary.opacity(0.35)).frame(width: 1, height: 22)
+                }
+                Button { model.pick(suggestion) } label: {
+                    Group {
+                        if Theme.vfd {
+                            // The likeliest word lights in the highlight colour, like the preview.
+                            VFDText(suggestion.text, color: suggestion.isDefault ? Color(uiColor: Theme.action) : .hkLabel)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .clipped()
+                        } else {
+                            Text(suggestion.text)
+                                .font(.system(size: 17, weight: suggestion.isDefault ? .semibold : .regular))
+                                .foregroundStyle(Color.hkLabel)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.6)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .background(suggestion.isDefault ? Color.hkKey.opacity(0.55) : Color.clear,
+                                            in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        }
+                    }
+                    .padding(.vertical, 5)
+                    .padding(.horizontal, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var listeningBanner: some View {
+        HStack(spacing: 8) {
+            LevelBars(level: model.mic == .listening ? model.level : 0, color: .hkListening)
+                .frame(width: 34, height: 18)
+            if Theme.vfd {
+                VFDText(model.mic == .listening ? "Listening" : "Finishing", color: .hkLabel)
+            } else {
+                Text(model.mic == .listening ? "Listening" : "Finishing…")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.hkSecondary)
+            }
+        }
+    }
+
+    private var smallMic: some View {
+        Button { model.micTapped() } label: {
+            ZStack {
+                Circle()
+                    .fill(model.mic == .listening ? Color.hkListening : Color.hkSpecial)
+                    .frame(width: 34, height: 34)
+                    .scaleEffect(model.mic == .listening ? 1 + CGFloat(model.level) * 0.18 : 1)
+                    .animation(.easeOut(duration: 0.08), value: model.level)
+                Image(systemName: micIcon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(model.mic == .listening ? Color.white : Color.hkLabel)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!model.hasFullAccess)
+        .opacity(model.hasFullAccess ? 1 : 0.4)
+        .accessibilityLabel(micLabel)
+    }
+
+    // MARK: Dictation mode
+
+    /// Just the voice controls: globe, show keys, the big mic, delete, return.
     private var voiceStrip: some View {
         HStack(spacing: 6) {
             if model.showsGlobe {
-                key(systemImage: "globe", width: 40) { model.advance() }
+                stripKey(systemImage: "globe") { model.advance() }
             }
-            Button { model.expanded.toggle() } label: {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 36, height: 40)
-                    .foregroundStyle(.secondary)
+            stripKey(systemImage: "keyboard") { model.toggleExpanded() }
+                .accessibilityLabel("Show keys")
+
+            Button { model.micTapped() } label: {
+                HStack(spacing: 10) {
+                    if model.mic == .listening {
+                        LevelBars(level: model.level, color: .white).frame(width: 30, height: 18)
+                    } else {
+                        Image(systemName: micIcon)
+                    }
+                    if Theme.vfd {
+                        VFDText(micLabel, color: model.mic == .listening ? .white : .hkLabel)
+                    } else {
+                        Text(micLabel).lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                }
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(model.mic == .listening ? Color.white : Color.hkLabel)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(micFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: .hkShadow, radius: 0, x: 0, y: 1)
             }
-            .accessibilityLabel(model.expanded ? "Hide keys" : "Show keys")
+            .buttonStyle(.plain)
+            .disabled(!model.hasFullAccess)
+            .accessibilityLabel(micLabel)
 
-            micButton
-
-            key(systemImage: "delete.left", width: 44) { model.delete() }
-            key(systemImage: "return", width: 44) { model.newline() }
+            RepeatingDeleteKey(delete: { model.deleteBackward(word: $0) }, onDown: { model.keyDown(.delete) })
+            stripKey(systemImage: "return") { model.typeReturn() }
         }
-        .frame(height: 40)
+        .frame(height: 46)
+        .padding(.horizontal, 4)
+        .padding(.top, 6)
     }
 
-    private var micButton: some View {
-        Button { model.micTapped() } label: {
-            HStack(spacing: 8) {
-                Image(systemName: micIcon)
-                Text(micLabel).lineLimit(1).minimumScaleFactor(0.7)
-            }
-            .font(.system(size: 16, weight: .semibold))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(micColor, in: RoundedRectangle(cornerRadius: 10))
-            .foregroundStyle(.white)
+    private func stripKey(systemImage: String, action: @escaping () -> Void) -> some View {
+        Button {
+            model.keyDown(.globe)
+            action()
+        } label: {
+            Image(systemName: systemImage)
+                .font(.system(size: 18))
+                .foregroundStyle(Color.hkLabel)
+                .frame(width: 46, height: 46)
+                .background(Color.hkSpecial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .shadow(color: .hkShadow, radius: 0, x: 0, y: 1)
         }
-        .disabled(!model.hasFullAccess)
-        .lineLimit(1)
-        .accessibilityLabel(micLabel)
+        .buttonStyle(.plain)
+    }
+
+    private var micFill: Color {
+        switch model.mic {
+        case .listening: return .hkListening
+        case .transcribing: return Color.hkSpecial.opacity(0.7)
+        default: return .hkKey
+        }
     }
 
     private var micIcon: String {
@@ -64,57 +195,97 @@ struct KeyboardView: View {
         guard model.hasFullAccess else { return "Turn on Full Access" }
         switch model.mic {
         case .idle: return "Talk"
-        case .waitingForApp: return "Swipe back, then tap"
-        case .listening: return "Listening · tap when done"
+        case .waitingForApp: return "Swipe back to your app"
+        case .listening: return "Listening · tap to stop"
         case .transcribing: return "Typing it…"
         }
     }
+}
 
-    private var micColor: Color {
-        switch model.mic {
-        case .listening: return .red
-        case .transcribing: return .gray
-        default: return .accentColor
-        }
+/// The UIKit key grid inside SwiftUI.
+struct KeyGrid: UIViewRepresentable {
+    @ObservedObject var model: KeyboardModel
+
+    func makeUIView(context: Context) -> KeyGridView {
+        let view = KeyGridView(frame: .zero)
+        view.host = model
+        return view
     }
 
-    private var typingKeys: some View {
-        VStack(spacing: 6) {
-            ForEach(rows.indices, id: \.self) { index in
-                HStack(spacing: 4) {
-                    if index == 2 {
-                        key(systemImage: model.shifted ? "shift.fill" : "shift", width: 36) { model.shifted.toggle() }
-                    }
-                    ForEach(rows[index], id: \.self) { letter in
-                        key(label: model.shifted ? letter.uppercased() : letter) { model.type(letter) }
-                    }
-                    if index == 2 {
-                        key(label: ",", width: 28) { model.type(",") }
-                        key(label: ".", width: 28) { model.type(".") }
-                    }
+    func updateUIView(_ view: KeyGridView, context: Context) {
+        view.host = model
+        view.apply(model.gridConfig)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: KeyGridView, context: Context) -> CGSize? {
+        let rows = model.isNumeric ? model.rowHeight * 4 : model.numberRowHeight + model.rowHeight * 4
+        return CGSize(width: proposal.width ?? 320, height: rows)
+    }
+}
+
+/// Five bars that rise with the mic level.
+struct LevelBars: View {
+    var level: Float
+    var color: Color
+    private let shape: [CGFloat] = [0.45, 0.75, 1, 0.75, 0.45]
+
+    var body: some View {
+        GeometryReader { geo in
+            HStack(alignment: .center, spacing: 2) {
+                ForEach(0..<5, id: \.self) { i in
+                    Capsule()
+                        .fill(color)
+                        .frame(height: max(3, geo.size.height * shape[i] * CGFloat(max(0.12, level))))
                 }
             }
-            key(label: "space") { model.space() }
+            .frame(maxHeight: .infinity)
+            .animation(.easeOut(duration: 0.08), value: level)
         }
     }
+}
 
-    private func key(label: String, width: CGFloat? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.system(size: 17))
-                .frame(maxWidth: width ?? .infinity, minHeight: 34)
-                .frame(width: width)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 6))
-                .foregroundStyle(.primary)
-        }
-    }
+/// Delete on the voice strip: tap deletes a character, holding repeats and then takes whole words.
+struct RepeatingDeleteKey: View {
+    var delete: (Bool) -> Void
+    var onDown: () -> Void
+    @State private var timer: Timer?
+    @State private var count = 0
+    @State private var pressed = false
 
-    private func key(systemImage: String, width: CGFloat, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: systemImage)
-                .frame(width: width, height: 40)
-                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
-                .foregroundStyle(.primary)
-        }
+    var body: some View {
+        Image(systemName: "delete.left")
+            .font(.system(size: 18))
+            .foregroundStyle(Color.hkLabel)
+            .frame(width: 46, height: 46)
+            .background(pressed ? Color.hkKey : Color.hkSpecial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .shadow(color: .hkShadow, radius: 0, x: 0, y: 1)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        guard !pressed else { return }
+                        pressed = true
+                        onDown()
+                        delete(false)
+                        count = 0
+                        let step = delete
+                        let counter = $count
+                        timer = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { _ in
+                            MainActor.assumeIsolated {
+                                counter.wrappedValue += 1
+                                let n = counter.wrappedValue
+                                guard n > 5 else { return }
+                                if n > 17 { if n % 3 == 0 { step(true) } } else { step(false) }
+                            }
+                        }
+                    }
+                    .onEnded { _ in
+                        pressed = false
+                        timer?.invalidate()
+                        timer = nil
+                    }
+            )
+            .accessibilityLabel("Delete")
+            .accessibilityAddTraits(.isButton)
     }
 }

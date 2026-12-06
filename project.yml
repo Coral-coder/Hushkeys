@@ -7,7 +7,7 @@ options:
 settings:
   base:
     MARKETING_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "8"
+    CURRENT_PROJECT_VERSION: "9"
     SWIFT_VERSION: "5.10"
 packages:
   FluidAudio:
@@ -19,13 +19,15 @@ schemes:
       targets:
         Hushkeys: all
         HushkeysKeyboard: all
+        HushkeysWidgets: all
 targets:
   Hushkeys:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources: [App, Shared, Intents]
     dependencies:
       - target: HushkeysKeyboard
+      - target: HushkeysWidgets
       - package: FluidAudio
         product: FluidAudio
     entitlements:
@@ -52,6 +54,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         NSMicrophoneUsageDescription: Hushkeys listens while you dictate so it can type what you say.
         UIBackgroundModes: [audio]
+        NSSupportsLiveActivities: true
         CFBundleURLTypes:
           - CFBundleURLName: com.lightwave.hush
             CFBundleURLSchemes: [hushkeys]
@@ -59,6 +62,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lightwave.hush
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) HUSHKEYS_APP
   HushkeysKeyboard:
     type: app-extension
     platform: iOS
@@ -85,3 +89,20 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lightwave.hush.keyboard
+  # Control Center / Lock Screen / Action Button control that starts listening without opening the
+  # app, and the Live Activity shown while the mic is ready. No App Group: it only shows buttons.
+  HushkeysWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Intents]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Hushkeys
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.lightwave.hush.widgets

@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import SwiftUI
 
@@ -6,19 +7,31 @@ import SwiftUI
 /// sends start/stop signals. After `idleTimeout` with no dictation the session ends and the mic closes.
 @MainActor
 final class DictationSession: ObservableObject {
+    /// One session for the whole app: the SwiftUI screens and the Start/Stop intents share it.
+    static let shared = DictationSession()
+
     @Published private(set) var alive = false
     @Published private(set) var phase: Bridge.Phase = .idle
     @Published private(set) var modelReady = false
     @Published private(set) var lastText = ""
     @Published var errorText: String?
 
-    var idleTimeout: TimeInterval = 5 * 60
+    /// Safety net: with nothing said for this long, the session ends and the mic closes (default 5 minutes).
+    /// Normally it ends sooner, when the keyboard closes.
+    var idleTimeout: TimeInterval { TimeInterval(Prefs.sessionMinutes) * 60 }
 
     private let engine = AVAudioEngine()
     private let capture = SampleCapture()
     private let transcriber = Transcriber()
-    /// Apple's live transcriber runs beside Parakeet so the keyboard can type your words as you speak;
-    /// Parakeet's transcript replaces them when you finish.
+    /// Streaming Parakeet types your words as you speak; the full Parakeet model's transcript replaces
+    /// them when you finish. Apple's live transcriber stands in only until the streaming model is ready,
+    /// or for a language it doesn't cover.
+    private let parakeetLive = ParakeetStream()
+    private var parakeetLiveReady = false
+    private var parakeetLiveLoading = false
+    private var usingParakeetLive = false
+    private var streamFeed: AsyncStream<[Float]>.Continuation?
+    private var streamTask: Task<Void, Never>?
     private let live = LiveTranscriber()
     private let liveSlot = FeederSlot()
     private var liveStart: Task<Void, Never>?
@@ -26,22 +39,67 @@ final class DictationSession: ObservableObject {
     private let listener = SignalListener()
     private var heartbeatTimer: Timer?
     private var lastActivity = Date()
+    private var activity: Activity<ListeningAttributes>?
+    private var activityEndsAt: Date?
 
     init() {
-        listener.on(.start) { [weak self] in self?.beginTake() }
+        // A Live Activity left over from a run that ended without turning the mic off would claim the
+        // mic is still ready. Clear it, but only the ones that exist now, not one this launch starts.
+        let stale = Activity<ListeningAttributes>.activities
+        if !stale.isEmpty {
+            Task { for old in stale { await old.end(nil, dismissalPolicy: .immediate) } }
+        }
+        listener.on(.keyboardHidden) { [weak self] in self?.keyboardHidden() }
+        listener.on(.keyboardShown) { [weak self] in self?.keyboardShown() }
+        listener.on(.start) { [weak self] in self?.keyboardShown(); self?.beginTake() }
         listener.on(.stop) { [weak self] in Task { await self?.finishTake() } }
         listener.on(.cancel) { [weak self] in self?.cancelTake() }
     }
 
     func prepareModel() async {
         do { try await transcriber.prepare(); modelReady = true }
-        catch { errorText = "Couldn't load the speech model: \(error.localizedDescription)" }
+        catch { errorText = "Couldn't load the speech model: \(error.localizedDescription)"; return }
+        await prepareLiveModel()
+        if Prefs.onlyMyVoice { try? await VoiceFilter.shared.prepare() }
+    }
+
+    /// The streaming model is English only, so other languages keep Apple's live words.
+    private func prepareLiveModel() async {
+        guard !parakeetLiveReady, !parakeetLiveLoading,
+              Locale.current.language.languageCode?.identifier == "en" else { return }
+        parakeetLiveLoading = true
+        defer { parakeetLiveLoading = false }
+        do {
+            // Keeps the order the model produced them in, on the way to the keyboard.
+            try await parakeetLive.prepare { text in DispatchQueue.main.async { Bridge.publishPartial(text) } }
+            parakeetLiveReady = true
+        } catch {
+            // Not fatal: Apple's live words stand in, and Parakeet still writes the final text.
+        }
     }
 
     /// The keyboard opened us because no session was alive: open the mic and start listening at once.
     func startFromKeyboard() async {
         await startSession()
         beginTake()
+    }
+
+    /// Started from the Control Center button, the Action Button, Siri or Shortcuts, with the app in the
+    /// background. iOS wants the Live Activity up when recording starts, so it goes first.
+    func startFromIntent() async throws {
+        if alive { lastActivity = Date(); updateActivity(); return }
+        startActivity()
+        await startSession()
+        guard alive else {
+            endActivity()
+            throw StartFailure(message: errorText ?? "Couldn't turn on the Hushkeys microphone.")
+        }
+        if !modelReady { Task { await prepareModel() } }
+    }
+
+    struct StartFailure: Error, CustomLocalizedStringResourceConvertible {
+        let message: String
+        var localizedStringResource: LocalizedStringResource { "\(message)" }
     }
 
     func startSession() async {
@@ -72,7 +130,9 @@ final class DictationSession: ObservableObject {
             return
         }
         alive = true
+        errorText = nil
         lastActivity = Date()
+        startActivity()
         heartbeatTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
@@ -80,6 +140,8 @@ final class DictationSession: ObservableObject {
     }
 
     func endSession() {
+        pendingEnd?.cancel()
+        pendingEnd = nil
         heartbeatTimer?.invalidate()
         heartbeatTimer = nil
         engine.inputNode.removeTap(onBus: 0)
@@ -89,6 +151,74 @@ final class DictationSession: ObservableObject {
         alive = false
         Bridge.heartbeat = nil
         setPhase(.idle)
+        endActivity()
+    }
+
+    // MARK: Keyboard closing
+
+    /// How long after the keyboard closes the mic stays on, so moving between text fields
+    /// (which closes and reopens the keyboard) doesn't turn it off.
+    static let keyboardGrace: TimeInterval = 10
+    private var pendingEnd: Task<Void, Never>?
+
+    /// The keyboard closed: turn the mic off shortly, unless it comes back. Ignored while this app is on
+    /// screen, because opening the app is itself what closed the keyboard.
+    private func keyboardHidden() {
+        guard alive, UIApplication.shared.applicationState != .active else { return }
+        pendingEnd?.cancel()
+        pendingEnd = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.keyboardGrace))
+            guard !Task.isCancelled, let self, self.alive else { return }
+            if self.phase == .listening { self.cancelTake() }
+            // Let a take that's being transcribed finish first, so its words still arrive.
+            var waited = 0
+            while self.phase == .transcribing, waited < 120, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(500))
+                waited += 1
+            }
+            guard !Task.isCancelled else { return }
+            self.endSession()
+        }
+    }
+
+    private func keyboardShown() {
+        pendingEnd?.cancel()
+        pendingEnd = nil
+    }
+
+    // MARK: Live Activity
+
+    /// The mic now turns off when the keyboard closes, so the Live Activity shows no countdown.
+    private var endsAt: Date? { nil }
+
+    private func startActivity() {
+        guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = ListeningAttributes.ContentState(endsAt: endsAt)
+        activity = try? Activity.request(attributes: ListeningAttributes(),
+                                         content: .init(state: state, staleDate: nil))
+        activityEndsAt = state.endsAt
+    }
+
+    /// Moves the "turns off in" time when dictation pushes the timeout back.
+    private func updateActivity() {
+        guard let activity else { return }
+        guard let target = endsAt else { return }
+        if let shown = activityEndsAt, abs(shown.timeIntervalSince(target)) < 5 { return }
+        activityEndsAt = target
+        let state = ListeningAttributes.ContentState(endsAt: target)
+        Task { await activity.update(.init(state: state, staleDate: nil)) }
+    }
+
+    private func endActivity() {
+        activityEndsAt = nil
+        let ending = activity
+        activity = nil
+        // Also catches a Live Activity left over from an earlier launch of the app.
+        let all = Activity<ListeningAttributes>.activities
+        Task {
+            await ending?.end(nil, dismissalPolicy: .immediate)
+            for leftover in all { await leftover.end(nil, dismissalPolicy: .immediate) }
+        }
     }
 
     // MARK: Takes
@@ -96,8 +226,9 @@ final class DictationSession: ObservableObject {
     private func beginTake() {
         guard alive else { return }
         lastActivity = Date()
-        capture.start()
+        // Live first, so the streaming model hears the take from its first buffer.
         startLive()
+        capture.start()
         setPhase(.listening)
     }
 
@@ -110,6 +241,18 @@ final class DictationSession: ObservableObject {
     private func startLive() {
         guard let format = inputFormat else { return }
         Bridge.publishPartial("")
+        usingParakeetLive = parakeetLiveReady
+        if usingParakeetLive {
+            // One task feeds the model, so chunks arrive in order and never overlap.
+            let (stream, feed) = AsyncStream<[Float]>.makeStream()
+            streamFeed = feed
+            capture.onChunk = { feed.yield($0) }
+            streamTask = Task { [parakeetLive] in
+                await parakeetLive.start()
+                for await chunk in stream { await parakeetLive.feed(chunk) }
+            }
+            return
+        }
         live.onText = { text in Bridge.publishPartial(text) }
         liveStart = Task { [live, liveSlot] in
             // No live words if Apple's speech model isn't installed; Parakeet still types it all at the end.
@@ -117,9 +260,25 @@ final class DictationSession: ObservableObject {
         }
     }
 
-    /// Returns Apple's transcript of the take, a fallback if Parakeet gives nothing.
+    /// Returns the live transcript of the take, a fallback if the full Parakeet model gives nothing.
     @discardableResult
     private func stopLive(cancel: Bool) async -> String {
+        if usingParakeetLive {
+            usingParakeetLive = false
+            capture.onChunk = nil
+            streamFeed?.finish()
+            streamFeed = nil
+            let feeding = streamTask
+            streamTask = nil
+            if cancel {
+                feeding?.cancel()
+                await feeding?.value
+                await parakeetLive.cancel()
+                return ""
+            }
+            await feeding?.value
+            return await parakeetLive.finish()
+        }
         await liveStart?.value
         liveStart = nil
         liveSlot.set(nil)
@@ -133,16 +292,57 @@ final class DictationSession: ObservableObject {
         lastActivity = Date()
         setPhase(.transcribing)
         let liveText = await stopLive(cancel: false)
-        var text = ""
-        do {
-            text = try await transcriber.transcribe(samples)
-        } catch {
-            errorText = "Transcription failed: \(error.localizedDescription)"
+
+        // With "Only my voice" on, other people's speech is cut out before Parakeet writes the text.
+        var heard = samples
+        var filtered = false
+        var nobody = false
+        if Prefs.onlyMyVoice {
+            let match = VoiceMatch(rawValue: Prefs.voiceMatchRaw) ?? .normal
+            switch await VoiceFilter.shared.filter(samples, match: match) {
+            case .all: break
+            case .mine(let mine): heard = mine; filtered = true
+            case .nobody: nobody = true
+            }
         }
-        if text.isEmpty { text = liveText }
+
+        var text = ""
+        if !nobody {
+            do {
+                text = try await transcriber.transcribe(heard)
+            } catch {
+                errorText = "Transcription failed: \(error.localizedDescription)"
+            }
+            // The live words heard everyone, so they only stand in when nothing was cut out.
+            if text.isEmpty && !filtered { text = liveText }
+        }
         lastText = text
-        if !text.isEmpty { Bridge.publish(text) }
+        if !text.isEmpty {
+            Bridge.publish(text)
+        } else if nobody {
+            // An empty transcript tells the keyboard to take back the live words it typed.
+            Bridge.publish("")
+        }
         setPhase(.idle)
+    }
+
+    // MARK: Learning your voice
+
+    /// Starts recording a clip of you for your voiceprint. Returns false if the mic couldn't open or
+    /// a dictation is in progress.
+    func startVoiceClip() async -> Bool {
+        guard phase == .idle else { return false }
+        await startSession()
+        guard alive else { return false }
+        lastActivity = Date()
+        capture.start()
+        return true
+    }
+
+    /// Ends the clip and returns it as 16 kHz mono samples.
+    func stopVoiceClip() -> [Float] {
+        lastActivity = Date()
+        return capture.stop()
     }
 
     private func setPhase(_ new: Bridge.Phase) {
@@ -153,6 +353,7 @@ final class DictationSession: ObservableObject {
 
     private func tick() {
         Bridge.heartbeat = Date()
+        updateActivity()
         if phase == .idle, Date().timeIntervalSince(lastActivity) > idleTimeout { endSession() }
     }
 }
@@ -163,6 +364,13 @@ final class SampleCapture: @unchecked Sendable {
     private var samples: [Float] = []
     private var recording = false
     private var converter: AVAudioConverter?
+    private var chunkHandler: (@Sendable ([Float]) -> Void)?
+
+    /// Gets each converted chunk while a take is recording, for the streaming model.
+    var onChunk: (@Sendable ([Float]) -> Void)? {
+        get { lock.withLock { chunkHandler } }
+        set { lock.withLock { chunkHandler = newValue } }
+    }
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
                                        channels: 1, interleaved: false)!
 
@@ -192,6 +400,11 @@ final class SampleCapture: @unchecked Sendable {
         }
         guard error == nil, let channel = out.floatChannelData?[0] else { return }
         let chunk = Array(UnsafeBufferPointer(start: channel, count: Int(out.frameLength)))
-        lock.withLock { if recording { samples.append(contentsOf: chunk) } }
+        let handler: (@Sendable ([Float]) -> Void)? = lock.withLock {
+            guard recording else { return nil }
+            samples.append(contentsOf: chunk)
+            return chunkHandler
+        }
+        handler?(chunk)
     }
 }
