@@ -84,8 +84,15 @@ enum Prefs {
     /// Next-word guesses from Apple's on-device model (Apple Intelligence), when the phone has it.
     /// Runs on the phone; nothing is sent anywhere.
     static var smartPredictions: Bool {
-        get { bool("smartPredictions", default: true) }
+        get { bool("smartPredictions", default: false) }
         set { defaults.set(newValue, forKey: "smartPredictions") }
+    }
+
+    /// Record from AirPods or another Bluetooth mic when one is connected. Off: always the iPhone's own mic,
+    /// so your headphones stay in music mode.
+    static var bluetoothMic: Bool {
+        get { bool("bluetoothMic", default: false) }
+        set { defaults.set(newValue, forKey: "bluetoothMic") }
     }
 
     static var autoCapitalize: Bool {

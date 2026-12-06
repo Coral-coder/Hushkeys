@@ -59,6 +59,23 @@ final class DictationSession: ObservableObject {
         listener.on(.stop) { [weak self] in Task { await self?.finishTake() } }
         listener.on(.cancel) { [weak self] in self?.cancelTake() }
         keeper.onStop = { [weak self] in self?.keeperStopped() }
+        // A call, Siri or headphones coming and going stops the engine. Mark the mic closed so the next take
+        // opens it again, instead of listening to nothing.
+        NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                                               queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.engineStopped() }
+        }
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil,
+                                               queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.engineStopped() }
+        }
+    }
+
+    private func engineStopped() {
+        guard micOpen, !engine.isRunning else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        micOpen = false
+        if phase == .listening { cancelTake() }
     }
 
     func prepareModel() async {
@@ -127,6 +144,10 @@ final class DictationSession: ObservableObject {
         if !modelReady { Task { await prepareModel() } }
     }
 
+    struct MicUnavailable: LocalizedError {
+        var errorDescription: String? { "iOS isn't letting Hushkeys use the microphone right now." }
+    }
+
     struct StartFailure: Error, CustomLocalizedStringResourceConvertible {
         let message: String
         var localizedStringResource: LocalizedStringResource { "\(message)" }
@@ -160,10 +181,7 @@ final class DictationSession: ObservableObject {
         guard await AVAudioApplication.requestRecordPermission() else { return }
         if alive { keeper.arm(); return }
         do {
-            let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.playAndRecord, mode: .measurement,
-                                  options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
-            try audio.setActive(true)
+            try Self.configureAudio()
         } catch {
             return
         }
@@ -177,18 +195,39 @@ final class DictationSession: ObservableObject {
         tick()
     }
 
+    /// Sets up audio so your music keeps playing exactly as it was: Hushkeys mixes in (no pausing, no ducking),
+    /// headphones stay in high-quality music mode, and the iPhone's own mic records unless you turned on the
+    /// Bluetooth mic in the app.
+    static func configureAudio() throws {
+        let audio = AVAudioSession.sharedInstance()
+        var options: AVAudioSession.CategoryOptions = [.mixWithOthers, .allowBluetoothA2DP, .defaultToSpeaker]
+        if Prefs.bluetoothMic { options.insert(.allowBluetooth) }
+        try audio.setCategory(.playAndRecord, mode: .default, options: options)
+        try audio.setActive(true)
+        useBuiltInMic()
+    }
+
+    /// Picks the iPhone's own mic, unless you chose a Bluetooth mic and one is connected.
+    static func useBuiltInMic() {
+        let audio = AVAudioSession.sharedInstance()
+        guard !Prefs.bluetoothMic else { try? audio.setPreferredInput(nil); return }
+        if let builtIn = audio.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+            try? audio.setPreferredInput(builtIn)
+        }
+    }
+
     /// Opens the mic. From the background this only works while the hidden window is up.
     @discardableResult
     private func openMic() -> Bool {
         guard !micOpen else { return true }
         do {
-            let audio = AVAudioSession.sharedInstance()
-            try audio.setCategory(.playAndRecord, mode: .measurement,
-                                  options: [.mixWithOthers, .allowBluetooth, .defaultToSpeaker])
-            try audio.setActive(true)
+            try Self.configureAudio()
 
             let input = engine.inputNode
             let format = input.outputFormat(forBus: 0)
+            // iOS reports a 0 Hz, 0-channel mic when it won't let us record right now. Tapping that format
+            // throws an Objective-C exception that Swift can't catch, which crashes the app.
+            guard format.sampleRate > 0, format.channelCount > 0 else { throw MicUnavailable() }
             capture.configure(inputFormat: format)
             input.removeTap(onBus: 0)
             inputFormat = format

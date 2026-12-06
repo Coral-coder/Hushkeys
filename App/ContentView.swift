@@ -14,6 +14,7 @@ struct ContentView: View {
     @State private var sounds = Prefs.sounds
     @State private var sessionMinutes = Prefs.sessionMinutes
     @State private var stayReady = Prefs.stayReady
+    @State private var bluetoothMic = Prefs.bluetoothMic
     @State private var jumpBack = Prefs.jumpBack
     @State private var micProblem = Prefs.keyboardMicProblem
     @State private var micProblemAt = Prefs.keyboardMicProblemAt
@@ -123,6 +124,8 @@ struct ContentView: View {
                 Section("Keyboard dictation") {
                     LabeledContent("Microphone", value: setup.micAllowed ? "Allowed" : "Not allowed")
                     LabeledContent("Speech model", value: setup.modelStatus)
+                    Toggle("Use AirPods or Bluetooth mic", isOn: $bluetoothMic)
+                        .onChange(of: bluetoothMic) { _, on in Prefs.bluetoothMic = on }
                     if let micProblem {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Why the keyboard last opened this app")

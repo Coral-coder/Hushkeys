@@ -62,6 +62,9 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        // Hushkeys has its own mic, so iOS leaves its dictation mic off the strip under the keyboard. It only
+        // takes once the keyboard is connected to a text field, which is why it's set here.
+        hasDictationKey = true
         // iOS holds touches near the screen edges for its own gestures; keys there should react at once.
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         model.keyboardAppeared()
@@ -133,7 +136,9 @@ final class KeyboardModel: ObservableObject {
 
     /// Dictation runs in the keyboard when it can (Full Access, mic allowed, speech model installed);
     /// otherwise it falls back to opening the Hushkeys app to listen.
-    private let local = InKeyboardDictation()
+    /// Not used: iOS won't let a keyboard record ("not allowed to start recording because it is an extension"),
+    /// and trying could take the keyboard down. Kept only so the code is there if Apple ever allows it.
+    private lazy var local = InKeyboardDictation()
     private var listeningLocally = false
 
     let corrector = Corrector()
@@ -247,12 +252,9 @@ final class KeyboardModel: ObservableObject {
         case .never: wanted = false
         case .asLeft: wanted = Prefs.micWasOn
         }
-        guard wanted, hasFullAccess, mic == .idle, !secure else { return }
-        if InKeyboardDictation.micGranted {
-            startLocal(automatic: true)
-        } else if Bridge.sessionAlive {
-            startThroughApp()
-        }
+        // Only when Hushkeys is already listening in the background: opening the keyboard never opens the app.
+        guard wanted, hasFullAccess, mic == .idle, !secure, Bridge.sessionAlive else { return }
+        startThroughApp()
     }
 
     func keyboardWillDisappear() {
@@ -268,14 +270,8 @@ final class KeyboardModel: ObservableObject {
     func micTapped() {
         switch mic {
         case .idle, .waitingForApp:
-            if hasFullAccess && InKeyboardDictation.micGranted {
-                startLocal(automatic: false)
-            } else {
-                Prefs.noteKeyboardMicProblem(hasFullAccess
-                    ? "The keyboard doesn't have microphone permission yet. Open Hushkeys once to allow it."
-                    : "Allow Full Access is off for Hushkeys.")
-                startThroughApp()
-            }
+            if !hasFullAccess { Prefs.noteKeyboardMicProblem("Allow Full Access is off for Hushkeys.") }
+            startThroughApp()
         case .listening:
             if listeningLocally { stopLocal() } else { Bridge.post(.stop); mic = .transcribing }
         case .transcribing:
