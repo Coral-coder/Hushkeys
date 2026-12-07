@@ -56,6 +56,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         model.showsGlobe = needsInputModeSwitchKey
         model.hasFullAccess = hasFullAccess
+        if hasFullAccess { Prefs.noteKeyboardHasFullAccess() }
         model.isLandscape = traitCollection.verticalSizeClass == .compact
         applyAppearance()
         if Theme.reload() { model.themeVersion += 1 }

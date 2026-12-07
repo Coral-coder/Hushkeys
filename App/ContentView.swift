@@ -27,6 +27,9 @@ struct ContentView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !setup.ready {
+                    SetupCard()
+                }
                 if session.alive {
                     Section {
                         VStack(alignment: .leading, spacing: 8) {
@@ -124,6 +127,8 @@ struct ContentView: View {
                 }
 
                 Section {
+                    LabeledContent("Keyboard", value: setup.keyboardAdded ? "On" : "Not turned on yet")
+                    LabeledContent("Full Access", value: setup.fullAccessOn ? "On" : "Not seen yet")
                     LabeledContent("Microphone", value: setup.micAllowed ? "Allowed" : "Not allowed")
                     LabeledContent("Speech recognition", value: setup.speechAllowed ? "Allowed" : "Not allowed")
                     LabeledContent("Speech model", value: setup.modelStatus)
@@ -179,11 +184,6 @@ struct ContentView: View {
                 if let error = session.errorText {
                     Section("Problem") { Text(error).foregroundStyle(.red) }
                 }
-                Section("Set up the keyboard") {
-                    Text("1. Settings > General > Keyboard > Keyboards > Add New Keyboard > Hushkeys")
-                    Text("2. Tap Hushkeys and turn on Allow Full Access")
-                    Text("3. In any app, switch to Hushkeys with the globe key and just talk. Your words appear as you speak.")
-                }
                 Section("Credits") {
                     Text("Word frequencies from wordfreq by Robyn Speer (CC BY-SA 4.0), checked against SCOWL by Kevin Atkinson.")
                         .font(.footnote)
@@ -195,6 +195,7 @@ struct ContentView: View {
             .background(alignment: .topLeading) { PiPSource().frame(width: 369, height: 1).allowsHitTesting(false) }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
+                setup.refresh()
                 micProblem = Prefs.keyboardMicProblem
                 micProblemAt = Prefs.keyboardMicProblemAt
                 micTrace = MicTrace.steps
@@ -202,5 +203,73 @@ struct ContentView: View {
                 traceException = MicTrace.exception
             }
         }
+    }
+}
+
+/// The first thing you see until the keyboard is ready: one button per step, in order, and each step ticks
+/// itself off when you come back from Settings.
+private struct SetupCard: View {
+    @EnvironmentObject private var setup: KeyboardSetup
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Set up the keyboard")
+                    .font(.title2.weight(.semibold))
+                Text("Three steps, about a minute.")
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+
+            step(1, done: setup.keyboardAdded && setup.fullAccessOn,
+                 title: "Turn on Hushkeys and Full Access",
+                 detail: "Tap the button, then tap Keyboards. Turn on Hushkeys, then turn on Allow Full Access.") {
+                Button("Open Hushkeys in Settings") { setup.openSettings() }
+                    .buttonStyle(.borderedProminent)
+            }
+
+            step(2, done: setup.micAllowed && setup.speechAllowed,
+                 title: "Allow the mic and speech recognition",
+                 detail: "The keyboard can't ask for these itself, so the app asks for it. Nothing leaves your iPhone.") {
+                if setup.permissionsAsked && !(setup.micAllowed && setup.speechAllowed) {
+                    Button("Turn them on in Settings") { setup.openSettings() }
+                        .buttonStyle(.bordered)
+                } else {
+                    Button("Allow") { Task { await setup.askPermissions() } }
+                        .buttonStyle(.bordered)
+                }
+            }
+
+            step(3, done: setup.fullAccessOn,
+                 title: "Switch to Hushkeys once",
+                 detail: "In any text box, hold the globe key and pick Hushkeys. That lets this app see Full Access is on.") {
+                EmptyView()
+            }
+
+            if !setup.keyboardAdded {
+                Text("If Keyboards isn't on that Settings page, restart your iPhone and try again. iOS sometimes "
+                     + "doesn't list a keyboard from a new TestFlight build until it restarts.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func step<Action: View>(_ number: Int, done: Bool, title: String, detail: String,
+                                    @ViewBuilder action: () -> Action) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label {
+                Text(title).font(.headline)
+            } icon: {
+                Image(systemName: done ? "checkmark.circle.fill" : "\(number).circle")
+                    .foregroundStyle(done ? Color.green : Color.accentColor)
+            }
+            if !done {
+                Text(detail).font(.subheadline)
+                action()
+            }
+        }
+        .padding(.vertical, 4)
     }
 }

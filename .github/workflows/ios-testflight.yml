@@ -316,6 +316,27 @@ jobs:
             }
           tail -60 build/xcodebuild.log
 
+      # Every extension the app should carry must be inside it, or iOS won't list it (a keyboard
+      # missing here never shows up in Settings). Prints each one's type so the log shows it.
+      - name: Check the extensions are inside the app
+        run: |
+          app=$(ls -d "build/$SCHEME.xcarchive/Products/Applications/"*.app | head -1)
+          echo "App: $app"
+          ls -la "$app/PlugIns" || { echo "::error::No PlugIns folder in the archived app"; exit 1; }
+          for appex in "$app"/PlugIns/*.appex; do
+            id=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$appex/Info.plist")
+            point=$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$appex/Info.plist")
+            echo "Extension $(basename "$appex"): $id ($point)"
+            codesign --verify --strict "$appex" && echo "  signature OK"
+          done
+          if [ -f project.yml ] && grep -q 'com.apple.keyboard-service' project.yml; then
+            ls "$app"/PlugIns/*.appex/Info.plist | while read -r plist; do
+              /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$plist"
+            done | grep -qx 'com.apple.keyboard-service' \
+              || { echo "::error::The keyboard extension isn't inside the app"; exit 1; }
+            echo "Keyboard extension is inside the app."
+          fi
+
       - name: Upload to TestFlight
         if: env.UPLOAD == 'true'
         run: |

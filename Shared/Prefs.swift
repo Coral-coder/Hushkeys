@@ -136,6 +136,14 @@ enum Prefs {
         defaults.set(Date(), forKey: "keyboardMicProblemAt")
     }
 
+    /// When the keyboard last opened with Full Access on. The keyboard can only write here with Full Access,
+    /// so the app reads this to tell whether setup is finished.
+    static var keyboardFullAccessSeenAt: Date? { defaults.object(forKey: "keyboardFullAccessSeenAt") as? Date }
+
+    static func noteKeyboardHasFullAccess() {
+        defaults.set(Date(), forKey: "keyboardFullAccessSeenAt")
+    }
+
     static func clearKeyboardMicProblem() {
         defaults.removeObject(forKey: "keyboardMicProblem")
         defaults.removeObject(forKey: "keyboardMicProblemAt")
