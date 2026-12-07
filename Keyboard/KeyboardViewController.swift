@@ -21,7 +21,8 @@ final class KeyboardViewController: UIInputViewController {
         model.micHost = view
         // iOS gives a keyboard no crash report it can read; keep the reason if it's an exception.
         NSSetUncaughtExceptionHandler { exception in
-            MicTrace.noteException("\(exception.name.rawValue): \(exception.reason ?? "")")
+            let frames = exception.callStackSymbols.prefix(14).joined(separator: "\n")
+            MicTrace.noteException("\(exception.name.rawValue): \(exception.reason ?? "")\n\(frames)")
         }
 
         let host = UIHostingController(rootView: KeyboardView(model: model))
@@ -361,6 +362,7 @@ final class KeyboardModel: ObservableObject {
         case KeyboardRecognizer.Failure.notAuthorized: return "Open Hushkeys once to allow speech recognition."
         case KeyboardRecognizer.Failure.notOnDevice: return "On-device dictation isn't available for your language."
         case WebMicCapture.Failure.micRefused: return "iOS wouldn't give the keyboard the mic."
+        case let caught as CaughtException: return "iOS refused \(caught.step) in the keyboard."
         default: return "The mic didn't start. Tap to try again."
         }
     }
@@ -373,6 +375,8 @@ final class KeyboardModel: ObservableObject {
             return "iOS wouldn't let the keyboard record (\(reason))."
         case WebMicCapture.Failure.timedOut, WebMicCapture.Failure.pageFailed, InKeyboardDictation.Failure.noHostView:
             return "The keyboard's recorder didn't start."
+        case let caught as CaughtException:
+            return "iOS refused \(caught.step) inside the keyboard (\(caught.reason))."
         case KeyboardRecognizer.Failure.notAuthorized:
             return "Speech recognition isn't allowed yet. Open Hushkeys once to allow it."
         case KeyboardRecognizer.Failure.unavailable:

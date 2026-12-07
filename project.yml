@@ -91,6 +91,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.lightwave.hush.keyboard
+        SWIFT_OBJC_BRIDGING_HEADER: Keyboard/HushkeysKeyboard-Bridging-Header.h
   # Control Center / Lock Screen / Action Button control that starts listening without opening the
   # app, and the Live Activity shown while the mic is ready. No App Group: it only shows buttons.
   HushkeysWidgets:

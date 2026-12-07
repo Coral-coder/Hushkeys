@@ -144,6 +144,18 @@ enum Prefs {
         defaults.set(Date(), forKey: "keyboardFullAccessSeenAt")
     }
 
+    /// Mic and speech recognition permission as the app last saw them (nil: not checked yet). The keyboard
+    /// reads these instead of asking iOS, because iOS refuses some permission calls inside keyboards.
+    static var appSawMicAllowed: Bool? {
+        get { defaults.object(forKey: "appSawMicAllowed") as? Bool }
+        set { defaults.set(newValue, forKey: "appSawMicAllowed") }
+    }
+
+    static var appSawSpeechAllowed: Bool? {
+        get { defaults.object(forKey: "appSawSpeechAllowed") as? Bool }
+        set { defaults.set(newValue, forKey: "appSawSpeechAllowed") }
+    }
+
     static func clearKeyboardMicProblem() {
         defaults.removeObject(forKey: "keyboardMicProblem")
         defaults.removeObject(forKey: "keyboardMicProblemAt")

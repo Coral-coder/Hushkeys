@@ -40,6 +40,13 @@ final class KeyboardSetup: ObservableObject {
             return ((mode.value(forKey: "identifier") as? String) ?? "").contains(Self.keyboardBundleID)
         }
         fullAccessOn = Prefs.keyboardFullAccessSeenAt != nil
+        share()
+    }
+
+    /// The keyboard can't safely ask iOS about these, so the app tells it.
+    private func share() {
+        Prefs.appSawMicAllowed = AVAudioApplication.shared.recordPermission == .granted
+        Prefs.appSawSpeechAllowed = SFSpeechRecognizer.authorizationStatus() == .authorized
     }
 
     /// Opens Hushkeys' own page in Settings, where Keyboards has the Hushkeys and Allow Full Access switches.
@@ -54,6 +61,7 @@ final class KeyboardSetup: ObservableObject {
             SFSpeechRecognizer.requestAuthorization { cont.resume(returning: $0) }
         }
         speechAllowed = status == .authorized
+        share()
         checkOnDevice()
     }
 

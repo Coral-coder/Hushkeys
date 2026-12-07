@@ -37,7 +37,7 @@ enum MicTrace {
     static func takeSilentEnd() -> String? {
         guard endedSilently else { return nil }
         defaults.set(false, forKey: openKey)
-        if let exception { return exception }
+        if let exception { return exception.components(separatedBy: "\n").first ?? exception }
         guard let last = steps.last else { return "starting" }
         // "12:01:02 AM  name  (using 61 MB, 40 MB left)" -> "name, 61 MB used"
         let parts = last.components(separatedBy: "  ")

@@ -21,11 +21,13 @@ final class InKeyboardDictation {
     private let capture = WebMicCapture()
     private let words = KeyboardRecognizer()
 
-    /// Asked of the containing app's permission, which WebKit uses here. Undetermined still tries, since
-    /// the app asks first; denied falls back to the app.
-    static var micGranted: Bool { AVAudioApplication.shared.recordPermission != .denied }
+    /// The containing app's mic permission, as the app last saw it. The keyboard never asks iOS itself:
+    /// iOS raises "Feature not available in extensions of type com.apple.keyboard-service" for some audio
+    /// calls made inside a keyboard, which closed it in builds 14 to 17. Not checked yet still tries.
+    static var micGranted: Bool { Prefs.appSawMicAllowed != false }
 
     func start() async throws {
+        MicTrace.step("checking permissions")
         guard Self.micGranted else { throw Failure.noMicPermission }
         guard let host else { throw Failure.noHostView }
         MicTrace.step("starting speech recognition")
