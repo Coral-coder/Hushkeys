@@ -21,9 +21,17 @@ final class KeyboardViewController: UIInputViewController {
         model.micHost = view
         // iOS gives a keyboard no crash report it can read; keep the reason if it's an exception.
         NSSetUncaughtExceptionHandler { exception in
-            let frames = exception.callStackSymbols.prefix(14).joined(separator: "\n")
-            MicTrace.noteException("\(exception.name.rawValue): \(exception.reason ?? "")\n\(frames)")
+            let addresses = exception.callStackReturnAddresses
+            let frames = HKNameFrames(addresses).joined(separator: "\n")
+            var text = "\(exception.name.rawValue): \(exception.reason ?? "")\n\(frames)"
+            // iOS refused a UIKit call in a keyboard: patch that method out from the next launch on.
+            if let blocked = HKBlockedCaller(addresses) {
+                MicTrace.addPatch(blocked)
+                text += "\nWill patch out: \(blocked)"
+            }
+            MicTrace.noteException(text)
         }
+        Self.applyPatches()
 
         let host = UIHostingController(rootView: KeyboardView(model: model))
         host.view.backgroundColor = .clear
@@ -305,15 +313,32 @@ final class KeyboardModel: ObservableObject {
         refresh()
     }
 
+    /// UIKit calls iOS refuses inside a keyboard, replaced in this process with ones that do nothing.
+    /// Remote control events would also make the keyboard try to take over Now Playing from your music.
+    private static let alwaysPatched = ["UIApplication|beginReceivingRemoteControlEvents|0",
+                                        "UIApplication|endReceivingRemoteControlEvents|0"]
+    private static var patchedMethods: [String] = []
+
+    private static func applyPatches() {
+        guard patchedMethods.isEmpty else { return }
+        var methods = alwaysPatched
+        methods.append(contentsOf: MicTrace.patches.filter { !methods.contains($0) })
+        patchedMethods = HKPatchMethods(methods)
+    }
+
     private func startLocal(automatic: Bool) {
         guard !startingLocally else { return }
         // If the mic took the keyboard down last time, say where instead of trying again straight away,
         // so it never crashes twice in a row. The next tap tries again.
         if let stopped = MicTrace.takeSilentEnd() {
-            showNotice("Last time the mic closed the keyboard at: \(stopped). Tap to try again.", seconds: 12)
-            return
+            // If that crash was a UIKit call that's now patched out, try again straight away.
+            if !MicTrace.takeNewPatch() {
+                showNotice("Last time the mic closed the keyboard at: \(stopped). Tap to try again.", seconds: 12)
+                return
+            }
         }
         MicTrace.begin()
+        if !Self.patchedMethods.isEmpty { MicTrace.step("patched: " + Self.patchedMethods.joined(separator: ", ")) }
         beginLive()
         local.onLiveText = { [weak self] text in self?.showLive(text) }
         local.onLevel = { [weak self] value in self?.level = value }

@@ -12,6 +12,8 @@ enum MicTrace {
     private static let stepsKey = "micTraceSteps"
     private static let openKey = "micTraceOpen"
     private static let exceptionKey = "micTraceException"
+    private static let patchesKey = "keyboardPatchedMethods"
+    private static let newPatchKey = "keyboardPatchAddedAfterCrash"
 
     /// A new attempt to start the mic. Clears the last one.
     static func begin() {
@@ -51,6 +53,25 @@ enum MicTrace {
 
     static func noteException(_ text: String) {
         defaults.set(text, forKey: exceptionKey)
+    }
+
+    /// UIKit methods the keyboard replaces with ones that do nothing, because iOS refused them in a keyboard
+    /// and took the keyboard down. Stored as "Class|selector|meta".
+    static var patches: [String] { defaults.stringArray(forKey: patchesKey) ?? [] }
+
+    static func addPatch(_ method: String) {
+        var all = patches
+        guard !all.contains(method) else { return }
+        all.append(method)
+        defaults.set(all, forKey: patchesKey)
+        defaults.set(true, forKey: newPatchKey)
+    }
+
+    /// True once after a crash that added a patch, so the next mic tap tries again straight away.
+    static func takeNewPatch() -> Bool {
+        guard defaults.bool(forKey: newPatchKey) else { return false }
+        defaults.set(false, forKey: newPatchKey)
+        return true
     }
 
     static var steps: [String] { defaults.stringArray(forKey: stepsKey) ?? [] }
