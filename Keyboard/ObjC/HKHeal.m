@@ -116,6 +116,14 @@ NSString * _Nullable HKBlockedCaller(NSArray<NSNumber *> *addresses) {
         if (!found.cls) return nil;
         // Too far into a method to be sure it's this one, not a C function that sits after it.
         if (address - found.imp > 4096) return nil;
+        // Only a method that returns nothing can be switched off safely (see HKPatchMethods).
+        Method method = found.meta ? class_getClassMethod(found.cls, found.sel) : class_getInstanceMethod(found.cls, found.sel);
+        if (!method) return nil;
+        char returnType[64] = {0};
+        method_getReturnType(method, returnType, sizeof returnType);
+        char *type = returnType;
+        while (*type && strchr("rnNoORV", *type)) type++;
+        if (*type != 'v') return nil;
         return [NSString stringWithFormat:@"%s|%s|%d", class_getName(found.cls), sel_getName(found.sel), found.meta ? 1 : 0];
     }
     return nil;
@@ -138,15 +146,11 @@ NSArray<NSString *> *HKPatchMethods(NSArray<NSString *> *methods) {
         // Skip qualifiers like 'r' (const) and 'V' (oneway).
         char *type = returnType;
         while (*type && strchr("rnNoORV", *type)) type++;
-        id block;
-        switch (*type) {
-            case 'v': block = ^(__unused id me) {}; break;
-            case 'f': block = ^float(__unused id me) { return 0; }; break;
-            case 'd': block = ^double(__unused id me) { return 0; }; break;
-            case '{': case '(': case '[': continue; // structs can't be returned safely from a generic stub
-            default: block = ^uintptr_t(__unused id me) { return 0; }; break;
-        }
-        IMP stub = imp_implementationWithBlock(block);
+        // Only methods that return nothing are safe to switch off. Returning nil or 0 from anything else
+        // (build 19 nil'ed UIAlertController's init) just moves the crash to whoever uses the result.
+        if (*type != 'v') continue;
+        if ([parts[0] hasPrefix:@"UIAlertController"] || [parts[1] hasPrefix:@"init"]) continue;
+        IMP stub = imp_implementationWithBlock(^(__unused id me) {});
         // Add it on this class first, so a subclass doesn't change its superclass's method.
         if (!class_addMethod(target, sel, stub, method_getTypeEncoding(method))) {
             method_setImplementation(method, stub);

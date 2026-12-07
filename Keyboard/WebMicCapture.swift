@@ -94,10 +94,18 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
 
     // MARK: WebKit
 
+    /// WebKit asks this before it opens the mic. Answering "prompt", or WebKit not finding this method, makes WebKit
+    /// build its own "Allow … to use your microphone?" alert, and iOS forbids alerts in keyboards, which closed the
+    /// keyboard in builds 18 and 19. So this is the plain completion-handler form with its Objective-C name spelled
+    /// out, it answers straight away, and it never answers "prompt". Only our own page is ever loaded in this web view.
+    @objc(webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:)
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
-        // Only our own inline page asks, and only for the microphone. The app's mic permission still applies.
-        origin.host == "hushkeys-mic.invalid" && type == .microphone ? .grant : .deny
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        let grant = type == .microphone
+        MicTrace.step("web view asked for the mic (\(origin.host.isEmpty ? "no host" : origin.host)), "
+                      + (grant ? "granted" : "refused, not mic only"))
+        decisionHandler(grant ? .grant : .deny)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
