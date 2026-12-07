@@ -7,7 +7,6 @@ import WidgetKit
 struct HushkeysWidgets: WidgetBundle {
     var body: some Widget {
         StartListeningControl()
-        ListeningLiveActivity()
     }
 }
 

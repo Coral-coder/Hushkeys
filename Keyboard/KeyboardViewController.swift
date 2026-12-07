@@ -306,6 +306,12 @@ final class KeyboardModel: ObservableObject {
 
     private func startLocal(automatic: Bool) {
         guard !startingLocally else { return }
+        // If the mic took the keyboard down last time, say where instead of trying again straight away,
+        // so it never crashes twice in a row. The next tap tries again.
+        if let stopped = MicTrace.takeSilentEnd() {
+            showNotice("Last time the mic closed the keyboard at: \(stopped). Tap to try again.", seconds: 12)
+            return
+        }
         MicTrace.begin()
         beginLive()
         local.onLiveText = { [weak self] text in self?.showLive(text) }
@@ -317,7 +323,8 @@ final class KeyboardModel: ObservableObject {
             do {
                 try await local.start()
                 startingLocally = false
-                MicTrace.end("listening")
+                // Still open: if the keyboard dies while listening, the next tap says so.
+                MicTrace.step("listening")
                 Prefs.clearKeyboardMicProblem()
             } catch {
                 startingLocally = false
@@ -339,11 +346,11 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
-    private func showNotice(_ text: String) {
+    private func showNotice(_ text: String, seconds: Double = 5) {
         micNotice = text
         noticeClear?.cancel()
         noticeClear = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.micNotice = nil
         }

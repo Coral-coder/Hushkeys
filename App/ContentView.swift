@@ -59,7 +59,8 @@ struct ContentView: View {
                         .font(.footnote)
                     Text("Back Tap or Siri: \"Start Hushkeys\" is in the Shortcuts app.")
                         .font(.footnote)
-                    Text("A Hushkeys card on the Lock Screen and Dynamic Island shows while the mic is ready. Tap Stop there to turn it off.")
+                    Text("There's no Lock Screen or Dynamic Island card. iOS expects one when recording starts this way, "
+                         + "so a start from Control Center or the Action Button may stop on its own.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 } header: {

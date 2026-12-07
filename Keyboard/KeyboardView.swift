@@ -44,7 +44,8 @@ struct KeyboardView: View {
                     Text(notice)
                         .font(.system(size: 13))
                         .foregroundStyle(Color.hkSecondary)
-                        .lineLimit(2)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.8)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 6)
                 } else {

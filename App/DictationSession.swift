@@ -314,8 +314,13 @@ final class DictationSession: ObservableObject {
     /// The mic now turns off when the keyboard closes, so the Live Activity shows no countdown.
     private var endsAt: Date? { nil }
 
+    /// Shellz turned the Live Activity off (Dec 7): Hushkeys never puts one up. Without it, iOS may stop a
+    /// recording started from Control Center or the Action Button; the keyboard's own mic doesn't need it.
+    /// The rest stays so any card left from an earlier build is cleared.
+    private static let showsLiveActivity = false
+
     private func startActivity() {
-        guard activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        guard Self.showsLiveActivity, activity == nil, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = ListeningAttributes.ContentState(endsAt: endsAt)
         activity = try? Activity.request(attributes: ListeningAttributes(),
                                          content: .init(state: state, staleDate: nil))

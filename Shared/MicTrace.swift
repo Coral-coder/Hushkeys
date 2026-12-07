@@ -32,6 +32,23 @@ enum MicTrace {
         defaults.set(false, forKey: openKey)
     }
 
+    /// If the last attempt ended without saying why (the keyboard was killed), marks it as seen and returns
+    /// its last step in a few words, like "opening the web view mic, 61 MB used". Otherwise nil.
+    static func takeSilentEnd() -> String? {
+        guard endedSilently else { return nil }
+        defaults.set(false, forKey: openKey)
+        if let exception { return exception }
+        guard let last = steps.last else { return "starting" }
+        // "12:01:02 AM  name  (using 61 MB, 40 MB left)" -> "name, 61 MB used"
+        let parts = last.components(separatedBy: "  ")
+        let name = parts.count > 1 ? parts[1] : last
+        let memory = parts.last.flatMap { part -> String? in
+            guard let range = part.range(of: #"using (-?\d+) MB"#, options: .regularExpression) else { return nil }
+            return part[range].replacingOccurrences(of: "using ", with: "") + " used"
+        }
+        return memory.map { "\(name), \($0)" } ?? name
+    }
+
     static func noteException(_ text: String) {
         defaults.set(text, forKey: exceptionKey)
     }
