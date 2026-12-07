@@ -93,7 +93,7 @@ final class FrameSequence {
         ends = info.delays.map { total += max($0, BackgroundMedia.minDelay); return total }
         duration = max(total, 0.05)
         let frameBytes = max(info.width * info.height * 4, 1)
-        keep = max(2, min(files.count, BackgroundMedia.decodedBudget / frameBytes))
+        keep = max(2, min(files.count, FrameSequence.decodedBudget / frameBytes))
         decoded[0] = first
     }
 
