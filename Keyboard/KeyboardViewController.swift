@@ -8,6 +8,7 @@ final class KeyboardViewController: UIInputViewController {
     private let listener = SignalListener()
     private var heightConstraint: NSLayoutConstraint?
     private let shake = ShakeDetector()
+    private weak var hostingView: UIView?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -35,6 +36,7 @@ final class KeyboardViewController: UIInputViewController {
         KeyboardModel.applyPatches()
 
         let host = UIHostingController(rootView: KeyboardView(model: model))
+        hostingView = host.view
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = false
         addChild(host)
@@ -86,6 +88,12 @@ final class KeyboardViewController: UIInputViewController {
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         model.keyboardAppeared()
         if Prefs.shakeToUndo { shake.start { [weak self] in self?.model.undoLast() } }
+        model.edgeToEdge = Prefs.edgeToEdge
+        // After the keyboard is on screen, so the window and the views above ours exist.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            guard let self else { return }
+            EdgeToEdge.apply(controller: self, hosting: self.hostingView, themeColor: Theme.edgeColor)
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -218,6 +226,8 @@ final class KeyboardModel: ObservableObject {
     @Published var overlayStamp = 0
     /// The pull-up panel (replies, clipboard, tone, translate, tools) is showing in place of the keys.
     @Published var panelOpen = false
+    /// The theme's background is drawn past the keyboard's edges (see EdgeToEdge).
+    @Published var edgeToEdge = Prefs.edgeToEdge
     /// A short tone warning for the text so far, with a softer version, when tone check is on.
     @Published var toneFlag: ToneResult?
     /// The app being typed into, when iOS still says (not since iOS 26.4).

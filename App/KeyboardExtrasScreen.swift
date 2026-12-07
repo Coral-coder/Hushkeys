@@ -12,6 +12,8 @@ struct KeyboardExtrasScreen: View {
     @State private var shake = Prefs.shakeToUndo
     @State private var translate = Prefs.translateTarget
     @State private var slimCount = Prefs.keyboardSizes.count
+    @State private var edge = Prefs.edgeToEdge
+    @State private var edgeLog = Prefs.edgeLog
 
     var body: some View {
         Form {
@@ -44,6 +46,24 @@ struct KeyboardExtrasScreen: View {
             }
 
             Section {
+                Toggle("Draw over the top and bottom strips", isOn: $edge)
+                    .onChange(of: edge) { _, on in Prefs.edgeToEdge = on }
+                if edgeLog.isEmpty {
+                    Text("Open the keyboard once, then come back here to see what it found.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(edgeLog.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                }
+            } header: {
+                Text("Edge to edge (experiment)")
+            } footer: {
+                Text("Lets the theme draw past the keys, over the strips iOS adds above and below them. These lines say what the keyboard found last time, so we can tell what iOS allows on this iPhone.")
+            }
+
+            Section {
                 Toggle("Clipboard tray", isOn: $clipboard)
                     .onChange(of: clipboard) { _, on in Prefs.clipboardTray = on }
                 Toggle("Suggested replies", isOn: $replies)
@@ -65,6 +85,7 @@ struct KeyboardExtrasScreen: View {
             }
         }
         .navigationTitle("Keys and helpers")
+        .onAppear { edgeLog = Prefs.edgeLog }
     }
 }
 

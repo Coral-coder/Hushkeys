@@ -95,3 +95,18 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "translateTarget") }
     }
 }
+
+extension Prefs {
+    /// Experiment: let the keyboard's theme draw past its own edges, over the strips iOS puts above and
+    /// below it. Switch it off if anything looks wrong.
+    static var edgeToEdge: Bool {
+        get { defaults.object(forKey: "edgeToEdge") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "edgeToEdge") }
+    }
+
+    /// What the keyboard found the last time it tried, for the app to show.
+    static var edgeLog: [String] {
+        get { defaults.stringArray(forKey: "edgeLog") ?? [] }
+        set { defaults.set(Array(newValue.prefix(60)), forKey: "edgeLog") }
+    }
+}

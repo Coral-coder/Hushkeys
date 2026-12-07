@@ -27,6 +27,9 @@ struct KeyboardView: View {
             if Theme.hasBackground {
                 ThemeBackground()
                     .opacity(Theme.glass && Theme.photo == nil ? 0.5 : 1)
+                    // Past our own edges, over iOS's strips above and below, where iOS lets it show.
+                    .padding(.top, model.edgeToEdge ? -60 : 0)
+                    .padding(.bottom, model.edgeToEdge ? -140 : 0)
                     .ignoresSafeArea()
             }
         }

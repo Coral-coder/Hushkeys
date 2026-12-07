@@ -119,6 +119,11 @@ enum Theme {
     /// The theme draws its own background (a colour, gradient, photo, texture or your picture) instead of the
     /// system backdrop.
     static var hasBackground: Bool { photo != nil || spec.light.background != nil }
+    /// A solid colour for the views around the keyboard: the theme's bottom colour, nil for the System theme.
+    static var edgeColor: UIColor? {
+        guard let hex = spec.light.backgroundEnd ?? spec.light.background else { return nil }
+        return UIColor(hex: hex)
+    }
 }
 
 extension Color {
