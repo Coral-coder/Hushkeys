@@ -16,7 +16,8 @@ enum StartListening: String, CaseIterable, Identifiable {
 
 /// Settings and remembered state, shared by the app and the keyboard through the App Group.
 enum Prefs {
-    private static var defaults: UserDefaults { UserDefaults(suiteName: Bridge.appGroup) ?? .standard }
+    /// One shared instance: making a new one on every read was slow enough to show on a key press.
+    private static let defaults: UserDefaults = UserDefaults(suiteName: Bridge.appGroup) ?? .standard
 
     private static func bool(_ key: String, default value: Bool) -> Bool {
         defaults.object(forKey: key) as? Bool ?? value

@@ -232,7 +232,7 @@ struct KeyGrid: UIViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: KeyGridView, context: Context) -> CGSize? {
         let rows = model.isNumeric ? model.rowHeight * 4 : model.numberRowHeight + model.rowHeight * 4
-        return CGSize(width: proposal.width ?? 320, height: rows)
+        return CGSize(width: proposal.width ?? 320, height: rows - model.bottomTrim)
     }
 }
 

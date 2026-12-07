@@ -11,6 +11,7 @@ extension KeyboardModel: KeyGridHost {
             swipeEnabled: swipeEnabled && layer == .letters,
             numberRowHeight: numberRowHeight,
             rowHeight: rowHeight,
+            bottomTrim: bottomTrim,
             themeVersion: themeVersion)
     }
 
@@ -67,13 +68,17 @@ extension KeyboardModel: KeyGridHost {
 
     func readTraits() {
         guard let proxy = proxy() else { return }
-        keyboardType = proxy.keyboardType ?? .default
+        // Only touch what changed: each change redraws the keyboard, and this runs after every key.
+        let type = proxy.keyboardType ?? .default
+        if keyboardType != type { keyboardType = type }
         secure = proxy.isSecureTextEntry ?? false
         let wantsCorrection = (proxy.autocorrectionType ?? .default) != .no
-        autocorrectOn = Prefs.autocorrect && wantsCorrection && learning
-        (returnLabel, returnIsAction) = Self.returnKey(proxy.returnKeyType ?? .default)
+        autocorrectOn = autocorrectPref && wantsCorrection && learning
+        let (label, isAction) = Self.returnKey(proxy.returnKeyType ?? .default)
+        if returnLabel != label { returnLabel = label }
+        if returnIsAction != isAction { returnIsAction = isAction }
         if isNumeric {
-            layer = .numberPad
+            if layer != .numberPad { layer = .numberPad }
         } else if layer == .numberPad {
             layer = .letters
         }
@@ -414,15 +419,21 @@ extension KeyboardModel: KeyGridHost {
     private func isWholeWord(_ piece: String) -> Bool {
         let lower = piece.lowercased()
         if lower.count == 1 { return lower == "a" || lower == "i" }
-        return corrector.isKnown(piece) && commonness(lower) >= 2.5
+        // Word list only (no spell checker): this runs many times per space, so it has to be quick.
+        return corrector.isListed(lower) && commonness(lower) >= 2.5
     }
+
+    /// The mess fixes get a few milliseconds per space at most, so a long run of letters can't stall typing.
+    private static let fixBudget: CFAbsoluteTime = 0.006
 
     /// The word the last one or two space-separated pieces plus `word` were meant to be, when at least one
     /// piece isn't a word and the joined letters are one (or one slip away from one).
     private func joinedFix(_ word: String, run: [String], _ around: TypingContext) -> (word: String, pieces: [String])? {
         guard context.hasSuffix(word) else { return nil }
+        let deadline = CFAbsoluteTimeGetCurrent() + Self.fixBudget
         var best: (word: String, pieces: [String], score: Float)?
         for count in 1...min(2, run.count) {
+            if CFAbsoluteTimeGetCurrent() > deadline { break }
             let pieces = Array(run.suffix(count)) + [word]
             let span = pieces.joined(separator: " ")
             guard context.hasSuffix(span), pieces.contains(where: { !isWholeWord($0) }) else { continue }
@@ -459,29 +470,43 @@ extension KeyboardModel: KeyGridHost {
         if word == word.uppercased() { return nil }
         if letters[0].isUppercase, around.previous != nil { return nil }
         if letters.dropFirst().contains(where: { $0.isUppercase }) { return nil }
+        let deadline = CFAbsoluteTimeGetCurrent() + Self.fixBudget
         var best: (left: String, right: String, score: Float)?
+        func consider(_ l: String, _ r: String, left: String, penalty: Float) {
+            let first = corrector.score(l.lowercased(), around)
+            let second = corrector.score(r.lowercased(), TypingContext(previous: l.lowercased(), previous2: around.previous))
+            guard min(first, second) >= 2.5 else { return }
+            let score = first + second - penalty
+            if score >= 7, score > (best?.score ?? -.infinity) {
+                best = (corrector.matchCase(l, like: left), r, score)
+            }
+        }
+        // First pass, cheap: both sides are words as typed.
+        var halfWords: [(cut: Int, leftOK: Bool, common: Float)] = []
         for cut in 1..<letters.count {
             let left = String(letters[..<cut]), right = String(letters[cut...])
             guard left.count >= 2 || isWholeWord(left), right.count >= 2 || isWholeWord(right) else { continue }
             let leftOK = isWholeWord(left), rightOK = isWholeWord(right)
-            var l = left, r = right, penalty: Float = 0
             if leftOK && rightOK {
-            } else if leftOK, right.count >= 3,
-                      let fix = corrector.autocorrection(for: right, TypingContext(previous: left.lowercased())),
-                      !fix.contains(" "), isWholeWord(fix) {
-                r = fix; penalty = 1.5
-            } else if rightOK, left.count >= 3,
-                      let fix = corrector.autocorrection(for: left, around), !fix.contains(" "), isWholeWord(fix) {
-                l = fix; penalty = 1.5
-            } else {
-                continue
+                consider(left, right, left: left, penalty: 0)
+            } else if leftOK, right.count >= 3 {
+                halfWords.append((cut, true, commonness(left.lowercased())))
+            } else if rightOK, left.count >= 3 {
+                halfWords.append((cut, false, commonness(right.lowercased())))
             }
-            let first = corrector.score(l.lowercased(), around)
-            let second = corrector.score(r.lowercased(), TypingContext(previous: l.lowercased(), previous2: around.previous))
-            guard min(first, second) >= 2.5 else { continue }
-            let score = first + second - penalty
-            if score >= 7, score > (best?.score ?? -.infinity) {
-                best = (corrector.matchCase(l, like: left), r, score)
+        }
+        if best != nil { return best.map { ($0.left, $0.right) } }
+        // Second pass, costly (a full autocorrect per try): only the likeliest few cuts, inside the time budget.
+        for item in halfWords.sorted(by: { $0.common > $1.common }).prefix(3) {
+            if CFAbsoluteTimeGetCurrent() > deadline { break }
+            let left = String(letters[..<item.cut]), right = String(letters[item.cut...])
+            if item.leftOK {
+                if let fix = corrector.autocorrection(for: right, TypingContext(previous: left.lowercased())),
+                   !fix.contains(" "), isWholeWord(fix) {
+                    consider(left, fix, left: left, penalty: 1.5)
+                }
+            } else if let fix = corrector.autocorrection(for: left, around), !fix.contains(" "), isWholeWord(fix) {
+                consider(fix, right, left: left, penalty: 1.5)
             }
         }
         return best.map { ($0.left, $0.right) }
@@ -492,10 +517,14 @@ extension KeyboardModel: KeyGridHost {
     func swiped(_ path: [CGPoint], decoder: SwipeDecoder) {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy(), let lexicon = self.corrector.lexicon else { return }
-            let words = decoder.decode(path, lexicon: lexicon, learned: self.corrector.learned.knownWords)
+            // The words before decide close calls, like they do for predictions.
+            let around = self.typingContext(skippingCurrent: false)
+            let ctx = TypingContext(previous: around.previous, previous2: around.previous2)
+            let corrector = self.corrector
+            let words = decoder.decode(path, lexicon: lexicon, learned: corrector.learned.knownWords,
+                                       contextScore: { corrector.score($0.lowercased(), ctx) })
             guard let best = words.first else { return }
             let text = self.context
-            let around = self.typingContext(skippingCurrent: false)
             let previous = around.previous
             let needsSpace = !(text.isEmpty || text.last?.isWhitespace == true || "([{\"'“‘/@#".contains(text.last!))
             let cased = self.swipeCase(best)
@@ -528,10 +557,26 @@ extension KeyboardModel: KeyGridHost {
 
     // MARK: Suggestions
 
+    /// Shift updates now; the suggestion bar a moment later, once a burst of fast taps has landed, so working
+    /// out suggestions never sits between one key and the next.
     func refresh() {
         updateAutoShift()
+        guard !suggestionsQueued else { return }
+        suggestionsQueued = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+            guard let self else { return }
+            self.suggestionsQueued = false
+            self.refreshSuggestions()
+        }
+    }
+
+    private func setSuggestions(_ new: [Suggestion]) {
+        if suggestions != new { suggestions = new }
+    }
+
+    private func refreshSuggestions() {
         guard !secure, !isNumeric, mic != .listening, corrector.lexicon != nil else {
-            if !suggestions.isEmpty { suggestions = [] }
+            setSuggestions([])
             return
         }
         let text = context
@@ -540,13 +585,13 @@ extension KeyboardModel: KeyGridHost {
             var slots = [Suggestion(text: swipe.word, kind: .swipe, isDefault: true)]
             if let first = others.first { slots.insert(Suggestion(text: first, kind: .swipe), at: 0) }
             if others.count > 1 { slots.append(Suggestion(text: others[1], kind: .swipe)) }
-            suggestions = slots
+            setSuggestions(slots)
             return
         }
         let word = currentWord
         if word.isEmpty {
             guard learning, text.isEmpty || text.last?.isWhitespace == true else {
-                suggestions = []
+                setSuggestions([])
                 return
             }
             let around = typingContext(skippingCurrent: false)
@@ -560,10 +605,10 @@ extension KeyboardModel: KeyGridHost {
             let words = corrector.predictions(around, limit: 3, smart: guesses ?? [])
             // Likeliest in the middle, like Apple's keyboard.
             let ordered = words.count == 3 ? [words[1], words[0], words[2]] : words
-            suggestions = ordered.map {
+            setSuggestions(ordered.map {
                 Suggestion(text: shift == .on ? $0.prefix(1).uppercased() + $0.dropFirst() : $0, kind: .prediction,
                            isDefault: $0 == words.first && words.count == 3)
-            }
+            })
             return
         }
         let around = typingContext()
@@ -588,7 +633,7 @@ extension KeyboardModel: KeyGridHost {
                 slots.append(Suggestion(text: other, kind: .word))
             }
         }
-        suggestions = Array(slots.prefix(3))
+        setSuggestions(Array(slots.prefix(3)))
     }
 
     /// Remembers a word you finished, for your own predictions and the subject you're writing about.

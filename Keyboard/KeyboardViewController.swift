@@ -200,6 +200,10 @@ final class KeyboardModel: ObservableObject {
     @Published var swipeEnabled = Prefs.swipeTyping
 
     var autoShifted = false
+    /// A suggestion update is waiting (see `refresh()`).
+    var suggestionsQueued = false
+    /// The autocorrect switch in the app, read when the keyboard comes up rather than on every key.
+    var autocorrectPref = Prefs.autocorrect
     var secure = false
     var autocorrectOn = true
     var autoCapitalizeOn = true
@@ -240,15 +244,17 @@ final class KeyboardModel: ObservableObject {
     /// Number fields always show keys; otherwise it's whichever mode you left it in.
     var showsKeys: Bool { expanded || isNumeric }
 
-    // Slimmed Dec 7 (build 22): about 26 points shorter than before, number row kept.
-    var toolbarHeight: CGFloat { isLandscape ? 34 : 40 }
+    // Slimmed Dec 7 (build 22), and again in build 24: a shorter top bar and less space under the last row.
+    var toolbarHeight: CGFloat { isLandscape ? 30 : 34 }
+    /// Taken off under the bottom row (the keys stay the same size; only the gap below them shrinks).
+    var bottomTrim: CGFloat { 4 }
     var rowHeight: CGFloat { isLandscape ? 38 : 49 }
     var numberRowHeight: CGFloat { isLandscape ? 32 : 38 }
 
     var height: CGFloat {
         guard showsKeys else { return 58 }
         let grid = isNumeric ? rowHeight * 4 : numberRowHeight + rowHeight * 4
-        return toolbarHeight + grid
+        return toolbarHeight + grid - bottomTrim
     }
 
     func toggleExpanded() {
@@ -274,6 +280,7 @@ final class KeyboardModel: ObservableObject {
         swipeEnabled = Prefs.swipeTyping
         autoCapitalizeOn = Prefs.autoCapitalize
         doubleSpaceOn = Prefs.doubleSpacePeriod
+        autocorrectPref = Prefs.autocorrect
         readTraits()
         readTopic()
         refresh()

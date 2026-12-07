@@ -37,6 +37,8 @@ final class KeyGridView: UIView {
         var swipeEnabled = true
         var numberRowHeight: CGFloat = 44
         var rowHeight: CGFloat = 52
+        /// Taken off the bottom row's height: less empty space under the keys, same key size.
+        var bottomTrim: CGFloat = 0
         /// Bumped when the theme changes, so the keys repaint.
         var themeVersion = 0
     }
@@ -58,7 +60,7 @@ final class KeyGridView: UIView {
     private let glassContainer = UIVisualEffectView(effect: UIGlassContainerEffect())
     private let popup = KeyPopupView()
     private let alternates = AlternatesView()
-    private let trail = CAShapeLayer()
+    private let trail = SwipeTrailView()
 
     private enum Mode { case tap, swipe, alternates, cursor, delete, globe, inert }
 
@@ -78,17 +80,33 @@ final class KeyGridView: UIView {
     private var touches: [ObjectIdentifier: TouchState] = [:]
     private var lastShiftTap: Date?
 
+    /// What the key frames were last worked out for. A key press moves the popup, which makes UIKit lay this
+    /// view out again; with nothing else changed, that's skipped so a tap costs no relayout.
+    private struct LayoutKey: Equatable {
+        var size: CGSize
+        var rows: [RowSpec]
+        var numberRowHeight: CGFloat
+        var rowHeight: CGFloat
+        var bottomTrim: CGFloat
+    }
+    private var laidOut: LayoutKey?
+    /// The glass tint and corner each key was last given, so glass is only re-set when it really changes.
+    /// Re-setting a glass effect makes it fade back in, which looked like keys vanishing.
+    private var glassTints: [UIColor?] = []
+    private var glassRadius: Double = -1
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
         clipsToBounds = false
         backgroundColor = .clear
-        trail.fillColor = nil
-        trail.lineWidth = 7
-        trail.lineCap = .round
-        trail.lineJoin = .round
-        layer.addSublayer(trail)
+        trail.isUserInteractionEnabled = false
+        addSubview(trail)
         glassContainer.isUserInteractionEnabled = false
+        // Keys sit 6 points apart: with no merge distance, neighbouring keys' glass never melts together.
+        let containerEffect = UIGlassContainerEffect()
+        containerEffect.spacing = 0
+        glassContainer.effect = containerEffect
         addSubview(glassContainer)
         popup.isHidden = true
         alternates.isHidden = true
@@ -120,18 +138,35 @@ final class KeyGridView: UIView {
 
     private func rebuildKeys() {
         cancelAllTouches()
-        keys.forEach { $0.view.removeFromSuperview(); $0.glass.removeFromSuperview() }
+        // Glass is kept and reused across layouts (letters, 123, #+=): a new glass view fades in from nothing,
+        // which made keys blink out when switching.
+        var spare = keys.map(\.glass)
+        let oldTints = glassTints
+        keys.forEach { $0.view.removeFromSuperview() }
         keys = []
+        laidOut = nil
+        var tints: [UIColor?] = []
         for (r, row) in config.rows.enumerated() {
             for spec in row.keys {
                 let view = KeyView()
                 insertSubview(view, belowSubview: popup)
-                let glass = UIVisualEffectView()
-                glass.isUserInteractionEnabled = false
-                glassContainer.contentView.addSubview(glass)
+                let glass: UIVisualEffectView
+                if !spare.isEmpty {
+                    glass = spare.removeFirst()
+                    tints.append(tints.count < oldTints.count ? oldTints[tints.count] : nil)
+                } else {
+                    glass = UIVisualEffectView()
+                    glass.isUserInteractionEnabled = false
+                    glassContainer.contentView.addSubview(glass)
+                    tints.append(nil)
+                }
                 keys.append(Placed(spec: spec, row: r, view: view, glass: glass))
             }
         }
+        spare.forEach { $0.removeFromSuperview() }
+        glassTints = tints
+        // Reused glass keeps its corners; new glass needs them set.
+        if tints.count > oldTints.count { glassRadius = -1 }
     }
 
     private func refreshLabels() {
@@ -142,7 +177,7 @@ final class KeyGridView: UIView {
     }
 
     private func refreshColors() {
-        trail.strokeColor = Theme.swipeTrail.resolvedColor(with: traitCollection).cgColor
+        trail.color = Theme.swipeTrail.resolvedColor(with: traitCollection).withAlphaComponent(0.9)
         // Amber VFD: the whole grid is one panel of unlit dots; keys light the dots they cover.
         backgroundColor = Theme.vfd ? UIColor(patternImage: VFD.unlitTile(scale: VFD.scale(traitCollection))) : .clear
         keys.forEach { $0.view.refreshShadow() }
@@ -153,13 +188,20 @@ final class KeyGridView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        trail.frame = bounds
+        let layoutKey = LayoutKey(size: bounds.size, rows: config.rows,
+                                  numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
+                                  bottomTrim: config.bottomTrim)
+        guard layoutKey != laidOut else { return }
+        laidOut = layoutKey
         let side: CGFloat = 3
         let gap: CGFloat = 6
         let unit = (bounds.width - side * 2) / 10
         var y: CGFloat = 0
         var index = 0
         for (r, row) in config.rows.enumerated() {
-            let height = row.isNumberRow ? config.numberRowHeight : config.rowHeight
+            let isLast = r == config.rows.count - 1
+            let height = (row.isNumberRow ? config.numberRowHeight : config.rowHeight) - (isLast ? config.bottomTrim : 0)
             let vgap: CGFloat = row.isNumberRow ? 7 : 10
             var x = side + row.indent * unit
             let count = row.keys.count
@@ -176,7 +218,10 @@ final class KeyGridView: UIView {
                 let numberRowBias = config.numberRowHeight * 0.3
                 if row.isNumberRow, r + 1 < config.rows.count { hit.size.height -= numberRowBias }
                 if r > 0, config.rows[r - 1].isNumberRow { hit.origin.y -= numberRowBias; hit.size.height += numberRowBias }
-                keys[index].visual = cell.insetBy(dx: gap / 2, dy: vgap / 2)
+                var visual = cell.insetBy(dx: gap / 2, dy: vgap / 2)
+                // The bottom row keeps its full key height; the trim comes out of the gap under it.
+                if isLast { visual.size.height = max(10, cell.height + config.bottomTrim - vgap) }
+                keys[index].visual = visual
                 keys[index].hit = hit
                 keys[index].view.frame = keys[index].visual
                 keys[index].glass.frame = keys[index].visual
@@ -188,21 +233,33 @@ final class KeyGridView: UIView {
         refreshColors()
     }
 
-    /// Tints each key's glass from the theme. Only touches a key whose tint changed, so typing stays smooth.
+    /// Tints each key's glass from the theme. Only touches a key whose tint or corner changed, so typing stays
+    /// smooth and glass never re-appears mid-typing.
     private func refreshGlass() {
         glassContainer.frame = bounds
         glassContainer.isHidden = !Theme.glass
         guard Theme.glass else { return }
         let radius = Double(Theme.keyCorner)
-        for key in keys {
+        if glassTints.count != keys.count { glassTints = Array(repeating: nil, count: keys.count); glassRadius = -1 }
+        let cornersChanged = radius != glassRadius
+        glassRadius = radius
+        for (i, key) in keys.enumerated() {
             let tint = glassTint(for: key.spec.kind)
-            let current = key.glass.effect as? UIGlassEffect
-            if current == nil || current?.tintColor != tint {
+            if key.glass.effect == nil || !Self.same(glassTints[i], tint) {
                 let effect = UIGlassEffect(style: .regular)
                 effect.tintColor = tint
                 key.glass.effect = effect
+                glassTints[i] = tint
             }
-            key.glass.cornerConfiguration = .corners(radius: .fixed(radius))
+            if cornersChanged { key.glass.cornerConfiguration = .corners(radius: .fixed(radius)) }
+        }
+    }
+
+    private static func same(_ a: UIColor?, _ b: UIColor?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case let (a?, b?): return a.isEqual(b)
+        default: return false
         }
     }
 
@@ -213,12 +270,13 @@ final class KeyGridView: UIView {
         }
         if case .ret = kind, config.returnIsAction { return soft(Theme.action, max: 0.85) }
         if Theme.hasBackground { return soft(kind.isSpecial ? Theme.special : Theme.key, max: 0.35) }
-        // System theme: clear glass for letters, a light tint so shift, delete and return stand apart.
-        return kind.isSpecial ? soft(Theme.special, max: 0.25) : nil
+        // System theme: Apple's key colours, lightly. Untinted glass took on whatever was behind the keyboard
+        // and could all but vanish against it; a tint keeps every key visible on any backdrop.
+        return kind.isSpecial ? soft(Theme.special, max: 0.45) : soft(Theme.key, max: 0.5)
     }
 
     var preferredHeight: CGFloat {
-        config.rows.reduce(0) { $0 + ($1.isNumberRow ? config.numberRowHeight : config.rowHeight) }
+        config.rows.reduce(0) { $0 + ($1.isNumberRow ? config.numberRowHeight : config.rowHeight) } - config.bottomTrim
     }
 
     private func keyIndex(at point: CGPoint) -> Int? {
@@ -226,7 +284,10 @@ final class KeyGridView: UIView {
             // Touch calibration: if your taps usually land a little low or to one side, read this tap as if it
             // landed where you aimed. Only ever between letter keys, never onto space, shift or a digit.
             guard case .letter = keys[i].spec.kind else { return i }
-            let aim = TouchCalibration.shared.overallOffset()
+            // Half the learned offset, and never more than a sixth of a key, so a tap near an edge still types
+            // the key it's on unless your aim is clearly off.
+            let full = TouchCalibration.shared.overallOffset()
+            let aim = (dx: min(max(full.dx / 2, -1.0 / 6), 1.0 / 6), dy: min(max(full.dy / 2, -1.0 / 6), 1.0 / 6))
             guard aim.dx != 0 || aim.dy != 0 else { return i }
             let moved = CGPoint(x: point.x - CGFloat(aim.dx) * unit, y: point.y - CGFloat(aim.dy) * max(config.rowHeight, 1))
             if let j = keys.firstIndex(where: { $0.hit.contains(moved) }), case .letter = keys[j].spec.kind { return j }
@@ -362,7 +423,7 @@ final class KeyGridView: UIView {
             case .swipe:
                 if let last = state.points.last, hypot(point.x - last.x, point.y - last.y) > 2 {
                     state.points.append(point)
-                    drawTrail(state.points)
+                    trail.add(point)
                 }
             case .alternates:
                 if alternates.select(atX: convert(point, to: alternates).x) { host?.cursorStep() }
@@ -391,7 +452,7 @@ final class KeyGridView: UIView {
             case .tap:
                 if !state.committed { commit(state) }
             case .swipe:
-                fadeTrail()
+                trail.end()
                 host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit))
             case .alternates:
                 if let choice = alternates.selected { host?.typeText(choice) }
@@ -414,7 +475,7 @@ final class KeyGridView: UIView {
         }
         popup.isHidden = true
         alternates.isHidden = true
-        fadeTrail()
+        trail.end()
     }
 
     private func cancelAllTouches() {
@@ -422,7 +483,7 @@ final class KeyGridView: UIView {
         touches = [:]
         popup.isHidden = true
         alternates.isHidden = true
-        trail.path = nil
+        trail.cancel()
     }
 
     private func end(_ state: TouchState) {
@@ -482,29 +543,9 @@ final class KeyGridView: UIView {
         popup.isHidden = true
         if let k = state.key { keys[k].view.setPressed(false) }
         state.points = [state.start, point]
-        trail.removeAllAnimations()
-        trail.opacity = 1
-        drawTrail(state.points)
-    }
-
-    private func drawTrail(_ points: [CGPoint]) {
-        let path = UIBezierPath()
-        guard let first = points.first else { return }
-        path.move(to: first)
-        points.dropFirst().forEach { path.addLine(to: $0) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        trail.path = path.cgPath
-        CATransaction.commit()
-    }
-
-    private func fadeTrail() {
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1
-        fade.toValue = 0
-        fade.duration = 0.25
-        trail.add(fade, forKey: "fade")
-        trail.opacity = 0
+        bringSubviewToFront(trail)
+        trail.begin(at: state.start)
+        trail.add(point)
     }
 
     private func enterCursorMode(_ state: TouchState) {

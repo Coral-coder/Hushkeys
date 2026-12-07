@@ -72,7 +72,8 @@ final class KeySounds {
     }
 
     func play(_ kind: Kind) {
-        if Prefs.keySound == .classic || ids[kind] == nil {
+        // No settings read here: this runs on every key press. reload() built the sounds (none for Classic).
+        if ids[kind] == nil {
             // Apple's keyboard sounds: click, delete and modifier.
             switch kind {
             case .letter: AudioServicesPlaySystemSound(1104)

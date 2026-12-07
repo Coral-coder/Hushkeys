@@ -69,10 +69,17 @@ final class TouchCalibration: @unchecked Sendable {
     private static let trustAfter = 12.0
 
     private let lock = NSLock()
+    /// Saving happens here, never on the main thread, so a save can't hold up a key press.
+    private let ioQueue = DispatchQueue(label: "com.lightwave.hush.touch-calibration", qos: .utility)
     private var stored = Stored()
     private var loaded = false
     private var dirty = false
     private var lastSave = Date.distantPast
+    /// The file's date when we last read or wrote it, so the keyboard only re-reads it when the app changed it.
+    private var knownDate: Date?
+    /// Offsets worked out once after each change, so a touch only looks them up.
+    private var offsetCache: [Character: (dx: Double, dy: Double)] = [:]
+    private var overallCache: (dx: Double, dy: Double) = (0, 0)
 
     private static var folder: URL? {
         guard let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Bridge.appGroup) else {
@@ -86,7 +93,9 @@ final class TouchCalibration: @unchecked Sendable {
     private func loadIfNeeded() {
         guard !loaded else { return }
         loaded = true
+        defer { rebuildCache() }
         guard let url = Self.fileURL, let data = try? Data(contentsOf: url) else { return }
+        knownDate = Self.modificationDate(url)
         if let decoded = try? JSONDecoder().decode(Stored.self, from: data) {
             stored = decoded
         } else {
@@ -101,22 +110,37 @@ final class TouchCalibration: @unchecked Sendable {
     func offset(for letter: Character) -> (dx: Double, dy: Double) {
         lock.lock(); defer { lock.unlock() }
         loadIfNeeded()
-        let overall = stored.overall
-        let own = stored.keys[String(letter)] ?? Offset()
-        let weight = min(1, Double(own.samples) / Self.trustAfter)
-        let overallWeight = min(1, Double(overall.samples) / (Self.trustAfter * 3))
-        let dx = weight * own.dx + (1 - weight) * overallWeight * overall.dx
-        let dy = weight * own.dy + (1 - weight) * overallWeight * overall.dy
-        return (Self.clamp(dx), Self.clamp(dy))
+        return offsetCache[letter] ?? overallFill
     }
 
     /// Where your taps land on average, across all letters, once there's enough to trust it.
     func overallOffset() -> (dx: Double, dy: Double) {
         lock.lock(); defer { lock.unlock() }
         loadIfNeeded()
+        return overallCache
+    }
+
+    /// The overall offset at the weight a letter with no samples of its own gets.
+    private var overallFill: (dx: Double, dy: Double) {
         let overall = stored.overall
-        let weight = min(1, Double(overall.samples) / (Self.trustAfter * 3))
-        return (Self.clamp(weight * overall.dx), Self.clamp(weight * overall.dy))
+        let w = min(1, Double(overall.samples) / (Self.trustAfter * 3))
+        return (Self.clamp(w * overall.dx), Self.clamp(w * overall.dy))
+    }
+
+    /// Works the offsets out again after calibration changed (26 letters, a few microseconds).
+    private func rebuildCache() {
+        let overall = stored.overall
+        let overallWeight = min(1, Double(overall.samples) / (Self.trustAfter * 3))
+        overallCache = (Self.clamp(overallWeight * overall.dx), Self.clamp(overallWeight * overall.dy))
+        var cache: [Character: (dx: Double, dy: Double)] = [:]
+        for (key, own) in stored.keys {
+            guard let letter = key.first else { continue }
+            let weight = min(1, Double(own.samples) / Self.trustAfter)
+            let dx = weight * own.dx + (1 - weight) * overallWeight * overall.dx
+            let dy = weight * own.dy + (1 - weight) * overallWeight * overall.dy
+            cache[letter] = (Self.clamp(dx), Self.clamp(dy))
+        }
+        offsetCache = cache
     }
 
     /// Learns from one finished word: `taps[i]` is where letter `i` was tapped, measured from the middle of
@@ -148,6 +172,7 @@ final class TouchCalibration: @unchecked Sendable {
                 }
             }
         }
+        rebuildCache()
         dirty = true
         saveIfDue(force: false)
     }
@@ -184,9 +209,12 @@ final class TouchCalibration: @unchecked Sendable {
         return stored.overall.samples
     }
 
+    /// Saves now and waits for the write. The keyboard calls this when it goes away.
     func flush() {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         saveIfDue(force: true)
+        lock.unlock()
+        ioQueue.sync {}
     }
 
     /// Only when you tap "Reset calibration" in the app. The heat map is kept.
@@ -197,13 +225,20 @@ final class TouchCalibration: @unchecked Sendable {
         stored = Stored()
         stored.taps = taps
         loaded = true
+        rebuildCache()
         dirty = true
         saveIfDue(force: true)
     }
 
-    /// The app reads the keyboard's latest file.
+    /// Reads the file again if the other side (the app or the keyboard) changed it since we last looked.
+    /// Anything not yet saved is written first, so nothing is lost.
     func reload() {
+        lock.lock()
+        if dirty { saveIfDue(force: true) }
+        lock.unlock()
+        ioQueue.sync {}
         lock.lock(); defer { lock.unlock() }
+        if loaded, let url = Self.fileURL, Self.modificationDate(url) == knownDate { return }
         loaded = false
         stored = Stored()
         loadIfNeeded()
@@ -219,14 +254,27 @@ final class TouchCalibration: @unchecked Sendable {
 
     private static func clamp(_ value: Double) -> Double { min(max(value, -limit), limit) }
 
+    /// Hands a copy to the save queue (call with the lock held). The write itself never runs on the main thread.
     private func saveIfDue(force: Bool) {
         guard dirty, force || Date().timeIntervalSince(lastSave) > 20,
-              let folder = Self.folder, let url = Self.fileURL,
-              let data = try? JSONEncoder().encode(stored) else { return }
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        if (try? data.write(to: url, options: .atomic)) != nil {
-            dirty = false
-            lastSave = Date()
+              let folder = Self.folder, let url = Self.fileURL else { return }
+        let copy = stored
+        dirty = false
+        lastSave = Date()
+        ioQueue.async { [weak self] in
+            guard let data = try? JSONEncoder().encode(copy) else { return }
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            if (try? data.write(to: url, options: .atomic)) != nil {
+                let date = Self.modificationDate(url)
+                self?.lock.lock(); self?.knownDate = date; self?.lock.unlock()
+            } else {
+                // Couldn't write: keep it marked unsaved so the next save tries again.
+                self?.lock.lock(); self?.dirty = true; self?.lock.unlock()
+            }
         }
+    }
+
+    private static func modificationDate(_ url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 }

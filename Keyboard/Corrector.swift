@@ -42,6 +42,12 @@ final class Corrector {
 
     func replacement(for word: String) -> String? { replacements[word.lowercased()] }
 
+    /// The quick check: in the word list, your words, or your contacts and text replacements. No spell checker,
+    /// so it's cheap enough to call many times on a key press.
+    func isListed(_ lower: String) -> Bool {
+        lexicon?.contains(lower) == true || learned.knows(lower) || systemWords.contains(lower)
+    }
+
     /// True when the word needs no fixing.
     func isKnown(_ word: String) -> Bool {
         if word.rangeOfCharacter(from: .decimalDigits) != nil { return true }
