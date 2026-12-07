@@ -31,7 +31,7 @@ final class KeyboardViewController: UIInputViewController {
             }
             MicTrace.noteException(text)
         }
-        Self.applyPatches()
+        KeyboardModel.applyPatches()
 
         let host = UIHostingController(rootView: KeyboardView(model: model))
         host.view.backgroundColor = .clear
@@ -319,7 +319,7 @@ final class KeyboardModel: ObservableObject {
                                         "UIApplication|endReceivingRemoteControlEvents|0"]
     private static var patchedMethods: [String] = []
 
-    private static func applyPatches() {
+    static func applyPatches() {
         guard patchedMethods.isEmpty else { return }
         var methods = alwaysPatched
         methods.append(contentsOf: MicTrace.patches.filter { !methods.contains($0) })
