@@ -59,6 +59,12 @@ extension KeyboardModel: KeyGridHost {
 
     func noteTap(_ offsets: [Character: CGVector]) { pendingTapOffsets = offsets }
 
+    /// Counts a key press for the heat map in the app. Skipped where learning is off (passwords and the like).
+    private func heat(_ key: String) {
+        guard learning else { return }
+        TouchCalibration.shared.noteKeyPress(key)
+    }
+
     func readTraits() {
         guard let proxy = proxy() else { return }
         keyboardType = proxy.keyboardType ?? .default
@@ -172,6 +178,7 @@ extension KeyboardModel: KeyGridHost {
                 self.wordTapOffsets = nil
             }
             TypingStats.shared.keystroke(secure: self.statsOff)
+            self.heat(letter.lowercased())
             proxy.insertText(self.shift == .off ? letter : letter.uppercased())
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
             self.clearWordState()
@@ -183,6 +190,7 @@ extension KeyboardModel: KeyGridHost {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
             TypingStats.shared.keystroke(secure: self.statsOff)
+            self.heat(text.lowercased())
             let ending = [".", ",", "!", "?", ";", ":"].contains(text)
             if ending && self.layer != .numberPad {
                 let autoSpace = self.lastSpaceWasAuto
@@ -209,6 +217,7 @@ extension KeyboardModel: KeyGridHost {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
             TypingStats.shared.keystroke(secure: self.statsOff)
+            self.heat("space")
             let text = self.context
             // Two quick spaces after a word make a full stop.
             if self.doubleSpaceOn, let at = self.lastSpaceAt, Date().timeIntervalSince(at) < 0.9,
@@ -242,6 +251,7 @@ extension KeyboardModel: KeyGridHost {
         afterListening { [weak self] in
             guard let self else { return }
             TypingStats.shared.keystroke(secure: self.statsOff)
+            self.heat("return")
             self.commitWord(separator: "\n")
             self.lastSpaceAt = nil
             self.lastSwipe = nil
@@ -255,6 +265,7 @@ extension KeyboardModel: KeyGridHost {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
             TypingStats.shared.backspace(secure: self.statsOff)
+            self.heat("delete")
             self.fragmentRun = []
             // Backspace right after an autocorrect puts back what you typed, and remembers it.
             if !word, let fix = self.lastCorrection, self.context.hasSuffix(fix.replacement + fix.separator) {
@@ -331,7 +342,9 @@ extension KeyboardModel: KeyGridHost {
         var kept = word
         lastCorrection = nil
         // The last word's fix stood (you didn't backspace it), so its taps can teach calibration now.
-        if let pending = pendingCalibration { TouchCalibration.shared.learn(word: pending.word, taps: pending.taps) }
+        if let pending = pendingCalibration {
+            TouchCalibration.shared.learn(word: pending.word, taps: pending.taps, typed: pending.typed)
+        }
         pendingCalibration = nil
         let spots = wordTapOffsets?.count == word.count ? wordTapOffsets : nil
         wordTaps = nil
@@ -353,7 +366,7 @@ extension KeyboardModel: KeyGridHost {
             lastCorrection = (word, fix, separator)
             kept = fix
             TypingStats.shared.autocorrected(secure: statsOff)
-            if learning, let spots, fix.count == word.count { pendingCalibration = (fix, Self.aims(fix, spots)) }
+            if learning, let spots, fix.count == word.count { pendingCalibration = (fix, Self.aims(fix, spots), word) }
         } else if !word.isEmpty, autocorrectOn, let split = splitFix(word, around) {
             // Two words with no space between them.
             for _ in 0..<word.count { proxy.deleteBackward() }

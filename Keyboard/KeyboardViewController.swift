@@ -215,7 +215,7 @@ final class KeyboardModel: ObservableObject {
     var wordTapOffsets: [[Character: CGVector]]?
     var pendingTapOffsets: [Character: CGVector] = [:]
     /// A word autocorrect fixed, with its taps, learned for calibration once the next word shows you kept the fix.
-    var pendingCalibration: (word: String, taps: [(dx: Double, dy: Double)?])?
+    var pendingCalibration: (word: String, taps: [(dx: Double, dy: Double)?], typed: String)?
     /// Words just ended with a space, fast, in a row: the pieces a stray space may have split ("b uh ild").
     var fragmentRun: [String] = []
     var fragmentRunAt: Date?

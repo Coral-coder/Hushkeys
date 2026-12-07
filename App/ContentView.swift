@@ -111,6 +111,7 @@ struct ContentView: View {
                     Toggle("Double space for a full stop", isOn: $doubleSpace)
                         .onChange(of: doubleSpace) { _, on in Prefs.doubleSpacePeriod = on }
                     NavigationLink("Key feel and sounds") { FeelScreen() }
+                    NavigationLink("Heat map and calibration") { KeyboardMapsScreen() }
                     LabeledContent("Touch calibration",
                                    value: calibrationTaps < 30 ? "Learning" : "Tuned from \(calibrationTaps.formatted()) taps")
                     Button("Reset touch calibration", role: .destructive) { confirmCalibrationReset = true }

@@ -16,10 +16,25 @@ final class TouchCalibration: @unchecked Sendable {
         var samples: Int = 0
     }
 
+    /// One tap, from the middle of the key you meant, in key units (kept to 3 decimals).
+    struct Spot: Codable, Equatable {
+        var x: Double
+        var y: Double
+    }
+
+    /// Everything the app's keyboard maps show. Every field is optional on disk, so files from older
+    /// builds load unchanged and nothing is lost on an update.
     private struct Stored: Codable {
-        var version = 1
+        var version = 2
         var keys: [String: Offset] = [:]
         var overall = Offset()
+        /// Heat map: how many times each key was pressed ("a", "1", "space", "delete", "return", ...).
+        var taps: [String: Int] = [:]
+        /// The last `spotsKept` taps on each letter, for the calibration map's dots.
+        var spots: [String: [Spot]] = [:]
+        /// Letters you meant but missed (a fix you kept shows the slip), and which letter you hit instead.
+        var misses: [String: Int] = [:]
+        var missedTo: [String: [String: Int]] = [:]
 
         init() {}
         init(from decoder: Decoder) throws {
@@ -27,8 +42,26 @@ final class TouchCalibration: @unchecked Sendable {
             version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
             keys = try c.decodeIfPresent([String: Offset].self, forKey: .keys) ?? [:]
             overall = try c.decodeIfPresent(Offset.self, forKey: .overall) ?? Offset()
+            taps = try c.decodeIfPresent([String: Int].self, forKey: .taps) ?? [:]
+            spots = try c.decodeIfPresent([String: [Spot]].self, forKey: .spots) ?? [:]
+            misses = try c.decodeIfPresent([String: Int].self, forKey: .misses) ?? [:]
+            missedTo = try c.decodeIfPresent([String: [String: Int]].self, forKey: .missedTo) ?? [:]
         }
     }
+
+    /// A copy of everything, for the app's maps and numbers.
+    struct Map {
+        var keys: [String: Offset]
+        var overall: Offset
+        var taps: [String: Int]
+        var spots: [String: [Spot]]
+        var misses: [String: Int]
+        var missedTo: [String: [String: Int]]
+
+        var isEmpty: Bool { taps.isEmpty && overall.samples == 0 && misses.isEmpty }
+    }
+
+    static let spotsKept = 60
 
     /// The most a key's border can move, in key units.
     static let limit = 0.33
@@ -89,18 +122,60 @@ final class TouchCalibration: @unchecked Sendable {
     /// Learns from one finished word: `taps[i]` is where letter `i` was tapped, measured from the middle of
     /// the key that letter belongs to, in key units. Taps far from the letter's key are skipped (those were
     /// real slips, not your aim).
-    func learn(word: String, taps: [(dx: Double, dy: Double)?]) {
+    /// `typed` is what you actually typed, when autocorrect fixed a slip and you kept the fix: each letter
+    /// that differs counts as a miss of the letter you meant.
+    func learn(word: String, taps: [(dx: Double, dy: Double)?], typed: String? = nil) {
         let letters = Array(word.lowercased())
         guard letters.count == taps.count, letters.count >= 2 else { return }
         lock.lock(); defer { lock.unlock() }
         loadIfNeeded()
         for (letter, tap) in zip(letters, taps) {
             guard let tap, letter.isLetter, abs(tap.dx) < 0.75, abs(tap.dy) < 0.75 else { continue }
-            Self.update(&stored.keys[String(letter), default: Offset()], tap)
+            let key = String(letter)
+            Self.update(&stored.keys[key, default: Offset()], tap)
             Self.update(&stored.overall, tap)
+            var list = stored.spots[key] ?? []
+            list.append(Spot(x: (tap.dx * 1000).rounded() / 1000, y: (tap.dy * 1000).rounded() / 1000))
+            if list.count > Self.spotsKept { list.removeFirst(list.count - Self.spotsKept) }
+            stored.spots[key] = list
+        }
+        if let typed {
+            let hit = Array(typed.lowercased())
+            if hit.count == letters.count {
+                for (meant, got) in zip(letters, hit) where meant != got && meant.isLetter && got.isLetter {
+                    stored.misses[String(meant), default: 0] += 1
+                    stored.missedTo[String(meant), default: [:]][String(got), default: 0] += 1
+                }
+            }
         }
         dirty = true
         saveIfDue(force: false)
+    }
+
+    /// Counts one key press for the heat map.
+    func noteKeyPress(_ key: String) {
+        guard !key.isEmpty, key.count <= 8 else { return }
+        lock.lock(); defer { lock.unlock() }
+        loadIfNeeded()
+        stored.taps[key, default: 0] += 1
+        dirty = true
+        saveIfDue(force: false)
+    }
+
+    func map() -> Map {
+        lock.lock(); defer { lock.unlock() }
+        loadIfNeeded()
+        return Map(keys: stored.keys, overall: stored.overall, taps: stored.taps, spots: stored.spots,
+                   misses: stored.misses, missedTo: stored.missedTo)
+    }
+
+    /// Only when you tap "Reset heat map" in the app. Calibration is kept.
+    func resetHeatMap() {
+        lock.lock(); defer { lock.unlock() }
+        loadIfNeeded()
+        stored.taps = [:]
+        dirty = true
+        saveIfDue(force: true)
     }
 
     var totalSamples: Int {
@@ -114,10 +189,13 @@ final class TouchCalibration: @unchecked Sendable {
         saveIfDue(force: true)
     }
 
-    /// Only when you tap "Reset calibration" in the app.
+    /// Only when you tap "Reset calibration" in the app. The heat map is kept.
     func reset() {
         lock.lock(); defer { lock.unlock() }
+        loadIfNeeded()
+        let taps = stored.taps
         stored = Stored()
+        stored.taps = taps
         loaded = true
         dirty = true
         saveIfDue(force: true)

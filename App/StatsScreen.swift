@@ -16,6 +16,18 @@ struct StatsScreen: View {
         ScrollView {
             VStack(spacing: 16) {
                 privacyHeader
+                NavigationLink {
+                    KeyboardMapsScreen()
+                } label: {
+                    HStack {
+                        Label("Keyboard heat map and calibration", systemImage: "flame.fill")
+                            .font(.headline)
+                        Spacer()
+                        Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    }
+                    .modifier(GlassCard(dark: dark))
+                }
+                .buttonStyle(.plain)
                 if let s = stats {
                     if s.isEmpty {
                         emptyCard
@@ -473,7 +485,7 @@ private struct StatTile: View {
 }
 
 /// Frosted glass card with a faint edge highlight.
-private struct GlassCard: ViewModifier {
+struct GlassCard: ViewModifier {
     let dark: Bool
     var padding: CGFloat = 16
 
@@ -494,7 +506,7 @@ private struct GlassCard: ViewModifier {
 }
 
 /// Deep-space gradient with nebula glows; stars in dark mode, a soft pastel nebula in light mode.
-private struct SpaceBackdrop: View {
+struct SpaceBackdrop: View {
     let dark: Bool
 
     var body: some View {
