@@ -39,6 +39,15 @@ final class KeyGridView: UIView {
         var rowHeight: CGFloat = 52
         /// Taken off the bottom row's height: less empty space under the keys, same key size.
         var bottomTrim: CGFloat = 0
+        /// Landscape split: the keys part in the middle, half under each thumb.
+        var split = false
+        /// Live overlays on the keys: how often each key is pressed, and where you really hit each letter.
+        var heatOverlay = false
+        var aimOverlay = false
+        /// Ironbow colours (the Thermal theme) instead of colours from the theme.
+        var thermalColors = false
+        /// Bumped when the keyboard comes up, so the overlays re-read the saved counts.
+        var overlayStamp = 0
         /// Bumped when the theme changes, so the keys repaint.
         var themeVersion = 0
     }
@@ -88,6 +97,7 @@ final class KeyGridView: UIView {
         var numberRowHeight: CGFloat
         var rowHeight: CGFloat
         var bottomTrim: CGFloat
+        var split: Bool
     }
     private var laidOut: LayoutKey?
     /// The glass tint and corner each key was last given, so glass is only re-set when it really changes.
@@ -128,10 +138,100 @@ final class KeyGridView: UIView {
     func apply(_ new: Config) {
         guard new != config else { return }
         let rebuild = new.rows != config.rows
+        let overlaysChanged = new.heatOverlay != config.heatOverlay || new.aimOverlay != config.aimOverlay
+            || new.thermalColors != config.thermalColors || new.overlayStamp != config.overlayStamp
         config = new
         if rebuild { rebuildKeys() }
         refreshLabels()
+        if overlaysChanged || rebuild { refreshOverlays(reload: overlaysChanged) }
         setNeedsLayout()
+    }
+
+    // MARK: Live overlays
+
+    /// Key presses per key, read when the keyboard comes up and counted here as you type, so the heat map
+    /// follows you live without reading the file again.
+    private var heatCounts: [String: Int] = [:]
+    private var heatMax = 1
+
+    private static func heatName(_ kind: KeyKind) -> String? {
+        switch kind {
+        case .letter(let l): return l.lowercased()
+        case .text(let t): return t.lowercased()
+        case .space: return "space"
+        case .ret: return "return"
+        case .delete: return "delete"
+        default: return nil
+        }
+    }
+
+    private func refreshOverlays(reload: Bool) {
+        let heatOn = config.heatOverlay && !Theme.vfd
+        let aimOn = config.aimOverlay && !Theme.vfd
+        if reload, heatOn || aimOn {
+            heatCounts = TouchCalibration.shared.tapCounts()
+        }
+        heatMax = max(1, keys.compactMap { Self.heatName($0.spec.kind).flatMap { heatCounts[$0] } }.max() ?? 1)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for key in keys {
+            paintHeat(key, on: heatOn)
+            placeAim(key, on: aimOn)
+        }
+        CATransaction.commit()
+    }
+
+    private func paintHeat(_ key: Placed, on: Bool) {
+        guard on, let name = Self.heatName(key.spec.kind) else { key.view.setHeat(nil); return }
+        let count = heatCounts[name] ?? 0
+        guard count > 0 else { key.view.setHeat(nil); return }
+        // Square root so the middle keys don't all look cold next to e and space.
+        let t = CGFloat(sqrt(Double(count) / Double(heatMax)))
+        key.view.setHeat(heatColor(t))
+    }
+
+    private func heatColor(_ t: CGFloat) -> UIColor {
+        if config.thermalColors { return HeatColors.ironbow(t).withAlphaComponent(0.25 + 0.6 * t) }
+        // From the theme: its trail colour when cool, its highlight colour, then its alarm red when hot.
+        let cool = Theme.swipeTrail.resolvedColor(with: traitCollection).withAlphaComponent(1)
+        let warm = Theme.action.resolvedColor(with: traitCollection)
+        let hot = Theme.listening.resolvedColor(with: traitCollection)
+        let color = t < 0.5 ? HeatColors.mix(cool, warm, t * 2) : HeatColors.mix(warm, hot, (t - 0.5) * 2)
+        return color.withAlphaComponent(0.12 + 0.5 * t)
+    }
+
+    private func placeAim(_ key: Placed, on: Bool) {
+        guard on, case .letter(let l) = key.spec.kind, let c = l.lowercased().first else { key.view.setAim(nil); return }
+        let aim = TouchCalibration.shared.offset(for: c)
+        guard aim.dx != 0 || aim.dy != 0 else { key.view.setAim(nil); return }
+        let point = CGPoint(x: key.visual.width / 2 + CGFloat(aim.dx) * unit,
+                            y: key.visual.height / 2 + CGFloat(aim.dy) * max(config.rowHeight, 1))
+        key.view.setAim(point, color: Theme.label.resolvedColor(with: traitCollection))
+    }
+
+    /// One more press of key `k`: the heat map updates right away (only that key, unless it's the new hottest).
+    private func countHeat(_ k: Int) {
+        guard config.heatOverlay, !Theme.vfd, let name = Self.heatName(keys[k].spec.kind) else { return }
+        let count = (heatCounts[name] ?? 0) + 1
+        heatCounts[name] = count
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if count > heatMax {
+            heatMax = count
+            for key in keys { paintHeat(key, on: true) }
+        } else {
+            paintHeat(keys[k], on: true)
+        }
+        CATransaction.commit()
+    }
+
+    /// After a word, calibration may have learned: move the aim dots (40 layer moves, no layout).
+    private func refreshAim() {
+        guard config.aimOverlay, !Theme.vfd else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for key in keys { placeAim(key, on: true) }
+        CATransaction.commit()
     }
 
     // MARK: Building and laying out
@@ -191,12 +291,17 @@ final class KeyGridView: UIView {
         trail.frame = bounds
         let layoutKey = LayoutKey(size: bounds.size, rows: config.rows,
                                   numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
-                                  bottomTrim: config.bottomTrim)
+                                  bottomTrim: config.bottomTrim, split: config.split)
         guard layoutKey != laidOut else { return }
         laidOut = layoutKey
         let side: CGFloat = 3
         let gap: CGFloat = 6
-        let unit = (bounds.width - side * 2) / 10
+        // Split: a gap in the middle a quarter of the width wide; keys left of the middle stay, the rest move
+        // right, and a key that spans the middle (the space bar) stretches across.
+        let splitGap: CGFloat = config.split ? (bounds.width * 0.26).rounded() : 0
+        let unit = (bounds.width - side * 2 - splitGap) / 10
+        keyUnit = unit
+        let middle = side + 5 * unit
         var y: CGFloat = 0
         var index = 0
         for (r, row) in config.rows.enumerated() {
@@ -205,13 +310,34 @@ final class KeyGridView: UIView {
             let vgap: CGFloat = row.isNumberRow ? 7 : 10
             var x = side + row.indent * unit
             let count = row.keys.count
-            for (i, spec) in row.keys.enumerated() {
-                let width = spec.width * unit
-                let cell = CGRect(x: x, y: y, width: width, height: height)
+            var cells: [CGRect] = []
+            var placement: [Int] = []   // -1 left half, 1 right half, 0 spans the middle
+            for spec in row.keys {
+                var cell = CGRect(x: x, y: y, width: spec.width * unit, height: height)
+                x += cell.width
+                var where_ = -1
+                if splitGap > 0 {
+                    if cell.width >= unit * 2.5, cell.minX < middle - 1, cell.maxX > middle + 1 {
+                        cell.size.width += splitGap
+                        where_ = 0
+                    } else if cell.midX > middle + 0.5 {
+                        cell.origin.x += splitGap
+                        where_ = 1
+                    }
+                }
+                cells.append(cell)
+                placement.append(where_)
+            }
+            for (i, cell) in cells.enumerated() {
                 var hit = cell
                 // No dead space: the outer keys reach the edges, and every key reaches its neighbours.
                 if i == 0 { hit.size.width += hit.minX; hit.origin.x = 0 }
                 if i == count - 1 { hit.size.width = bounds.width - hit.minX }
+                // Split: the keys on each side of the gap share it between them.
+                if splitGap > 0, i + 1 < count, placement[i] == -1, placement[i + 1] == 1 { hit.size.width += splitGap / 2 }
+                if splitGap > 0, i > 0, placement[i] == 1, placement[i - 1] == -1 {
+                    hit.origin.x -= splitGap / 2; hit.size.width += splitGap / 2
+                }
                 if r == 0 { hit.size.height += hit.minY; hit.origin.y = 0 }
                 // Taps that land a little high on the top letter row are letters, not digits: the
                 // number row gives up the lower part of its touch area to the row below it.
@@ -225,11 +351,11 @@ final class KeyGridView: UIView {
                 keys[index].hit = hit
                 keys[index].view.frame = keys[index].visual
                 keys[index].glass.frame = keys[index].visual
-                x += width
                 index += 1
             }
             y += height
         }
+        refreshOverlays(reload: false)
         refreshColors()
     }
 
@@ -303,7 +429,9 @@ final class KeyGridView: UIView {
         return hypot(dx, dy)
     }
 
-    private var unit: CGFloat { (bounds.width - 6) / 10 }
+    /// Width of one letter key, as last laid out (narrower when split).
+    private var keyUnit: CGFloat = 32
+    private var unit: CGFloat { keyUnit }
 
     /// Letter key centres, for the swipe decoder.
     private var letterCentres: [Character: CGPoint] {
@@ -372,6 +500,7 @@ final class KeyGridView: UIView {
                 host?.globe(from: self, with: event)
             case .delete:
                 state.mode = .delete
+                countHeat(k)
                 host?.deleteBackward(word: false)
                 startRepeating(state)
             case .shift:
@@ -459,7 +588,9 @@ final class KeyGridView: UIView {
                 alternates.isHidden = true
             case .globe:
                 host?.globe(from: self, with: event)
-            case .cursor, .delete, .inert:
+            case .cursor:
+                UIView.animate(withDuration: 0.15) { self.keys.forEach { $0.view.alpha = 1 } }
+            case .delete, .inert:
                 break
             }
             if let k = state.key { keys[k].view.setPressed(false) }
@@ -487,6 +618,7 @@ final class KeyGridView: UIView {
     }
 
     private func end(_ state: TouchState) {
+        if state.mode == .cursor { keys.forEach { $0.view.alpha = 1 } }
         state.hold?.cancel()
         state.repeatTimer?.invalidate()
         if let k = state.key, keys.indices.contains(k) { keys[k].view.setPressed(false) }
@@ -496,6 +628,7 @@ final class KeyGridView: UIView {
         state.committed = true
         guard let k = state.key else { return }
         keys[k].view.setPressed(false)
+        countHeat(k)
         popup.isHidden = true
         state.hold?.cancel()
         switch keys[k].spec.kind {
@@ -503,8 +636,8 @@ final class KeyGridView: UIView {
             host?.noteTap(tapOffsets(state.start))
             host?.typeLetter(l, near: lettersNear(state.start))
         case .text(let t): host?.typeText(t)
-        case .space: host?.typeSpace()
-        case .ret: host?.typeReturn()
+        case .space: host?.typeSpace(); refreshAim()
+        case .ret: host?.typeReturn(); refreshAim()
         case .layer(let layer): host?.switchLayer(layer)
         default: break
         }
@@ -554,6 +687,8 @@ final class KeyGridView: UIView {
         state.mode = .cursor
         state.cursorAnchor = state.start.x
         host?.cursorStep()
+        // Trackpad: the keys go blank while you slide, like Apple's keyboard.
+        UIView.animate(withDuration: 0.15) { self.keys.forEach { $0.view.alpha = 0.25 } }
     }
 
     // MARK: Popups
@@ -601,6 +736,9 @@ final class KeyView: UIView {
     private let dots = VFDCanvasView()
     private var isPressed = false
     private var vfdFace = (label: "", color: VFDFrame.text, maxSize: 2)
+    /// Live heat map fill and calibration dot, drawn under the label.
+    private let heatLayer = CALayer()
+    private let aimLayer = CALayer()
 
     override var frame: CGRect {
         didSet { if Theme.vfd && frame != oldValue { renderVFD() } }
@@ -620,8 +758,29 @@ final class KeyView: UIView {
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.6
         icon.contentMode = .center
+        heatLayer.cornerCurve = .continuous
+        heatLayer.isHidden = true
+        layer.addSublayer(heatLayer)
+        aimLayer.bounds = CGRect(x: 0, y: 0, width: 7, height: 7)
+        aimLayer.cornerRadius = 3.5
+        aimLayer.borderWidth = 1
+        aimLayer.isHidden = true
+        layer.addSublayer(aimLayer)
         addSubview(label)
         addSubview(icon)
+    }
+
+    func setHeat(_ color: UIColor?) {
+        heatLayer.isHidden = color == nil
+        heatLayer.backgroundColor = color?.cgColor
+    }
+
+    func setAim(_ point: CGPoint?, color: UIColor = .white) {
+        guard let point else { aimLayer.isHidden = true; return }
+        aimLayer.isHidden = false
+        aimLayer.position = point
+        aimLayer.backgroundColor = color.withAlphaComponent(0.85).cgColor
+        aimLayer.borderColor = color.withAlphaComponent(0.35).cgColor
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -768,6 +927,8 @@ final class KeyView: UIView {
         super.layoutSubviews()
         label.frame = bounds.insetBy(dx: 2, dy: 0)
         icon.frame = bounds
+        heatLayer.frame = bounds
+        heatLayer.cornerRadius = Theme.keyCorner
         dots.frame = bounds
         renderVFD()
         refreshShadow()

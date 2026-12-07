@@ -8,7 +8,15 @@ struct KeyboardView: View {
             if model.showsKeys {
                 toolbar
                     .frame(height: model.toolbarHeight)
-                KeyGrid(model: model)
+                if model.panelOpen {
+                    AssistPanel(model: model)
+                        .frame(height: model.gridHeight)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if model.oneHanded != .off && !model.isLandscape {
+                    oneHandedKeys
+                } else {
+                    KeyGrid(model: model)
+                }
             } else {
                 voiceStrip
             }
@@ -30,17 +38,9 @@ struct KeyboardView: View {
     /// Above the keys: switch to the voice strip, three suggestions, and the mic.
     private var toolbar: some View {
         HStack(spacing: 0) {
-            Button { model.toggleExpanded() } label: {
-                Image(systemName: "keyboard.chevron.compact.down")
-                    .font(.system(size: 17, weight: .regular))
-                    .foregroundStyle(Color.hkSecondary)
-                    .frame(width: 44, height: model.toolbarHeight)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Voice only")
-            .opacity(model.isNumeric ? 0 : 1)
-            .disabled(model.isNumeric)
+            panelHandle
+                .opacity(model.isNumeric ? 0 : 1)
+                .disabled(model.isNumeric)
 
             Group {
                 if model.mic == .listening || model.mic == .transcribing {
@@ -53,6 +53,8 @@ struct KeyboardView: View {
                         .minimumScaleFactor(0.8)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 6)
+                } else if let flag = model.toneFlag, !model.panelOpen {
+                    toneBar(flag)
                 } else {
                     suggestionBar
                 }
@@ -62,6 +64,62 @@ struct KeyboardView: View {
             smallMic
                 .frame(width: 48, height: model.toolbarHeight)
         }
+    }
+
+    /// Top left: tap, or drag up, for the panel with replies, clipboard, tone, translate and tools.
+    private var panelHandle: some View {
+        Image(systemName: model.panelOpen ? "chevron.down" : "chevron.up")
+            .font(.system(size: 16, weight: .semibold))
+            .foregroundStyle(model.toneFlag != nil ? Color(uiColor: Theme.action) : Color.hkSecondary)
+            .frame(width: 44, height: model.toolbarHeight)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onEnded { drag in
+                        let up = drag.translation.height < -8
+                        let down = drag.translation.height > 8
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            if up { model.panelOpen = true } else if down { model.panelOpen = false } else { model.panelOpen.toggle() }
+                        }
+                    }
+            )
+            .accessibilityLabel(model.panelOpen ? "Back to keys" : "More: replies, clipboard, tone, translate")
+            .accessibilityAddTraits(.isButton)
+    }
+
+    /// The tone check found something: what it found, and a tap to use the softer version.
+    private func toneBar(_ flag: ToneResult) -> some View {
+        HStack(spacing: 8) {
+            Circle().fill(Color(uiColor: Theme.action)).frame(width: 7, height: 7)
+            Text(flag.label)
+                .font(.system(size: 14))
+                .foregroundStyle(Color.hkSecondary)
+                .lineLimit(1)
+            Button("Soften") { model.useSofter() }
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Color.hkLabel)
+                .buttonStyle(.plain)
+            Button { model.toneFlag = nil } label: {
+                Image(systemName: "xmark").font(.system(size: 12)).foregroundStyle(Color.hkSecondary)
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Keep it as is")
+        }
+        .padding(.horizontal, 6)
+    }
+
+    /// The keys at 84% width, on the side of your thumb, with a small column to move or widen them.
+    private var oneHandedKeys: some View {
+        GeometryReader { geo in
+            HStack(spacing: 0) {
+                if model.oneHanded == .right { OneHandedColumn(model: model) }
+                KeyGrid(model: model)
+                    .frame(width: (geo.size.width * 0.84).rounded())
+                if model.oneHanded == .left { OneHandedColumn(model: model) }
+            }
+        }
+        .frame(height: model.gridHeight)
     }
 
     private var suggestionBar: some View {
@@ -231,8 +289,7 @@ struct KeyGrid: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: KeyGridView, context: Context) -> CGSize? {
-        let rows = model.isNumeric ? model.rowHeight * 4 : model.numberRowHeight + model.rowHeight * 4
-        return CGSize(width: proposal.width ?? 320, height: rows - model.bottomTrim)
+        CGSize(width: proposal.width ?? 320, height: model.gridHeight)
     }
 }
 

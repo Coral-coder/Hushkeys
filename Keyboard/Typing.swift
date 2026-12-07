@@ -4,7 +4,8 @@ import UIKit
 extension KeyboardModel: KeyGridHost {
     var gridConfig: KeyGridView.Config {
         KeyGridView.Config(
-            rows: Layouts.rows(layer: layer, keyboardType: keyboardType, showsGlobe: showsGlobe),
+            rows: Layouts.rows(layer: layer, keyboardType: keyboardType, showsGlobe: showsGlobe,
+                               numberRow: showsNumberRow),
             shift: shift,
             returnLabel: returnLabel,
             returnIsAction: returnIsAction,
@@ -12,6 +13,11 @@ extension KeyboardModel: KeyGridHost {
             numberRowHeight: numberRowHeight,
             rowHeight: rowHeight,
             bottomTrim: bottomTrim,
+            split: isLandscape && splitLandscape && !isNumeric && oneHanded == .off,
+            heatOverlay: heatOverlay || Theme.thermal,
+            aimOverlay: aimOverlay,
+            thermalColors: Theme.thermal,
+            overlayStamp: overlayStamp,
             themeVersion: themeVersion)
     }
 
@@ -51,7 +57,7 @@ extension KeyboardModel: KeyGridHost {
     }
 
     /// Learning stays off in passwords, email addresses, links and number fields.
-    private var learning: Bool {
+    var learning: Bool {
         !secure && !isNumeric && ![.emailAddress, .URL, .webSearch].contains(keyboardType)
     }
 
@@ -166,6 +172,8 @@ extension KeyboardModel: KeyGridHost {
             let before = self.currentWord
             let offsets = self.pendingTapOffsets
             self.pendingTapOffsets = [:]
+            if before.isEmpty { self.markUndoPoint() }
+            if self.toneFlag != nil { self.toneFlag = nil; self.toneTask?.cancel() }
             if before.isEmpty {
                 self.wordTaps = [near]
                 self.wordTapOffsets = [offsets]
@@ -249,6 +257,7 @@ extension KeyboardModel: KeyGridHost {
             if self.layer == .symbols || self.layer == .moreSymbols { self.layer = .letters }
             if self.shift == .on && !self.autoShifted { self.shift = .off }
             self.refresh()
+            self.scheduleToneCheck()
         }
     }
 
@@ -257,6 +266,7 @@ extension KeyboardModel: KeyGridHost {
             guard let self else { return }
             TypingStats.shared.keystroke(secure: self.statsOff)
             self.heat("return")
+            self.markUndoPoint()
             self.commitWord(separator: "\n")
             self.lastSpaceAt = nil
             self.lastSwipe = nil
@@ -328,7 +338,7 @@ extension KeyboardModel: KeyGridHost {
         fragmentRun = []
     }
 
-    private func clearWordState() {
+    func clearWordState() {
         lastCorrection = nil
         lastSwipe = nil
         lastInsertWasSwipe = false
@@ -633,7 +643,11 @@ extension KeyboardModel: KeyGridHost {
                 slots.append(Suggestion(text: other, kind: .word))
             }
         }
-        setSuggestions(Array(slots.prefix(3)))
+        var shown = Array(slots.prefix(3))
+        if let emoji = emojiSuggestion(for: word) {
+            if shown.count == 3 { shown[2] = emoji } else { shown.append(emoji) }
+        }
+        setSuggestions(shown)
     }
 
     /// Remembers a word you finished, for your own predictions and the subject you're writing about.
@@ -647,7 +661,15 @@ extension KeyboardModel: KeyGridHost {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
             self.feedback.keyDown(.text(""))
+            self.markUndoPoint()
             switch suggestion.kind {
+            case .emoji:
+                // "lol" becomes 😂: the word goes and the emoji takes its place.
+                let word = self.currentWord
+                for _ in 0..<word.count { proxy.deleteBackward() }
+                proxy.insertText(suggestion.text + " ")
+                self.clearWordState()
+                self.lastSpaceWasAuto = true
             case .swipe:
                 guard let swipe = self.lastSwipe, self.context.hasSuffix(swipe.word) else { return }
                 for _ in 0..<swipe.word.count { proxy.deleteBackward() }
@@ -680,7 +702,7 @@ extension KeyboardModel: KeyGridHost {
                 self.lastSpaceWasAuto = true
             }
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
-            if suggestion.kind != .swipe {
+            if suggestion.kind != .swipe && suggestion.kind != .emoji {
                 let picked = suggestion.kind == .typed ? suggestion.text.trimmingCharacters(in: CharacterSet(charactersIn: "“”")) : suggestion.text
                 TypingStats.shared.wordCommitted(picked, secure: self.statsOff, swiped: false)
             }

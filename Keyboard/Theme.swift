@@ -5,25 +5,76 @@ import UIKit
 /// The System theme leaves the background clear so iOS draws its own keyboard backdrop.
 enum Theme {
     nonisolated(unsafe) private(set) static var spec = ThemeSpec.system
+    /// A picture drawn fully opaque behind the keys: your background picture (its first frame), the custom
+    /// theme's photo, or a texture theme's drawing.
     nonisolated(unsafe) private(set) static var photo: UIImage?
     /// Draw the falling-character background (Matrix theme, animation switched on in the app).
     nonisolated(unsafe) private(set) static var rain = false
     nonisolated(unsafe) private(set) static var glassOn = true
+    /// Your background picture or GIF, shown over whichever theme is chosen (not Amber VFD, which is a display).
+    nonisolated(unsafe) private(set) static var media: FrameSequence?
+    nonisolated(unsafe) private static var mediaStamp: Double = -1
+    /// How much your picture is veiled, 0 to 0.8.
+    nonisolated(unsafe) private(set) static var mediaDim: Double = 0.4
+    /// The theme's texture drawn in code, unless your own picture replaces it.
+    nonisolated(unsafe) private(set) static var texture: ThemeTexture?
+    /// Pool Light's colours.
+    nonisolated(unsafe) private(set) static var caustics = CausticsLook.standard
+    /// Moving backgrounds switched on in the app (Reduce Motion and Low Power Mode are checked as they play).
+    nonisolated(unsafe) private(set) static var animation = true
 
     /// Reads the chosen theme again. Called each time the keyboard appears.
-    /// Returns true if anything changed.
+    /// Returns true if anything changed. Textures are drawn here once and kept until the theme changes;
+    /// your picture's files are read once and kept until you pick another.
     @discardableResult
     static func reload() -> Bool {
         let new = Prefs.currentTheme
-        let newPhoto = new.photo ? UIImage(contentsOfFile: Prefs.themePhotoURL.path) : nil
         let newRain = new.rain == true && Prefs.themeAnimation
         let newGlass = Prefs.glassKeys
+        let newAnimation = Prefs.themeAnimation
+        let newDim = Prefs.backgroundDim
+        let newLook = Prefs.causticsLook
+
+        // Your own picture wins over the theme's background.
+        var newMedia: FrameSequence?
+        if Prefs.backgroundOverride, new.vfd != true {
+            let stamp = Prefs.backgroundStamp
+            if let current = media, stamp == mediaStamp {
+                newMedia = current
+            } else {
+                newMedia = FrameSequence.load()
+                mediaStamp = stamp
+            }
+        }
+        let newTexture = newMedia == nil ? new.texture.flatMap(ThemeTexture.init(rawValue:)) : nil
+        if newTexture != texture { ThemeTexture.purge() }
+        if newTexture != .caustics { Caustics.purge() }
+
+        let newPhoto: UIImage?
+        if let newMedia {
+            newPhoto = UIImage(cgImage: newMedia.still)
+        } else if new.photo {
+            newPhoto = UIImage(contentsOfFile: Prefs.themePhotoURL.path)
+        } else if let newTexture {
+            // Pool Light plays its ripples live; its still only needs to be small.
+            let size = newTexture == .caustics ? CGSize(width: 110, height: 82) : ThemeTexture.keyboardSize
+            newPhoto = ThemeTexture.image(newTexture, size: size, look: newLook)
+        } else {
+            newPhoto = nil
+        }
+
         let changed = new != spec || (newPhoto == nil) != (photo == nil) || new.photo || newRain != rain
-            || newGlass != glassOn
+            || newGlass != glassOn || newMedia !== media || newTexture != texture || newAnimation != animation
+            || (newMedia != nil && newDim != mediaDim) || (newTexture == .caustics && newLook != caustics)
         spec = new
         photo = newPhoto
         rain = newRain
         glassOn = newGlass
+        media = newMedia
+        mediaDim = newDim
+        texture = newTexture
+        caustics = newLook
+        animation = newAnimation
         return changed
     }
 
@@ -55,6 +106,7 @@ enum Theme {
     static var glow: Bool { spec.glow == true }
     /// Draw the keys as a dot-matrix display (Amber VFD).
     static var vfd: Bool { spec.vfd == true }
+    static var thermal: Bool { spec.thermal == true }
     static var vfdColors: VFDColors { VFDColors(spec.light) }
 
     static func font(size: CGFloat) -> UIFont {
@@ -64,7 +116,8 @@ enum Theme {
     /// Keys are drawn as Liquid Glass. Amber VFD and borderless themes keep their own look.
     static var glass: Bool { glassOn && !vfd && keyBorders }
 
-    /// The theme draws its own background (a colour, gradient or photo) instead of the system backdrop.
+    /// The theme draws its own background (a colour, gradient, photo, texture or your picture) instead of the
+    /// system backdrop.
     static var hasBackground: Bool { photo != nil || spec.light.background != nil }
 }
 
@@ -84,11 +137,16 @@ struct ThemeBackground: View {
     var body: some View {
         if Theme.vfd {
             VFDBackground()
+        } else if let media = Theme.media {
+            AnimatedBackground(source: .media(media), animated: Theme.animation)
+                .overlay(Theme.veil(dark: scheme == .dark).opacity(max(Theme.mediaDim, 0.15)))
+        } else if Theme.texture == .caustics {
+            AnimatedBackground(source: .caustics(Theme.caustics), animated: Theme.animation)
         } else if let photo = Theme.photo {
             Image(uiImage: photo)
                 .resizable()
                 .scaledToFill()
-                .overlay(Color.black.opacity(min(max(Theme.spec.photoDim, 0), 0.8)))
+                .overlay(Color.black.opacity(Theme.texture == nil ? min(max(Theme.spec.photoDim, 0), 0.8) : 0))
                 .clipped()
         } else {
             let palette = Theme.spec.palette(dark: scheme == .dark)
@@ -108,5 +166,13 @@ struct ThemeBackground: View {
         if Theme.spec.space == true, Theme.photo == nil {
             Starfield(animated: Prefs.themeAnimation)
         }
+    }
+}
+
+extension Theme {
+    /// The veil over your own picture: dark under light letters, light under dark letters, so the letters
+    /// always stand out whatever the picture is.
+    static func veil(dark: Bool) -> Color {
+        Color(uiColor: BackgroundMedia.veilColor(forLabel: spec.palette(dark: dark).label))
     }
 }

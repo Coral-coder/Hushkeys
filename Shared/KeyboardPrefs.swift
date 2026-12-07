@@ -1,0 +1,97 @@
+import Foundation
+
+/// Where the one-handed keyboard sits.
+enum OneHanded: String, CaseIterable, Identifiable {
+    case off, left, right
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .off: return "Off"
+        case .left: return "Left hand"
+        case .right: return "Right hand"
+        }
+    }
+}
+
+/// How much keyboard a text field gets: everything, or no number row.
+enum KeyboardSize: String, CaseIterable, Identifiable {
+    case full, slim
+    var id: String { rawValue }
+    var title: String { self == .full ? "Full" : "Slim (no number row)" }
+}
+
+/// Keyboard switches added with build 25. Each is its own key in the App Group with a default, so an
+/// update never resets them, and the app and keyboard read the same values.
+extension Prefs {
+    // MARK: Overlays on the keys
+
+    /// Each key tinted by how often you press it, live as you type, in the theme's colours.
+    static var heatOverlay: Bool {
+        get { defaults.object(forKey: "heatOverlay") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "heatOverlay") }
+    }
+
+    /// A dot on each letter where you really hit it, moving as calibration learns.
+    static var aimOverlay: Bool {
+        get { defaults.object(forKey: "aimOverlay") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "aimOverlay") }
+    }
+
+    // MARK: Layout
+
+    /// Split the keys down the middle when the phone is sideways.
+    static var splitLandscape: Bool {
+        get { defaults.object(forKey: "splitLandscape") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "splitLandscape") }
+    }
+
+    static var oneHanded: OneHanded {
+        get { OneHanded(rawValue: defaults.string(forKey: "oneHanded") ?? "") ?? .off }
+        set { defaults.set(newValue.rawValue, forKey: "oneHanded") }
+    }
+
+    /// Full or slim keyboard per app (when iOS says which app) or per kind of text field.
+    /// Keys are "app:<bundle id>" or "field:<kind>"; values are `KeyboardSize` raw values.
+    static var keyboardSizes: [String: String] {
+        get { defaults.dictionary(forKey: "keyboardSizes") as? [String: String] ?? [:] }
+        set { defaults.set(newValue, forKey: "keyboardSizes") }
+    }
+
+    // MARK: Helpers
+
+    /// Keep the last few things you copied, on this phone only.
+    static var clipboardTray: Bool {
+        get { defaults.object(forKey: "clipboardTray") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "clipboardTray") }
+    }
+
+    /// Flag a message that may read sharper than you mean, with a softer version. Apple Intelligence, on the phone.
+    static var toneCheck: Bool {
+        get { defaults.object(forKey: "toneCheck") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "toneCheck") }
+    }
+
+    /// Suggested replies in the pull-up panel. Apple Intelligence, on the phone.
+    static var replySuggestions: Bool {
+        get { defaults.object(forKey: "replySuggestions") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "replySuggestions") }
+    }
+
+    /// Offer an emoji in the suggestion bar for words like "lol" or "pizza".
+    static var emojiSuggestions: Bool {
+        get { defaults.object(forKey: "emojiSuggestions") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "emojiSuggestions") }
+    }
+
+    /// Shake the phone to take back the last thing the keyboard typed.
+    static var shakeToUndo: Bool {
+        get { defaults.object(forKey: "shakeToUndo") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "shakeToUndo") }
+    }
+
+    /// Quick translate's language, as a language code. German unless changed.
+    static var translateTarget: String {
+        get { defaults.string(forKey: "translateTarget") ?? "de" }
+        set { defaults.set(newValue, forKey: "translateTarget") }
+    }
+}

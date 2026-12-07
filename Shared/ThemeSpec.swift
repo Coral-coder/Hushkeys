@@ -42,6 +42,11 @@ struct ThemeSpec: Codable, Equatable, Identifiable, Sendable {
     var vfd: Bool? = nil
     /// A starry nebula sky behind the keys (the Nebula theme).
     var space: Bool? = nil
+    /// A texture drawn in code behind the keys, by id (see `ThemeTexture`), like "deck" or "caustics".
+    /// nil for none. Old saved themes have no such field and decode as nil.
+    var texture: String? = nil
+    /// The Thermal theme: the live heat map is always on, in thermal camera colours.
+    var thermal: Bool? = nil
 
     func palette(dark isDark: Bool) -> Palette { isDark ? (dark ?? light) : light }
 }
@@ -128,6 +133,64 @@ extension ThemeSpec {
             dark: nil, keyCorner: 10, keyBorders: true, photo: false, photoDim: 0.35,
             glow: true, space: true),
         ThemeSpec.vfd(),
+        // Theme-park moods, drawn only with colour and textures made in code (Shared/ThemeTextures.swift).
+        ThemeSpec(
+            id: "corsair", name: "Corsair Deck",
+            light: Palette(background: "#2B1A10", backgroundEnd: "#3E2616", key: "#7A5634B3", special: "#4A2E1CB3",
+                           label: "#F8EBCF", secondary: "#E6CFA0B3", action: "#D9A521", actionLabel: "#2B1A10",
+                           shadow: "#00000099", trail: "#F0C04AB3"),
+            dark: nil, keyCorner: 6, keyBorders: true, photo: false, photoDim: 0.35,
+            texture: ThemeTexture.deck.rawValue),
+        ThemeSpec(
+            id: "spires", name: "Spires at Midnight",
+            light: Palette(background: "#0B1033", backgroundEnd: "#2A1850", key: "#3A2A6EB3", special: "#22184AB3",
+                           label: "#FFF6E0", secondary: "#E8DDFFB3", action: "#FFC857", actionLabel: "#1A1036",
+                           shadow: "#00000099", trail: "#FFD98AB3"),
+            dark: nil, keyCorner: 10, keyBorders: true, photo: false, photoDim: 0.35,
+            glow: true, texture: ThemeTexture.spires.rawValue),
+        ThemeSpec(
+            id: "lagoon", name: "Sunken Lagoon",
+            light: Palette(background: "#0F6E7A", backgroundEnd: "#04202E", key: "#1B5E6BB3", special: "#0D3A47B3",
+                           label: "#E8FFFB", secondary: "#B8F2EAB3", action: "#3DE0C8", actionLabel: "#032027",
+                           shadow: "#00000080", trail: "#7DF5E0B3"),
+            dark: nil, keyCorner: 12, keyBorders: true, photo: false, photoDim: 0.35,
+            texture: ThemeTexture.lagoon.rawValue),
+        ThemeSpec(
+            id: "manor", name: "Gaslight Manor",
+            light: Palette(background: "#1A0F24", backgroundEnd: "#120A1A", key: "#3A2452B3", special: "#24163AB3",
+                           label: "#EAF7E4", secondary: "#B9E6B5B3", action: "#7CFF9A", actionLabel: "#14091D",
+                           shadow: "#00000099", trail: "#9DFFB0B3"),
+            dark: nil, keyCorner: 4, keyBorders: true, photo: false, photoDim: 0.35,
+            glow: true, texture: ThemeTexture.manor.rawValue),
+        ThemeSpec(
+            id: "canopy", name: "Canopy River",
+            light: Palette(background: "#2F4A2A", backgroundEnd: "#1F3B3A", key: "#3A5A32B3", special: "#1E331CB3",
+                           label: "#F3F7E6", secondary: "#D6E5C0B3", action: "#E0A43A", actionLabel: "#1A2410",
+                           shadow: "#00000099", trail: "#F0C060B3"),
+            dark: nil, keyCorner: 9, keyBorders: true, photo: false, photoDim: 0.35,
+            texture: ThemeTexture.canopy.rawValue),
+        ThemeSpec(
+            id: "neonorbit", name: "Neon Orbit",
+            light: Palette(background: "#05030F", backgroundEnd: "#0A0A2A", key: "#1A1446B3", special: "#110C30B3",
+                           label: "#F4F0FF", secondary: "#9EE7FFB3", action: "#00E5FF", actionLabel: "#05030F",
+                           shadow: "#00000099", trail: "#FF4FD8B3"),
+            dark: nil, keyCorner: 8, keyBorders: true, photo: false, photoDim: 0.35,
+            glow: true, texture: ThemeTexture.neon.rawValue),
+        // Light rippling over a pool floor. Water and light colour and brightness are set in the app.
+        ThemeSpec(
+            id: "pool", name: "Pool Light",
+            light: Palette(background: "#0B5D8F", backgroundEnd: "#084470", key: "#FFFFFF33", special: "#06304D66",
+                           label: "#FFFFFF", secondary: "#E6FAFFCC", action: "#FFD24A", actionLabel: "#0A3550",
+                           shadow: "#00000066", trail: "#FFFFFFB3"),
+            dark: nil, keyCorner: 10, keyBorders: true, photo: false, photoDim: 0.35,
+            texture: ThemeTexture.caustics.rawValue),
+        ThemeSpec(
+            id: "thermal", name: "Thermal",
+            light: Palette(background: "#07020F", backgroundEnd: "#120626", key: "#1A1030CC", special: "#0E0820CC",
+                           label: "#FFF4E0", secondary: "#FFB45ACC", action: "#FF6A1A", actionLabel: "#120626",
+                           shadow: "#00000099", trail: "#FFC83CB3"),
+            dark: nil, keyCorner: 8, keyBorders: true, photo: false, photoDim: 0.35,
+            thermal: true),
         ThemeSpec(
             id: "contrast", name: "High contrast",
             light: Palette(background: "#FFFFFF", backgroundEnd: nil, key: "#FFFFFF", special: "#000000",

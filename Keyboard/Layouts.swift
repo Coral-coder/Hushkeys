@@ -40,10 +40,12 @@ struct RowSpec: Equatable {
 }
 
 enum Layouts {
-    static func rows(layer: KeyLayer, keyboardType: UIKeyboardType, showsGlobe: Bool) -> [RowSpec] {
+    static func rows(layer: KeyLayer, keyboardType: UIKeyboardType, showsGlobe: Bool, numberRow: Bool = true) -> [RowSpec] {
         if layer == .numberPad { return numberPad(keyboardType: keyboardType, showsGlobe: showsGlobe) }
 
-        var rows = [RowSpec(keys: "1234567890".map { KeySpec(kind: .text(String($0))) }, isNumberRow: true)]
+        // Slim drops the number row from the letters; the symbol pages keep it, since that's where the digits are.
+        var rows = numberRow || layer != .letters
+            ? [RowSpec(keys: "1234567890".map { KeySpec(kind: .text(String($0))) }, isNumberRow: true)] : []
         switch layer {
         case .letters:
             rows.append(RowSpec(keys: letters("qwertyuiop")))

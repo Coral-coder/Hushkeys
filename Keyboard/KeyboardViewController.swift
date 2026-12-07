@@ -7,6 +7,7 @@ final class KeyboardViewController: UIInputViewController {
     private let model = KeyboardModel()
     private let listener = SignalListener()
     private var heightConstraint: NSLayoutConstraint?
+    private let shake = ShakeDetector()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -67,6 +68,7 @@ final class KeyboardViewController: UIInputViewController {
         model.hasFullAccess = hasFullAccess
         if hasFullAccess { Prefs.noteKeyboardHasFullAccess() }
         model.isLandscape = traitCollection.verticalSizeClass == .compact
+        model.hostApp = hostBundleID
         applyAppearance()
         if Theme.reload() { model.themeVersion += 1 }
         model.keyboardWillAppear()
@@ -83,11 +85,13 @@ final class KeyboardViewController: UIInputViewController {
         // iOS holds touches near the screen edges for its own gestures; keys there should react at once.
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         model.keyboardAppeared()
+        if Prefs.shakeToUndo { shake.start { [weak self] in self?.model.undoLast() } }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         model.keyboardWillDisappear()
+        shake.stop()
     }
 
     override func viewWillLayoutSubviews() {
@@ -107,11 +111,16 @@ final class KeyboardViewController: UIInputViewController {
 
     /// The app this keyboard is typing into. Private and empty since iOS 26.4; the app has its own way then.
     private var hostBundleID: String? {
-        let key = ["_host", "Bundle", "ID"].joined()
-        guard let parent, parent.responds(to: NSSelectorFromString(key)),
-              let value = parent.value(forKey: key) as? String,
-              !value.isEmpty, value != "<null>" else { return nil }
-        return value
+        // Older iOS answers to the first name, iOS 16 to 26.3 to the second; iOS 26.4 and later answer nil.
+        for key in [["_host", "Bundle", "ID"].joined(), ["_host", "Application", "Bundle", "Identifier"].joined()] {
+            for object in [parent as NSObject?, self as NSObject?] {
+                guard let object, object.responds(to: NSSelectorFromString(key)),
+                      let value = object.value(forKey: key) as? String,
+                      !value.isEmpty, value != "<null>" else { continue }
+                return value
+            }
+        }
+        return nil
     }
 
     private func updateHeight() {
@@ -139,7 +148,7 @@ final class KeyboardViewController: UIInputViewController {
 }
 
 struct Suggestion: Equatable {
-    enum Kind { case typed, fix, word, prediction, swipe, replacement }
+    enum Kind { case typed, fix, word, prediction, swipe, replacement, emoji }
     var text: String
     var kind: Kind
     var isDefault = false
@@ -199,6 +208,27 @@ final class KeyboardModel: ObservableObject {
     @Published var returnIsAction = false
     @Published var swipeEnabled = Prefs.swipeTyping
 
+    // Build 25 switches, read when the keyboard comes up (see KeyboardPrefs.swift).
+    @Published var heatOverlay = Prefs.heatOverlay
+    @Published var aimOverlay = Prefs.aimOverlay
+    @Published var splitLandscape = Prefs.splitLandscape
+    @Published var oneHanded = Prefs.oneHanded
+    @Published var size: KeyboardSize = .full { didSet { if size != oldValue { onResize?() } } }
+    /// Bumped each time the keyboard comes up, so the key overlays read the saved counts again.
+    @Published var overlayStamp = 0
+    /// The pull-up panel (replies, clipboard, tone, translate, tools) is showing in place of the keys.
+    @Published var panelOpen = false
+    /// A short tone warning for the text so far, with a softer version, when tone check is on.
+    @Published var toneFlag: ToneResult?
+    /// The app being typed into, when iOS still says (not since iOS 26.4).
+    var hostApp: String?
+    var emojiOn = Prefs.emojiSuggestions
+    var toneOn = Prefs.toneCheck
+    /// What the text looked like at the start of each recent word, for shake to undo and the Undo button.
+    var undoPoints: [String] = []
+    let tone = ToneChecker()
+    var toneTask: Task<Void, Never>?
+
     var autoShifted = false
     /// A suggestion update is waiting (see `refresh()`).
     var suggestionsQueued = false
@@ -251,10 +281,17 @@ final class KeyboardModel: ObservableObject {
     var rowHeight: CGFloat { isLandscape ? 38 : 49 }
     var numberRowHeight: CGFloat { isLandscape ? 32 : 38 }
 
+    /// The number row shows unless this app or kind of field is set to slim.
+    var showsNumberRow: Bool { size == .full }
+
+    var gridHeight: CGFloat {
+        if isNumeric { return rowHeight * 4 - bottomTrim }
+        return (showsNumberRow ? numberRowHeight : 0) + rowHeight * 4 - bottomTrim
+    }
+
     var height: CGFloat {
         guard showsKeys else { return 58 }
-        let grid = isNumeric ? rowHeight * 4 : numberRowHeight + rowHeight * 4
-        return toolbarHeight + grid - bottomTrim
+        return toolbarHeight + gridHeight
     }
 
     func toggleExpanded() {
@@ -281,7 +318,18 @@ final class KeyboardModel: ObservableObject {
         autoCapitalizeOn = Prefs.autoCapitalize
         doubleSpaceOn = Prefs.doubleSpacePeriod
         autocorrectPref = Prefs.autocorrect
+        heatOverlay = Prefs.heatOverlay
+        aimOverlay = Prefs.aimOverlay
+        splitLandscape = Prefs.splitLandscape
+        oneHanded = Prefs.oneHanded
+        emojiOn = Prefs.emojiSuggestions
+        toneOn = Prefs.toneCheck
+        overlayStamp += 1
+        panelOpen = false
+        toneFlag = nil
+        undoPoints = []
         readTraits()
+        size = savedSize()
         readTopic()
         refresh()
     }
@@ -304,6 +352,7 @@ final class KeyboardModel: ObservableObject {
         // Tell the app to turn the mic off, unless the keyboard is going away because it just opened the app.
         if mic != .waitingForApp { Bridge.post(.keyboardHidden) }
         stopIfListening()
+        toneTask?.cancel()
         corrector.learned.save()
         TypingStats.shared.flush()
         TouchCalibration.shared.flush()
@@ -346,6 +395,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     private func startLocal(automatic: Bool) {
+        markUndoPoint()
         guard !startingLocally else { return }
         // If the mic took the keyboard down last time, say where instead of trying again straight away,
         // so it never crashes twice in a row. The next tap tries again.
@@ -661,6 +711,7 @@ final class KeyboardModel: ObservableObject {
 
     private func insert(_ text: String) {
         guard !text.isEmpty, let proxy = proxy() else { return }
+        markUndoPoint()
         let before = proxy.documentContextBeforeInput ?? ""
         let needsSpace = !(before.isEmpty || before.last?.isWhitespace == true)
         proxy.insertText((needsSpace ? " " : "") + text)

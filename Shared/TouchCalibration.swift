@@ -187,6 +187,13 @@ final class TouchCalibration: @unchecked Sendable {
         saveIfDue(force: false)
     }
 
+    /// Just the press counts, for the live heat map on the keys.
+    func tapCounts() -> [String: Int] {
+        lock.lock(); defer { lock.unlock() }
+        loadIfNeeded()
+        return stored.taps
+    }
+
     func map() -> Map {
         lock.lock(); defer { lock.unlock() }
         loadIfNeeded()
