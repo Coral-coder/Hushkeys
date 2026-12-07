@@ -8,6 +8,7 @@ enum Theme {
     nonisolated(unsafe) private(set) static var photo: UIImage?
     /// Draw the falling-character background (Matrix theme, animation switched on in the app).
     nonisolated(unsafe) private(set) static var rain = false
+    nonisolated(unsafe) private(set) static var glassOn = true
 
     /// Reads the chosen theme again. Called each time the keyboard appears.
     /// Returns true if anything changed.
@@ -16,10 +17,13 @@ enum Theme {
         let new = Prefs.currentTheme
         let newPhoto = new.photo ? UIImage(contentsOfFile: Prefs.themePhotoURL.path) : nil
         let newRain = new.rain == true && Prefs.themeAnimation
+        let newGlass = Prefs.glassKeys
         let changed = new != spec || (newPhoto == nil) != (photo == nil) || new.photo || newRain != rain
+            || newGlass != glassOn
         spec = new
         photo = newPhoto
         rain = newRain
+        glassOn = newGlass
         return changed
     }
 
@@ -56,6 +60,9 @@ enum Theme {
     static func font(size: CGFloat) -> UIFont {
         monospace ? .monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size, weight: .regular)
     }
+
+    /// Keys are drawn as Liquid Glass. Amber VFD and borderless themes keep their own look.
+    static var glass: Bool { glassOn && !vfd && keyBorders }
 
     /// The theme draws its own background (a colour, gradient or photo) instead of the system backdrop.
     static var hasBackground: Bool { photo != nil || spec.light.background != nil }

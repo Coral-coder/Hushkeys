@@ -46,9 +46,13 @@ final class KeyGridView: UIView {
         var visual: CGRect = .zero
         var hit: CGRect = .zero
         let view: KeyView
+        /// The key's Liquid Glass, drawn in `glassContainer` behind the key's label.
+        let glass: UIVisualEffectView
     }
 
     private var keys: [Placed] = []
+    /// Renders all the keys' glass together, the way iOS 26 groups glass controls.
+    private let glassContainer = UIVisualEffectView(effect: UIGlassContainerEffect())
     private let popup = KeyPopupView()
     private let alternates = AlternatesView()
     private let trail = CAShapeLayer()
@@ -81,6 +85,8 @@ final class KeyGridView: UIView {
         trail.lineCap = .round
         trail.lineJoin = .round
         layer.addSublayer(trail)
+        glassContainer.isUserInteractionEnabled = false
+        addSubview(glassContainer)
         popup.isHidden = true
         alternates.isHidden = true
         addSubview(popup)
@@ -111,13 +117,16 @@ final class KeyGridView: UIView {
 
     private func rebuildKeys() {
         cancelAllTouches()
-        keys.forEach { $0.view.removeFromSuperview() }
+        keys.forEach { $0.view.removeFromSuperview(); $0.glass.removeFromSuperview() }
         keys = []
         for (r, row) in config.rows.enumerated() {
             for spec in row.keys {
                 let view = KeyView()
                 insertSubview(view, belowSubview: popup)
-                keys.append(Placed(spec: spec, row: r, view: view))
+                let glass = UIVisualEffectView()
+                glass.isUserInteractionEnabled = false
+                glassContainer.contentView.addSubview(glass)
+                keys.append(Placed(spec: spec, row: r, view: view, glass: glass))
             }
         }
     }
@@ -134,6 +143,7 @@ final class KeyGridView: UIView {
         // Amber VFD: the whole grid is one panel of unlit dots; keys light the dots they cover.
         backgroundColor = Theme.vfd ? UIColor(patternImage: VFD.unlitTile(scale: VFD.scale(traitCollection))) : .clear
         keys.forEach { $0.view.refreshShadow() }
+        refreshGlass()
         popup.refreshShadow()
         alternates.refreshShadow()
     }
@@ -147,7 +157,7 @@ final class KeyGridView: UIView {
         var index = 0
         for (r, row) in config.rows.enumerated() {
             let height = row.isNumberRow ? config.numberRowHeight : config.rowHeight
-            let vgap: CGFloat = row.isNumberRow ? 8 : 11
+            let vgap: CGFloat = row.isNumberRow ? 7 : 10
             var x = side + row.indent * unit
             let count = row.keys.count
             for (i, spec) in row.keys.enumerated() {
@@ -166,12 +176,42 @@ final class KeyGridView: UIView {
                 keys[index].visual = cell.insetBy(dx: gap / 2, dy: vgap / 2)
                 keys[index].hit = hit
                 keys[index].view.frame = keys[index].visual
+                keys[index].glass.frame = keys[index].visual
                 x += width
                 index += 1
             }
             y += height
         }
         refreshColors()
+    }
+
+    /// Tints each key's glass from the theme. Only touches a key whose tint changed, so typing stays smooth.
+    private func refreshGlass() {
+        glassContainer.frame = bounds
+        glassContainer.isHidden = !Theme.glass
+        guard Theme.glass else { return }
+        let radius = Double(Theme.keyCorner)
+        for key in keys {
+            let tint = glassTint(for: key.spec.kind)
+            let current = key.glass.effect as? UIGlassEffect
+            if current == nil || current?.tintColor != tint {
+                let effect = UIGlassEffect(style: .regular)
+                effect.tintColor = tint
+                key.glass.effect = effect
+            }
+            key.glass.cornerConfiguration = .corners(radius: .fixed(radius))
+        }
+    }
+
+    private func glassTint(for kind: KeyKind) -> UIColor? {
+        func soft(_ color: UIColor, max limit: CGFloat) -> UIColor {
+            let resolved = color.resolvedColor(with: traitCollection)
+            return resolved.withAlphaComponent(min(resolved.cgColor.alpha, limit))
+        }
+        if case .ret = kind, config.returnIsAction { return soft(Theme.action, max: 0.85) }
+        if Theme.hasBackground { return soft(kind.isSpecial ? Theme.special : Theme.key, max: 0.35) }
+        // System theme: clear glass for letters, a light tint so shift, delete and return stand apart.
+        return kind.isSpecial ? soft(Theme.special, max: 0.25) : nil
     }
 
     var preferredHeight: CGFloat {
@@ -518,7 +558,7 @@ final class KeyView: UIView {
 
     func configure(kind: KeyKind, config: KeyGridView.Config, numberRow: Bool) {
         layer.cornerRadius = Theme.keyCorner
-        layer.shadowOpacity = Theme.keyBorders ? 1 : 0
+        layer.shadowOpacity = Theme.keyBorders && !Theme.glass ? 1 : 0
         special = kind.isSpecial
         action = false
         shiftOn = false
@@ -627,7 +667,10 @@ final class KeyView: UIView {
         else if shiftOn { base = Theme.key }
         else { base = special ? Theme.special : Theme.key }
         let pressedColor: UIColor = action ? Theme.action.withAlphaComponent(0.7) : (special || shiftOn ? Theme.key : Theme.special)
-        if Theme.keyBorders || action || shiftOn {
+        if Theme.glass {
+            // The glass behind the key is the key; pressing lightens it.
+            backgroundColor = pressed ? Theme.label.withAlphaComponent(0.18) : .clear
+        } else if Theme.keyBorders || action || shiftOn {
             backgroundColor = pressed ? pressedColor : base
         } else {
             // Borderless: no key shapes, only a soft highlight under the finger.
@@ -641,7 +684,7 @@ final class KeyView: UIView {
             layer.shadowColor = (pressed ? Theme.label : Theme.keyShadow).resolvedColor(with: traitCollection).cgColor
             layer.shadowRadius = pressed ? 9 : 0
             layer.shadowOffset = pressed ? .zero : CGSize(width: 0, height: 1)
-            layer.shadowOpacity = pressed ? 0.9 : (Theme.keyBorders ? 1 : 0)
+            layer.shadowOpacity = pressed ? 0.9 : (Theme.keyBorders && !Theme.glass ? 1 : 0)
         }
     }
 

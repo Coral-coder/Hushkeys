@@ -11,6 +11,7 @@ struct ThemeScreen: View {
     @State private var hasPhoto = FileManager.default.fileExists(atPath: Prefs.themePhotoURL.path)
     @State private var photoError: String?
     @State private var animate = Prefs.themeAnimation
+    @State private var glass = Prefs.glassKeys
     @State private var vfdBase = Prefs.vfdBase
 
     private var current: ThemeSpec {
@@ -34,6 +35,15 @@ struct ThemeScreen: View {
                     swatch(custom, photo: custom.photo ? loadPhoto() : nil)
                 }
                 .padding(.vertical, 6)
+            }
+
+            if selected != "vfd" {
+                Section {
+                    Toggle("Glass keys", isOn: $glass)
+                        .onChange(of: glass) { _, on in Prefs.glassKeys = on }
+                } footer: {
+                    Text("Keys use iOS's Liquid Glass, and the theme's colour turns see-through so it blends with the glass around the keyboard.")
+                }
             }
 
             if current.rain == true {

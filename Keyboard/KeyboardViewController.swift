@@ -232,14 +232,15 @@ final class KeyboardModel: ObservableObject {
     /// Number fields always show keys; otherwise it's whichever mode you left it in.
     var showsKeys: Bool { expanded || isNumeric }
 
-    var toolbarHeight: CGFloat { isLandscape ? 36 : 44 }
-    var rowHeight: CGFloat { isLandscape ? 40 : 52 }
-    var numberRowHeight: CGFloat { isLandscape ? 34 : 44 }
+    // Slimmed Dec 7 (build 22): about 26 points shorter than before, number row kept.
+    var toolbarHeight: CGFloat { isLandscape ? 34 : 40 }
+    var rowHeight: CGFloat { isLandscape ? 38 : 49 }
+    var numberRowHeight: CGFloat { isLandscape ? 32 : 38 }
 
     var height: CGFloat {
         guard showsKeys else { return 58 }
         let grid = isNumeric ? rowHeight * 4 : numberRowHeight + rowHeight * 4
-        return toolbarHeight + grid + 4
+        return toolbarHeight + grid
     }
 
     func toggleExpanded() {

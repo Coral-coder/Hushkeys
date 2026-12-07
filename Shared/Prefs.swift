@@ -176,6 +176,12 @@ enum Prefs {
         set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "customTheme") }
     }
 
+    /// Liquid Glass keys (iOS 26's glass material) instead of flat coloured keys. Not used by Amber VFD.
+    static var glassKeys: Bool {
+        get { bool("glassKeys", default: true) }
+        set { defaults.set(newValue, forKey: "glassKeys") }
+    }
+
     /// Moving theme backgrounds, like the Matrix rain. Off saves a little battery.
     static var themeAnimation: Bool {
         get { bool("themeAnimation", default: true) }

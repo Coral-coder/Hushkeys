@@ -13,9 +13,14 @@ struct KeyboardView: View {
                 voiceStrip
             }
         }
-        .padding(.bottom, 2)
         .background {
-            if Theme.hasBackground { ThemeBackground().ignoresSafeArea() }
+            // With glass keys the theme's colour is see-through, so it blends with the glass iOS draws
+            // around the keyboard (the strip on top and the globe area below are Apple's, not ours).
+            if Theme.hasBackground {
+                ThemeBackground()
+                    .opacity(Theme.glass && Theme.photo == nil ? 0.5 : 1)
+                    .ignoresSafeArea()
+            }
         }
         .id(model.themeVersion)
     }
