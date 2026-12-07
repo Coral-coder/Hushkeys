@@ -176,6 +176,36 @@ enum Prefs {
         set { defaults.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "customTheme") }
     }
 
+    /// How hard each key's tap feels, 0.2 to 1.
+    static var hapticStrength: Double {
+        get { defaults.object(forKey: "hapticStrength") as? Double ?? 0.65 }
+        set { defaults.set(min(max(newValue, 0.2), 1), forKey: "hapticStrength") }
+    }
+
+    /// The feel of the tap (see `HapticFeel`).
+    static var hapticFeel: HapticFeel {
+        get { HapticFeel(rawValue: defaults.string(forKey: "hapticFeel") ?? "") ?? .light }
+        set { defaults.set(newValue.rawValue, forKey: "hapticFeel") }
+    }
+
+    /// Which click the keys make (see `KeySound`).
+    static var keySound: KeySound {
+        get { KeySound(rawValue: defaults.string(forKey: "keySound") ?? "") ?? .classic }
+        set { defaults.set(newValue.rawValue, forKey: "keySound") }
+    }
+
+    /// Click loudness, 0.1 to 1, as a share of the phone's own volume. Not used by Classic (Apple's clicks).
+    static var keySoundVolume: Double {
+        get { defaults.object(forKey: "keySoundVolume") as? Double ?? 0.7 }
+        set { defaults.set(min(max(newValue, 0.1), 1), forKey: "keySoundVolume") }
+    }
+
+    /// Click pitch, 0.5 (an octave lower) to 2 (an octave higher). Not used by Classic.
+    static var keySoundPitch: Double {
+        get { defaults.object(forKey: "keySoundPitch") as? Double ?? 1 }
+        set { defaults.set(min(max(newValue, 0.5), 2), forKey: "keySoundPitch") }
+    }
+
     /// Liquid Glass keys (iOS 26's glass material) instead of flat coloured keys. Not used by Amber VFD.
     static var glassKeys: Bool {
         get { bool("glassKeys", default: true) }

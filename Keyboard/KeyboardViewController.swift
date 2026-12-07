@@ -211,6 +211,14 @@ final class KeyboardModel: ObservableObject {
     var lastSpaceAt: Date?
     /// Where each letter of the word being typed was tapped (see KeyGridHost.typeLetter).
     var wordTaps: [[Character: Float]]?
+    /// Where each letter of the word being typed was tapped, for touch calibration (see `TouchCalibration`).
+    var wordTapOffsets: [[Character: CGVector]]?
+    var pendingTapOffsets: [Character: CGVector] = [:]
+    /// A word autocorrect fixed, with its taps, learned for calibration once the next word shows you kept the fix.
+    var pendingCalibration: (word: String, taps: [(dx: Double, dy: Double)?])?
+    /// Words just ended with a space, fast, in a row: the pieces a stray space may have split ("b uh ild").
+    var fragmentRun: [String] = []
+    var fragmentRunAt: Date?
     /// Next-word guesses from Apple's on-device model, when the phone has Apple Intelligence.
     let smart = SmartPredictor()
 
@@ -262,6 +270,7 @@ final class KeyboardModel: ObservableObject {
         Bridge.post(.keyboardShown)
         feedback.reload()
         corrector.learned.reload()
+        TouchCalibration.shared.reload()
         swipeEnabled = Prefs.swipeTyping
         autoCapitalizeOn = Prefs.autoCapitalize
         doubleSpaceOn = Prefs.doubleSpacePeriod
@@ -289,6 +298,8 @@ final class KeyboardModel: ObservableObject {
         if mic != .waitingForApp { Bridge.post(.keyboardHidden) }
         stopIfListening()
         corrector.learned.save()
+        TypingStats.shared.flush()
+        TouchCalibration.shared.flush()
     }
 
     // MARK: Dictation
@@ -608,6 +619,7 @@ final class KeyboardModel: ObservableObject {
 
     /// The take is over: type out the final transcript in place of the live words.
     private func finishLive(_ text: String) {
+        if !text.isEmpty { TypingStats.shared.dictated(text, secure: secure) }
         let wrapUp: () -> Void = { [weak self] in
             guard let self else { return }
             self.shown = ""

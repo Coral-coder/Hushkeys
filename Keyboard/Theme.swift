@@ -105,5 +105,8 @@ struct ThemeBackground: View {
         if Theme.rain {
             DigitalRain(color: Color(uiColor: Theme.label)).opacity(0.4)
         }
+        if Theme.spec.space == true, Theme.photo == nil {
+            Starfield(animated: Prefs.themeAnimation)
+        }
     }
 }

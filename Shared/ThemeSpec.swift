@@ -40,6 +40,8 @@ struct ThemeSpec: Codable, Equatable, Identifiable, Sendable {
     var glow: Bool? = nil
     /// Draw the keyboard as a dot-matrix VFD panel (the Amber VFD theme). See Shared/VFD.swift.
     var vfd: Bool? = nil
+    /// A starry nebula sky behind the keys (the Nebula theme).
+    var space: Bool? = nil
 
     func palette(dark isDark: Bool) -> Palette { isDark ? (dark ?? light) : light }
 }
@@ -118,6 +120,13 @@ extension ThemeSpec {
                            shadow: "#00FF4126", trail: "#00FF41A6"),
             dark: nil, keyCorner: 3, keyBorders: true, photo: false, photoDim: 0.35,
             monospace: true, rain: true, glow: true),
+        ThemeSpec(
+            id: "nebula", name: "Nebula",
+            light: Palette(background: "#07031A", backgroundEnd: "#150A33", key: "#2A1B5CB3", special: "#1A1040B3",
+                           label: "#F2ECFF", secondary: "#C9B8FFB3", action: "#B266FF", actionLabel: "#FFFFFF",
+                           shadow: "#00000099", trail: "#E070FFB3"),
+            dark: nil, keyCorner: 10, keyBorders: true, photo: false, photoDim: 0.35,
+            glow: true, space: true),
         ThemeSpec.vfd(),
         ThemeSpec(
             id: "contrast", name: "High contrast",

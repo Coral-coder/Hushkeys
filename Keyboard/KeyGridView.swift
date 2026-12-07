@@ -8,6 +8,9 @@ protocol KeyGridHost: AnyObject {
     /// `near`: letter keys close to where the finger landed, with the distance from each key's centre
     /// in key widths, for autocorrect.
     func typeLetter(_ letter: String, near: [Character: Float])
+    /// Where the finger landed for the letter about to be typed, from the middle of each nearby letter key,
+    /// in key units (x in key widths, y in rows). Sent just before `typeLetter`, for touch calibration.
+    func noteTap(_ offsets: [Character: CGVector])
     func typeText(_ text: String)
     func deleteBackward(word: Bool)
     func typeSpace()
@@ -219,7 +222,16 @@ final class KeyGridView: UIView {
     }
 
     private func keyIndex(at point: CGPoint) -> Int? {
-        if let i = keys.firstIndex(where: { $0.hit.contains(point) }) { return i }
+        if let i = keys.firstIndex(where: { $0.hit.contains(point) }) {
+            // Touch calibration: if your taps usually land a little low or to one side, read this tap as if it
+            // landed where you aimed. Only ever between letter keys, never onto space, shift or a digit.
+            guard case .letter = keys[i].spec.kind else { return i }
+            let aim = TouchCalibration.shared.overallOffset()
+            guard aim.dx != 0 || aim.dy != 0 else { return i }
+            let moved = CGPoint(x: point.x - CGFloat(aim.dx) * unit, y: point.y - CGFloat(aim.dy) * max(config.rowHeight, 1))
+            if let j = keys.firstIndex(where: { $0.hit.contains(moved) }), case .letter = keys[j].spec.kind { return j }
+            return i
+        }
         // Below the last row or past an edge: the nearest key.
         return keys.indices.min { distance(point, keys[$0].hit) < distance(point, keys[$1].hit) }
     }
@@ -250,10 +262,25 @@ final class KeyGridView: UIView {
         let rowStep = max(config.rowHeight, 1)
         for key in keys {
             guard case .letter(let l) = key.spec.kind, let c = l.lowercased().first else { continue }
-            let dx = (point.x - key.visual.midX) / max(unit, 1)
-            let dy = (point.y - key.visual.midY) / rowStep
+            // Measured from where you really hit this key on average (touch calibration), not its drawn middle.
+            let aim = TouchCalibration.shared.offset(for: c)
+            let dx = (point.x - key.visual.midX) / max(unit, 1) - CGFloat(aim.dx)
+            let dy = (point.y - key.visual.midY) / rowStep - CGFloat(aim.dy)
             let d = Float(hypot(dx, dy))
             if d < 1.8 { result[c] = min(result[c] ?? .infinity, d) }
+        }
+        return result
+    }
+
+    /// The raw offsets of `point` from each nearby letter key's drawn middle, for learning calibration.
+    private func tapOffsets(_ point: CGPoint) -> [Character: CGVector] {
+        var result: [Character: CGVector] = [:]
+        let rowStep = max(config.rowHeight, 1)
+        for key in keys {
+            guard case .letter(let l) = key.spec.kind, let c = l.lowercased().first else { continue }
+            let dx = (point.x - key.visual.midX) / max(unit, 1)
+            let dy = (point.y - key.visual.midY) / rowStep
+            if abs(dx) < 1.5 && abs(dy) < 1.5 { result[c] = CGVector(dx: dx, dy: dy) }
         }
         return result
     }
@@ -411,7 +438,9 @@ final class KeyGridView: UIView {
         popup.isHidden = true
         state.hold?.cancel()
         switch keys[k].spec.kind {
-        case .letter(let l): host?.typeLetter(l, near: lettersNear(state.start))
+        case .letter(let l):
+            host?.noteTap(tapOffsets(state.start))
+            host?.typeLetter(l, near: lettersNear(state.start))
         case .text(let t): host?.typeText(t)
         case .space: host?.typeSpace()
         case .ret: host?.typeReturn()

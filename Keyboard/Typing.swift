@@ -54,6 +54,11 @@ extension KeyboardModel: KeyGridHost {
         !secure && !isNumeric && ![.emailAddress, .URL, .webSearch].contains(keyboardType)
     }
 
+    /// Typing stats skip the same fields learning does: nothing typed there is counted.
+    private var statsOff: Bool { !learning }
+
+    func noteTap(_ offsets: [Character: CGVector]) { pendingTapOffsets = offsets }
+
     func readTraits() {
         guard let proxy = proxy() else { return }
         keyboardType = proxy.keyboardType ?? .default
@@ -148,14 +153,25 @@ extension KeyboardModel: KeyGridHost {
             // After a swiped word, a tapped letter starts a new word.
             if self.lastInsertWasSwipe, self.context.last?.isLetter == true { proxy.insertText(" ") }
             let before = self.currentWord
+            let offsets = self.pendingTapOffsets
+            self.pendingTapOffsets = [:]
             if before.isEmpty {
                 self.wordTaps = [near]
+                self.wordTapOffsets = [offsets]
             } else if var taps = self.wordTaps, taps.count == before.count {
                 taps.append(near)
                 self.wordTaps = taps
+                if var spots = self.wordTapOffsets, spots.count == before.count {
+                    spots.append(offsets)
+                    self.wordTapOffsets = spots
+                } else {
+                    self.wordTapOffsets = nil
+                }
             } else {
                 self.wordTaps = nil
+                self.wordTapOffsets = nil
             }
+            TypingStats.shared.keystroke(secure: self.statsOff)
             proxy.insertText(self.shift == .off ? letter : letter.uppercased())
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
             self.clearWordState()
@@ -166,6 +182,7 @@ extension KeyboardModel: KeyGridHost {
     func typeText(_ text: String) {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
+            TypingStats.shared.keystroke(secure: self.statsOff)
             let ending = [".", ",", "!", "?", ";", ":"].contains(text)
             if ending && self.layer != .numberPad {
                 let autoSpace = self.lastSpaceWasAuto
@@ -179,6 +196,7 @@ extension KeyboardModel: KeyGridHost {
                 }
                 proxy.insertText(text)
                 self.clearWordState()
+                self.fragmentRun = []
             }
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
             if text == "'" && self.layer != .letters && self.layer != .numberPad { self.layer = .letters }
@@ -190,6 +208,7 @@ extension KeyboardModel: KeyGridHost {
     func typeSpace() {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
+            TypingStats.shared.keystroke(secure: self.statsOff)
             let text = self.context
             // Two quick spaces after a word make a full stop.
             if self.doubleSpaceOn, let at = self.lastSpaceAt, Date().timeIntervalSince(at) < 0.9,
@@ -205,6 +224,7 @@ extension KeyboardModel: KeyGridHost {
             if self.lastInsertWasSwipe {
                 proxy.insertText(" ")
                 self.lastCorrection = nil
+                self.fragmentRun = []
             } else {
                 self.commitWord(separator: " ")
             }
@@ -221,6 +241,7 @@ extension KeyboardModel: KeyGridHost {
     func typeReturn() {
         afterListening { [weak self] in
             guard let self else { return }
+            TypingStats.shared.keystroke(secure: self.statsOff)
             self.commitWord(separator: "\n")
             self.lastSpaceAt = nil
             self.lastSwipe = nil
@@ -233,23 +254,35 @@ extension KeyboardModel: KeyGridHost {
     func deleteBackward(word: Bool) {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
+            TypingStats.shared.backspace(secure: self.statsOff)
+            self.fragmentRun = []
             // Backspace right after an autocorrect puts back what you typed, and remembers it.
             if !word, let fix = self.lastCorrection, self.context.hasSuffix(fix.replacement + fix.separator) {
                 for _ in 0..<(fix.replacement.count + fix.separator.count) { proxy.deleteBackward() }
                 proxy.insertText(fix.original)
-                self.corrector.learned.approve(fix.original)
+                // A single word goes on the "leave it alone" list; a joined or split fix just goes back.
+                if !fix.original.contains(" ") { self.corrector.learned.approve(fix.original) }
                 self.lastCorrection = nil
+                self.pendingCalibration = nil
+                TypingStats.shared.autocorrectUndone(secure: self.statsOff)
                 self.refresh()
                 return
             }
             if word {
                 for _ in 0..<self.wordDeleteCount() { proxy.deleteBackward() }
                 self.wordTaps = nil
+                self.wordTapOffsets = nil
             } else {
                 proxy.deleteBackward()
                 if var taps = self.wordTaps, taps.count == self.currentWord.count + 1 {
                     taps.removeLast()
                     self.wordTaps = taps
+                }
+                if var spots = self.wordTapOffsets, spots.count == self.currentWord.count + 1 {
+                    spots.removeLast()
+                    self.wordTapOffsets = spots
+                } else {
+                    self.wordTapOffsets = nil
                 }
             }
             self.clearWordState()
@@ -275,6 +308,8 @@ extension KeyboardModel: KeyGridHost {
         proxy()?.adjustTextPosition(byCharacterOffset: offset)
         clearWordState()
         wordTaps = nil
+        wordTapOffsets = nil
+        fragmentRun = []
     }
 
     private func clearWordState() {
@@ -285,6 +320,9 @@ extension KeyboardModel: KeyGridHost {
     }
 
     /// Ends the word being typed with `separator`, fixing it first when autocorrect is sure.
+    /// Besides single-word fixes, it mends the two messes fast typing makes: a stray space inside a word
+    /// ("b uh ild" -> "build") and words run together ("shiwubgmy" -> "showing my"). Backspace right after
+    /// puts back exactly what you typed.
     private func commitWord(separator: String) {
         guard let proxy = proxy() else { return }
         let word = currentWord
@@ -292,22 +330,148 @@ extension KeyboardModel: KeyGridHost {
         let previous = around.previous
         var kept = word
         lastCorrection = nil
+        // The last word's fix stood (you didn't backspace it), so its taps can teach calibration now.
+        if let pending = pendingCalibration { TouchCalibration.shared.learn(word: pending.word, taps: pending.taps) }
+        pendingCalibration = nil
+        let spots = wordTapOffsets?.count == word.count ? wordTapOffsets : nil
         wordTaps = nil
-        if !word.isEmpty, autocorrectOn, let fix = corrector.autocorrection(for: word, around), fix != word {
+        wordTapOffsets = nil
+        let run = fragmentRun
+        let runFresh = fragmentRunAt.map { Date().timeIntervalSince($0) < 4 } ?? false
+
+        if !word.isEmpty, autocorrectOn, runFresh, !run.isEmpty, let join = joinedFix(word, run: run, around) {
+            // A stray space split a word: take the pieces back out and type the whole word.
+            let span = join.pieces.joined(separator: " ")
+            for _ in 0..<span.count { proxy.deleteBackward() }
+            proxy.insertText(join.word + separator)
+            lastCorrection = (span, join.word, separator)
+            kept = join.word
+            TypingStats.shared.autocorrected(secure: statsOff)
+        } else if !word.isEmpty, autocorrectOn, let fix = corrector.autocorrection(for: word, around), fix != word {
             for _ in 0..<word.count { proxy.deleteBackward() }
             proxy.insertText(fix + separator)
             lastCorrection = (word, fix, separator)
             kept = fix
+            TypingStats.shared.autocorrected(secure: statsOff)
+            if learning, let spots, fix.count == word.count { pendingCalibration = (fix, Self.aims(fix, spots)) }
+        } else if !word.isEmpty, autocorrectOn, let split = splitFix(word, around) {
+            // Two words with no space between them.
+            for _ in 0..<word.count { proxy.deleteBackward() }
+            let both = split.left + " " + split.right
+            proxy.insertText(both + separator)
+            lastCorrection = (word, both, separator)
+            kept = split.right
+            TypingStats.shared.autocorrected(secure: statsOff)
+            if learning { corrector.learned.note(split.left, after: previous, before: around.previous2) }
         } else {
             proxy.insertText(separator)
+            // Typed right with no help: where you touched shows how you aim.
+            if learning, let spots, !word.isEmpty, corrector.isKnown(word) {
+                TouchCalibration.shared.learn(word: word, taps: Self.aims(word, spots))
+            }
         }
         if !kept.isEmpty, learning {
             corrector.learned.note(kept, after: previous, before: around.previous2)
             corrector.topic.add(kept, lexicon: corrector.lexicon)
         }
+        if !kept.isEmpty { TypingStats.shared.wordCommitted(kept, secure: statsOff, swiped: false) }
+        // Keep the run of quickly typed words going only across plain spaces.
+        if separator == " ", !word.isEmpty {
+            fragmentRun = lastCorrection == nil ? Array((run + [word]).suffix(2)) : []
+            fragmentRunAt = Date()
+        } else {
+            fragmentRun = []
+        }
         lastSwipe = nil
         lastInsertWasSwipe = false
         lastSpaceWasAuto = false
+    }
+
+    /// For each letter of `word`, where that letter's tap landed from the middle of its key.
+    private static func aims(_ word: String, _ spots: [[Character: CGVector]]) -> [(dx: Double, dy: Double)?] {
+        zip(Array(word.lowercased()), spots).map { letter, near in
+            near[letter].map { (Double($0.dx), Double($0.dy)) }
+        }
+    }
+
+    /// How common a word is on its own (Zipf scale: 7 is "the", 3 is rare), from the bundled list and your words.
+    private func commonness(_ lower: String) -> Float { corrector.score(lower, TypingContext()) }
+
+    /// A piece that is a real word on its own (single letters only "a" and "I").
+    private func isWholeWord(_ piece: String) -> Bool {
+        let lower = piece.lowercased()
+        if lower.count == 1 { return lower == "a" || lower == "i" }
+        return corrector.isKnown(piece) && commonness(lower) >= 2.5
+    }
+
+    /// The word the last one or two space-separated pieces plus `word` were meant to be, when at least one
+    /// piece isn't a word and the joined letters are one (or one slip away from one).
+    private func joinedFix(_ word: String, run: [String], _ around: TypingContext) -> (word: String, pieces: [String])? {
+        guard context.hasSuffix(word) else { return nil }
+        var best: (word: String, pieces: [String], score: Float)?
+        for count in 1...min(2, run.count) {
+            let pieces = Array(run.suffix(count)) + [word]
+            let span = pieces.joined(separator: " ")
+            guard context.hasSuffix(span), pieces.contains(where: { !isWholeWord($0) }) else { continue }
+            let joined = pieces.joined()
+            guard joined.count >= 3, joined.count <= 24 else { continue }
+            // The text before the pieces is what the joined word follows.
+            let before = String(context.dropLast(span.count)).split(whereSeparator: { !$0.isLetter && $0 != "'" })
+            let ctx = TypingContext(previous: before.last.map { String($0) }, previous2: before.dropLast().last.map { String($0) })
+            let candidate: String
+            var score: Float
+            if isWholeWord(joined), commonness(joined.lowercased()) >= 3 {
+                candidate = joined
+                score = corrector.score(joined.lowercased(), ctx)
+            } else if let fix = corrector.autocorrection(for: joined, ctx), abs(fix.count - joined.count) <= 1,
+                      !fix.contains(" ") {
+                candidate = fix
+                score = corrector.score(fix.lowercased(), ctx) - 1.5
+            } else {
+                continue
+            }
+            if score >= 3, score > (best?.score ?? -.infinity) {
+                best = (corrector.matchCase(candidate, like: pieces[0]), pieces, score)
+            }
+        }
+        return best.map { ($0.word, $0.pieces) }
+    }
+
+    /// Two words typed with no space between them: the best split where one side is a word and the other is a
+    /// word or one fix away from one. Names (capitalised mid-sentence) and ALL CAPS are left alone.
+    private func splitFix(_ word: String, _ around: TypingContext) -> (left: String, right: String)? {
+        let letters = Array(word)
+        guard letters.count >= 5, letters.count <= 24, letters.allSatisfy({ $0.isLetter }),
+              !corrector.isKnown(word) else { return nil }
+        if word == word.uppercased() { return nil }
+        if letters[0].isUppercase, around.previous != nil { return nil }
+        if letters.dropFirst().contains(where: { $0.isUppercase }) { return nil }
+        var best: (left: String, right: String, score: Float)?
+        for cut in 1..<letters.count {
+            let left = String(letters[..<cut]), right = String(letters[cut...])
+            guard left.count >= 2 || isWholeWord(left), right.count >= 2 || isWholeWord(right) else { continue }
+            let leftOK = isWholeWord(left), rightOK = isWholeWord(right)
+            var l = left, r = right, penalty: Float = 0
+            if leftOK && rightOK {
+            } else if leftOK, right.count >= 3,
+                      let fix = corrector.autocorrection(for: right, TypingContext(previous: left.lowercased())),
+                      !fix.contains(" "), isWholeWord(fix) {
+                r = fix; penalty = 1.5
+            } else if rightOK, left.count >= 3,
+                      let fix = corrector.autocorrection(for: left, around), !fix.contains(" "), isWholeWord(fix) {
+                l = fix; penalty = 1.5
+            } else {
+                continue
+            }
+            let first = corrector.score(l.lowercased(), around)
+            let second = corrector.score(r.lowercased(), TypingContext(previous: l.lowercased(), previous2: around.previous))
+            guard min(first, second) >= 2.5 else { continue }
+            let score = first + second - penalty
+            if score >= 7, score > (best?.score ?? -.infinity) {
+                best = (corrector.matchCase(l, like: left), r, score)
+            }
+        }
+        return best.map { ($0.left, $0.right) }
     }
 
     // MARK: Swipe
@@ -330,6 +494,9 @@ extension KeyboardModel: KeyGridHost {
             self.lastSwipe = (cased, words.map(self.swipeCase))
             self.lastInsertWasSwipe = true
             self.wordTaps = nil
+            self.wordTapOffsets = nil
+            self.fragmentRun = []
+            TypingStats.shared.wordCommitted(best, secure: self.statsOff, swiped: true)
             if self.learning {
                 self.corrector.learned.note(best, after: previous, before: around.previous2)
                 self.corrector.topic.add(best, lexicon: lexicon)
@@ -455,7 +622,13 @@ extension KeyboardModel: KeyGridHost {
                 self.lastSpaceWasAuto = true
             }
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
+            if suggestion.kind != .swipe {
+                let picked = suggestion.kind == .typed ? suggestion.text.trimmingCharacters(in: CharacterSet(charactersIn: "“”")) : suggestion.text
+                TypingStats.shared.wordCommitted(picked, secure: self.statsOff, swiped: false)
+            }
             self.wordTaps = nil
+            self.wordTapOffsets = nil
+            self.fragmentRun = []
             self.lastSpaceAt = nil
             self.refresh()
         }

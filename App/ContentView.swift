@@ -10,8 +10,6 @@ struct ContentView: View {
     @State private var autoCapitalize = Prefs.autoCapitalize
     @State private var smartPredictions = Prefs.smartPredictions
     @State private var doubleSpace = Prefs.doubleSpacePeriod
-    @State private var haptics = Prefs.haptics
-    @State private var sounds = Prefs.sounds
     @State private var sessionMinutes = Prefs.sessionMinutes
     @State private var stayReady = Prefs.stayReady
     @State private var bluetoothMic = Prefs.bluetoothMic
@@ -22,6 +20,8 @@ struct ContentView: View {
     @State private var traceEndedSilently = MicTrace.endedSilently
     @State private var traceException = MicTrace.exception
     @State private var clearedLearning = false
+    @State private var calibrationTaps = TouchCalibration.shared.totalSamples
+    @State private var confirmCalibrationReset = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -77,6 +77,16 @@ struct ContentView: View {
                     } label: {
                         LabeledContent("Your voice", value: Prefs.onlyMyVoice ? "Only you" : "Everyone")
                     }
+                    NavigationLink {
+                        SpeechModelsScreen()
+                    } label: {
+                        Text("Speech models")
+                    }
+                    NavigationLink {
+                        StatsScreen()
+                    } label: {
+                        Text("Typing stats")
+                    }
                 }
 
                 Section("When the keyboard opens") {
@@ -100,10 +110,20 @@ struct ContentView: View {
                         .onChange(of: autoCapitalize) { _, on in Prefs.autoCapitalize = on }
                     Toggle("Double space for a full stop", isOn: $doubleSpace)
                         .onChange(of: doubleSpace) { _, on in Prefs.doubleSpacePeriod = on }
-                    Toggle("Haptic feedback", isOn: $haptics)
-                        .onChange(of: haptics) { _, on in Prefs.haptics = on }
-                    Toggle("Key sounds", isOn: $sounds)
-                        .onChange(of: sounds) { _, on in Prefs.sounds = on }
+                    NavigationLink("Key feel and sounds") { FeelScreen() }
+                    LabeledContent("Touch calibration",
+                                   value: calibrationTaps < 30 ? "Learning" : "Tuned from \(calibrationTaps.formatted()) taps")
+                    Button("Reset touch calibration", role: .destructive) { confirmCalibrationReset = true }
+                        .disabled(calibrationTaps == 0)
+                        .confirmationDialog("Start touch calibration over?", isPresented: $confirmCalibrationReset,
+                                            titleVisibility: .visible) {
+                            Button("Reset calibration", role: .destructive) {
+                                TouchCalibration.shared.reset()
+                                calibrationTaps = 0
+                            }
+                        } message: {
+                            Text("The keyboard forgets where your fingers usually land and learns it again as you type.")
+                        }
                     Button(clearedLearning ? "Learned words cleared" : "Clear learned words", role: .destructive) {
                         try? FileManager.default.removeItem(at: Prefs.learnedWordsURL)
                         clearedLearning = true
@@ -202,6 +222,8 @@ struct ContentView: View {
                 micTrace = MicTrace.steps
                 traceEndedSilently = MicTrace.endedSilently
                 traceException = MicTrace.exception
+                TouchCalibration.shared.reload()
+                calibrationTaps = TouchCalibration.shared.totalSamples
             }
         }
     }

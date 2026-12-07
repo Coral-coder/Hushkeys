@@ -46,6 +46,15 @@ struct ThemeScreen: View {
                 }
             }
 
+            if current.space == true {
+                Section {
+                    Toggle("Twinkling stars", isOn: $animate)
+                        .onChange(of: animate) { _, on in Prefs.themeAnimation = on }
+                } footer: {
+                    Text("Stars twinkle slowly behind the keys. They hold still in Low Power Mode and with Reduce Motion on.")
+                }
+            }
+
             if current.rain == true {
                 Section {
                     Toggle("Digital rain", isOn: $animate)
@@ -297,6 +306,9 @@ struct ThemePreview: View {
                 if theme.vfd == true { VFDBackground() } else { background }
                 if theme.rain == true && !compact {
                     DigitalRain(color: c(palette.label)).opacity(0.4)
+                }
+                if theme.space == true && photo == nil {
+                    Starfield(animated: !compact && Prefs.themeAnimation)
                 }
             }
         }
