@@ -158,6 +158,11 @@ final class KeyGridView: UIView {
                 if i == 0 { hit.size.width += hit.minX; hit.origin.x = 0 }
                 if i == count - 1 { hit.size.width = bounds.width - hit.minX }
                 if r == 0 { hit.size.height += hit.minY; hit.origin.y = 0 }
+                // Taps that land a little high on the top letter row are letters, not digits: the
+                // number row gives up the lower part of its touch area to the row below it.
+                let numberRowBias = config.numberRowHeight * 0.3
+                if row.isNumberRow, r + 1 < config.rows.count { hit.size.height -= numberRowBias }
+                if r > 0, config.rows[r - 1].isNumberRow { hit.origin.y -= numberRowBias; hit.size.height += numberRowBias }
                 keys[index].visual = cell.insetBy(dx: gap / 2, dy: vgap / 2)
                 keys[index].hit = hit
                 keys[index].view.frame = keys[index].visual
@@ -218,8 +223,12 @@ final class KeyGridView: UIView {
     override func touchesBegan(_ set: Set<UITouch>, with event: UIEvent?) {
         for touch in set {
             // A new finger down commits keys still held by other fingers, like Apple's keyboard.
+            // That includes the space bar and return, so a space typed while the next letter goes down
+            // isn't lost or typed after that letter.
             for state in touches.values where state.mode == .tap && !state.committed {
-                if let k = state.key, keys[k].spec.kind.isCharacter { commit(state) }
+                guard let k = state.key else { continue }
+                let kind = keys[k].spec.kind
+                if kind.isCharacter || kind == .space || kind == .ret { commit(state) }
             }
             let point = touch.location(in: self)
             let state = TouchState(start: point)
@@ -261,15 +270,19 @@ final class KeyGridView: UIView {
             let point = touch.location(in: self)
             switch state.mode {
             case .tap:
-                guard let k = state.key else { continue }
+                // Already typed because another finger came down: this finger lifting changes nothing.
+                guard !state.committed, let k = state.key else { continue }
                 let kind = keys[k].spec.kind
                 let moved = hypot(point.x - state.start.x, point.y - state.start.y)
                 if case .letter = kind, config.swipeEnabled, touches.count == 1, moved > max(unit * 0.8, 22) {
                     enterSwipe(state, at: point)
-                } else if kind == .space, abs(point.x - state.start.x) > 14 {
+                } else if kind == .space, abs(point.x - state.start.x) > 30 {
+                    // A thumb drifts a little on a quick space tap; only a real slide moves the cursor.
                     enterCursorMode(state)
-                } else if kind.isCharacter, let now = keyIndex(at: point), now != k, keys[now].spec.kind.isCharacter {
-                    // Sliding onto a neighbour types that one instead, like Apple's keyboard.
+                } else if kind.isCharacter, moved > unit * 0.5, let now = keyIndex(at: point), now != k,
+                          keys[now].spec.kind.isCharacter {
+                    // Sliding onto a neighbour types that one instead, like Apple's keyboard. A finger that
+                    // rolls a few points as it lifts near a key's edge keeps the key it came down on.
                     keys[k].view.setPressed(false)
                     state.key = now
                     keys[now].view.setPressed(true)

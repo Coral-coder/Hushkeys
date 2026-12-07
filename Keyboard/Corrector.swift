@@ -224,6 +224,9 @@ final class Corrector {
                 offer(String(swapped), penalty: 1.0)
             }
         }
+        // Several slipped keys in one word, like "shiwubg" for "showing": every word of the same length,
+        // costed by how far each tap was from that word's key compared with the key that was hit.
+        if let taps { offerSpatial(letters, taps: taps, offer: offer) }
         // Missing letter.
         for i in 0...letters.count {
             for c in alphabet {
@@ -238,6 +241,49 @@ final class Corrector {
             offer(guess, penalty: 1.5)
         }
         return best.map { Candidate(word: $0.key, score: $0.value) }.sorted { $0.score > $1.score }
+    }
+
+    /// Lexicon words by length, lowercase letters only, for the several-slips pass.
+    private var wordsByLength: [Int: [[Character]]]?
+
+    private func lexiconWords(ofLength n: Int) -> [[Character]] {
+        if wordsByLength == nil, let lexicon {
+            var grouped: [Int: [[Character]]] = [:]
+            for word in lexicon.words {
+                let lower = Array(word.lowercased())
+                guard lower.count >= 2, lower.count <= 16, lower.allSatisfy({ $0 >= "a" && $0 <= "z" }) else { continue }
+                grouped[lower.count, default: []].append(lower)
+            }
+            wordsByLength = grouped
+        }
+        return wordsByLength?[n] ?? []
+    }
+
+    private func offerSpatial(_ letters: [Character], taps: [[Character: Float]],
+                              offer: (String, Float) -> Void) {
+        guard letters.count >= 3 else { return }
+        // Cost of each tap reading as each letter: 0 for the key that was hit, more the further away.
+        let cost: [[Character: Float]] = letters.indices.map { i in
+            let hit = taps[i][letters[i]] ?? 0
+            var row: [Character: Float] = [:]
+            for (c, d) in taps[i] { row[c] = max(0, 1.1 * (d * d - hit * hit)) }
+            row[letters[i]] = 0
+            return row
+        }
+        let limit: Float = 4.0
+        for word in lexiconWords(ofLength: letters.count) {
+            var total: Float = 0
+            var changed = 0
+            for i in word.indices {
+                guard let c = cost[i][word[i]] else { total = .infinity; break }
+                total += c
+                if word[i] != letters[i] { changed += 1 }
+                if total > limit { break }
+            }
+            // One slip is already covered above; this pass is for two or more.
+            guard total <= limit, changed >= 2 else { continue }
+            offer(String(word), total + 0.2 * Float(changed))
+        }
     }
 
     /// Gives `word` the capitals of what you typed: "Teh" -> "The", "TEH" -> "THE". Words with their own
