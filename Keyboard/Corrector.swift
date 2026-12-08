@@ -73,7 +73,7 @@ final class Corrector {
     }
 
     /// Letters to change, add or remove to get from one word to the other (capitals ignored).
-    private static func distance(_ a: String, _ b: String) -> Int {
+    static func distance(_ a: String, _ b: String) -> Int {
         let x = Array(a.lowercased()), y = Array(b.lowercased())
         if x.isEmpty { return y.count }
         if y.isEmpty { return x.count }

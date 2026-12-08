@@ -408,6 +408,17 @@ extension KeyboardModel: KeyGridHost {
         let run = fragmentRun
         let runFresh = fragmentRunAt.map { Date().timeIntervalSince($0) < 4 } ?? false
 
+        // A long run of letters that a single fix only reaches by changing two or more letters is more likely
+        // two or three words with the spaces missed: work that out once, only when it can matter.
+        var presplit: (left: String, right: String)?? = nil
+        func twoOrThree() -> (left: String, right: String)? {
+            if presplit == nil { presplit = .some(splitFix(word, around)) }
+            return presplit ?? nil
+        }
+        func splitBeats(_ fix: String) -> Bool {
+            corrector.isEnglish && word.count >= 7 && Corrector.distance(fix, word) >= 2 && twoOrThree() != nil
+        }
+
         if !word.isEmpty, autocorrectOn, corrector.isEnglish, runFresh, !run.isEmpty,
            let join = joinedFix(word, run: run, around) {
             // A stray space split a word: take the pieces back out and type the whole word.
@@ -417,22 +428,37 @@ extension KeyboardModel: KeyGridHost {
             lastCorrection = (span, join.word, separator)
             kept = join.word
             TypingStats.shared.autocorrected(secure: statsOff)
-        } else if !word.isEmpty, autocorrectOn, let fix = corrector.autocorrection(for: word, around), fix != word {
+        } else if !word.isEmpty, autocorrectOn, corrector.isEnglish, runFresh, let last = run.last,
+                  let moved = apostropheShift(last, word, around) {
+            // "He son" meant "He's on": the apostrophe was skipped and the space landed one letter early.
+            let span = last + " " + word
+            for _ in 0..<span.count { proxy.deleteBackward() }
+            let both = moved.left + " " + moved.right
+            proxy.insertText(both + separator)
+            lastCorrection = (span, both, separator)
+            kept = moved.right
+            TypingStats.shared.autocorrected(secure: statsOff)
+        } else if !word.isEmpty, autocorrectOn, let fix = corrector.autocorrection(for: word, around), fix != word,
+                  !splitBeats(fix) {
             for _ in 0..<word.count { proxy.deleteBackward() }
             proxy.insertText(fix + separator)
             lastCorrection = (word, fix, separator)
             kept = fix
             TypingStats.shared.autocorrected(secure: statsOff)
             if learning, let spots, fix.count == word.count { pendingCalibration = (fix, Self.aims(fix, spots), word) }
-        } else if !word.isEmpty, autocorrectOn, corrector.isEnglish, let split = splitFix(word, around) {
-            // Two words with no space between them.
+        } else if !word.isEmpty, autocorrectOn, corrector.isEnglish, let split = twoOrThree() {
+            // Two or three words with no space between them.
             for _ in 0..<word.count { proxy.deleteBackward() }
             let both = split.left + " " + split.right
             proxy.insertText(both + separator)
             lastCorrection = (word, both, separator)
-            kept = split.right
+            let tail = split.right.split(separator: " ").map(String.init)
+            kept = tail.last ?? split.right
             TypingStats.shared.autocorrected(secure: statsOff)
-            if learning { corrector.learned.note(split.left, after: previous, before: around.previous2) }
+            if learning {
+                corrector.learned.note(split.left, after: previous, before: around.previous2)
+                if tail.count == 2 { corrector.learned.note(tail[0], after: split.left.lowercased(), before: previous) }
+            }
         } else {
             proxy.insertText(separator)
             // Typed right with no help: where you touched shows how you aim.
@@ -477,6 +503,30 @@ extension KeyboardModel: KeyGridHost {
 
     /// The mess fixes get a few milliseconds per space at most, so a long run of letters can't stall typing.
     private static let fixBudget: CFAbsoluteTime = 0.006
+    /// The slower split tries (a full autocorrect on one half) get a little more, still well under a frame.
+    private static let splitBudget: CFAbsoluteTime = 0.012
+    /// Letters on the row just above the space bar, where a thumb aiming for space often lands.
+    private static let aboveSpace: Set<Character> = ["x", "c", "v", "b", "n", "m"]
+    /// Words that take 's ("he" -> "he's"), for a space that landed one letter early.
+    private static let takesS: [String: String] = [
+        "he": "he's", "she": "she's", "it": "it's", "that": "that's", "what": "what's", "there": "there's",
+        "here": "here's", "who": "who's", "where": "where's", "let": "let's"
+    ]
+
+    /// "He son" for "He's on": the word before takes 's, this word starts with s, and the rest of it is a
+    /// word that fits after the contraction far better than this word fits after the plain one.
+    private func apostropheShift(_ left: String, _ right: String, _ around: TypingContext) -> (left: String, right: String)? {
+        guard let joined = Self.takesS[left.lowercased()], right.count >= 3, right.lowercased().first == "s",
+              right.allSatisfy({ $0.isLetter }), context.hasSuffix(left + " " + right) else { return nil }
+        let rest = String(right.dropFirst())
+        guard isWholeWord(rest) else { return nil }
+        let before = around.previous2
+        let asTyped = corrector.score(right.lowercased(), TypingContext(previous: left.lowercased(), previous2: before))
+        let shifted = corrector.score(rest.lowercased(), TypingContext(previous: joined, previous2: before))
+            + corrector.score(joined, TypingContext(previous: before)) - corrector.score(left.lowercased(), TypingContext(previous: before))
+        guard shifted - asTyped >= 2 else { return nil }
+        return (corrector.matchCase(joined, like: left), rest)
+    }
 
     /// The word the last one or two space-separated pieces plus `word` were meant to be, when at least one
     /// piece isn't a word and the joined letters are one (or one slip away from one).
@@ -547,10 +597,44 @@ extension KeyboardModel: KeyGridHost {
                 halfWords.append((cut, false, commonness(right.lowercased())))
             }
         }
+        // A letter just above the space bar typed where the space should be ("makingvbig" for "making big").
+        for cut in 2..<max(2, letters.count - 1) where Self.aboveSpace.contains(Character(letters[cut].lowercased())) {
+            let left = String(letters[..<cut]), right = String(letters[(cut + 1)...])
+            guard left.count >= 2, right.count >= 2, isWholeWord(left), isWholeWord(right) else { continue }
+            consider(left, right, left: left, penalty: 0.8)
+        }
         if best != nil { return best.map { ($0.left, $0.right) } }
-        // Second pass, costly (a full autocorrect per try): only the likeliest few cuts, inside the time budget.
-        for item in halfWords.sorted(by: { $0.common > $1.common }).prefix(3) {
-            if CFAbsoluteTimeGetCurrent() > deadline { break }
+        // Three words run together ("ksepsmakingbig"), each a word as typed.
+        if letters.count >= 7 {
+            var three: (left: String, right: String, score: Float)?
+            outer: for i in 2..<(letters.count - 3) {
+                let first = String(letters[..<i])
+                guard isWholeWord(first) else { continue }
+                for j in (i + 2)..<(letters.count - 1) {
+                    if CFAbsoluteTimeGetCurrent() > deadline { break outer }
+                    let second = String(letters[i..<j]), third = String(letters[j...])
+                    guard isWholeWord(second), isWholeWord(third) else { continue }
+                    let a = corrector.score(first.lowercased(), around)
+                    let b = corrector.score(second.lowercased(), TypingContext(previous: first.lowercased(), previous2: around.previous))
+                    let c = corrector.score(third.lowercased(), TypingContext(previous: second.lowercased(), previous2: first.lowercased()))
+                    guard min(a, b, c) >= 2.5 else { continue }
+                    let total = a + b + c
+                    if total >= 11, total > (three?.score ?? -.infinity) {
+                        three = (first, second + " " + third, total)
+                    }
+                }
+            }
+            if let three { return (three.left, three.right) }
+        }
+        // Second pass, costly (a full autocorrect per try): only the likeliest few cuts, inside a longer budget.
+        // Cuts whose real-word side is longer come first: "arw|floating" tells more than "a|rwfloating".
+        let slowDeadline = CFAbsoluteTimeGetCurrent() + Self.splitBudget
+        let ordered = halfWords.sorted { a, b in
+            let aLen = a.leftOK ? a.cut : letters.count - a.cut, bLen = b.leftOK ? b.cut : letters.count - b.cut
+            return a.common + Float(aLen) * 0.6 > b.common + Float(bLen) * 0.6
+        }
+        for item in ordered.prefix(3) {
+            if CFAbsoluteTimeGetCurrent() > slowDeadline { break }
             let left = String(letters[..<item.cut]), right = String(letters[item.cut...])
             if item.leftOK {
                 if let fix = corrector.autocorrection(for: right, TypingContext(previous: left.lowercased())),
