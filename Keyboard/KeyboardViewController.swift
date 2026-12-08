@@ -354,6 +354,9 @@ final class KeyboardModel: ObservableObject {
 
     // MARK: Showing and hiding
 
+    /// Below this much memory left, the rain and live heat stop until the keyboard opens again.
+    static let lowMemoryMB = 18
+
     /// What the health notes say about the keyboard's state, in a few words.
     var healthDetail: String {
         "theme \(Theme.spec.name)\(Theme.rain ? ", rain" : "")\(Theme.glass ? ", glass" : "")\(heatOverlay ? ", heat map" : ""), \(language.id)"
@@ -365,6 +368,11 @@ final class KeyboardModel: ObservableObject {
         if now - lastHealthNote > 2 {
             lastHealthNote = now
             KeyboardHealth.note("typing (\(what)), \(healthDetail)")
+            // Running low: drop the moving effects before iOS has to close the keyboard.
+            if !lowMemory, MicTrace.availableMB() < Self.lowMemoryMB {
+                lowMemory = true
+                KeyboardHealth.appendNow("memory running low, rain and live heat stopped, \(healthDetail)")
+            }
         }
         guard rainPauses, Theme.rain else { return }
         if !rainHeld { rainHeld = true }

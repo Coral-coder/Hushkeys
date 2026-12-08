@@ -16,20 +16,29 @@ struct DigitalRain: View {
 
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 12, paused: paused)) { timeline in
+            // The characters are drawn once as symbols and reused every frame, instead of being laid out again
+            // 15 times a second; that keeps the rain light on memory and on the glass keys above it.
             Canvas { context, size in
-                Self.draw(in: &context, size: size, color: color,
+                Self.draw(in: &context, size: size,
                           time: timeline.date.timeIntervalSinceReferenceDate)
+            } symbols: {
+                ForEach(Self.glyphs.indices, id: \.self) { i in
+                    Text(Self.glyphs[i])
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(color)
+                        .tag(i)
+                }
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 
-    private static func draw(in context: inout GraphicsContext, size: CGSize, color: Color, time: Double) {
+    private static func draw(in context: inout GraphicsContext, size: CGSize, time: Double) {
         let columns = Int(size.width / column) + 1
         let rows = Int(size.height / row) + 1
-        let font = Font.system(size: 12, weight: .medium, design: .monospaced)
-        let resolved = glyphs.map { context.resolve(Text($0).font(font).foregroundStyle(color)) }
+        let resolved = glyphs.indices.compactMap { context.resolveSymbol(id: $0) }
+        guard !resolved.isEmpty else { return }
         for c in 0..<columns {
             // Each column gets its own speed and starting point.
             let seed = UInt64(c + 1) &* 0x9E37_79B9_7F4A_7C15
