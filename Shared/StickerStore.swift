@@ -63,11 +63,16 @@ enum StickerStore {
 }
 
 extension Prefs {
-    /// GIF search through an outside company (Giphy or Tenor). Off unless you turn it on in the app, because
-    /// it would send the words you search for off the phone. This build has no search service, so it sends
-    /// nothing either way.
+    /// GIF search through Giphy. Off unless you turn it on in the app, because it sends the words you search
+    /// for (and your Giphy key) off the phone. Nothing else is sent.
     static var gifSearchOn: Bool {
         get { defaults.object(forKey: "gifSearchOn") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "gifSearchOn") }
+    }
+
+    /// Your own Giphy API key, from developers.giphy.com. Kept on this iPhone in the App Group.
+    static var giphyKey: String {
+        get { defaults.string(forKey: "giphyKey") ?? "" }
+        set { defaults.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "giphyKey") }
     }
 }

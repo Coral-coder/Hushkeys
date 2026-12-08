@@ -605,24 +605,246 @@ private struct StickerCell: View {
     }
 }
 
-/// GIF search would send your search words to an outside company, so it's off unless you turn it on in the
-/// app, and this build has no search service anyway: nothing here touches the network. Your own GIFs work.
+/// Your own GIFs, and GIF search through Giphy when you've turned it on and given your Giphy key in the app.
+/// Only the words you search for (and your key) go to Giphy, over an ephemeral connection with no cookies;
+/// no user ID, language or location is sent. Nothing touches the network until you press Search.
 private struct GifPane: View {
     @ObservedObject var model: KeyboardModel
 
+    @State private var typing = false
+    @State private var query = ""
+    @State private var results: [GiphySearch.Gif]?
+    @State private var status: String?
+    @State private var busy = false
+
+    private var searchReady: Bool { Prefs.gifSearchOn && !Prefs.giphyKey.isEmpty }
+
     var body: some View {
-        VStack(spacing: 2) {
-            Text(Prefs.gifSearchOn
-                 ? "GIF search is switched on, but this build has no search service yet, so nothing is sent anywhere. Your own GIFs:"
-                 : "GIF search is off, because it would send your search words to an outside company. Your own GIFs:")
-                .font(.system(size: 11))
-                .foregroundStyle(Color.hkSecondary)
-                .multilineTextAlignment(.center)
-                .lineLimit(3)
-                .padding(.horizontal, 10)
-                .padding(.top, 2)
-            StickerGrid(model: model, animatedOnly: true,
-                        empty: "Add GIFs in the Hushkeys app, under Stickers and GIFs.")
+        if !searchReady {
+            VStack(spacing: 2) {
+                Text(Prefs.gifSearchOn
+                     ? "Add your Giphy key in the Hushkeys app, under Stickers and GIFs, to search. Your own GIFs:"
+                     : "GIF search is off, because it sends your search words to Giphy. Your own GIFs:")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.hkSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(3)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 2)
+                StickerGrid(model: model, animatedOnly: true,
+                            empty: "Add GIFs in the Hushkeys app, under Stickers and GIFs.")
+            }
+        } else if typing {
+            GeometryReader { geo in
+                let top: CGFloat = 32
+                let keyHeight = max(24, (geo.size.height - top - 2) / 4)
+                VStack(spacing: 0) {
+                    bar(searchButton: true).frame(height: top)
+                    MiniKeys(keyHeight: keyHeight, width: geo.size.width) { key in typeKey(key) }
+                }
+            }
+        } else {
+            VStack(spacing: 0) {
+                bar(searchButton: false).frame(height: 32)
+                if let results {
+                    GiphyGrid(model: model, gifs: results, status: $status)
+                } else {
+                    StickerGrid(model: model, animatedOnly: true,
+                                empty: "Tap the search bar to find GIFs on Giphy.")
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let status {
+                    Text(status)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(uiColor: Theme.actionLabel))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(Color(uiColor: Theme.action), in: Capsule())
+                        .padding(.bottom, 6)
+                        .allowsHitTesting(false)
+                }
+            }
         }
+    }
+
+    private func bar(searchButton: Bool) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14))
+                .foregroundStyle(Color.hkSecondary)
+            Text(query.isEmpty ? "Search Giphy" : query)
+                .font(.system(size: 15))
+                .foregroundStyle(query.isEmpty ? Color.hkSecondary : Color.hkLabel)
+                .lineLimit(1)
+                .truncationMode(.head)
+            Spacer(minLength: 4)
+            if busy { ProgressView().controlSize(.small) }
+            if searchButton {
+                Button("Search") { Task { await search() } }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.hkLabel)
+                    .buttonStyle(.plain)
+                    .disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
+            } else if results != nil {
+                Button("Mine") { results = nil; query = "" }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.hkLabel)
+                    .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 10)
+        .contentShape(Rectangle())
+        .onTapGesture { if !typing { typing = true } }
+    }
+
+    private func typeKey(_ key: MiniKeys.Key) {
+        model.keyDown(.text(""))
+        switch key {
+        case .letter(let letter): if query.count < 50 { query += letter }
+        case .space: if !query.isEmpty && !query.hasSuffix(" ") && query.count < 50 { query += " " }
+        case .delete: if !query.isEmpty { query.removeLast() }
+        }
+    }
+
+    private func search() async {
+        guard model.hasFullAccess else {
+            typing = false
+            flash("GIF search needs Allow Full Access for Hushkeys in Settings.")
+            return
+        }
+        typing = false
+        busy = true
+        defer { busy = false }
+        do {
+            let found = try await GiphySearch.search(query, key: Prefs.giphyKey)
+            results = found
+            if found.isEmpty { flash("No GIFs found.") }
+        } catch {
+            flash("Giphy didn't answer. Check your key in the app.")
+        }
+    }
+
+    private func flash(_ text: String) {
+        status = text
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if status == text { status = nil }
+        }
+    }
+}
+
+/// Giphy's search results. A tap downloads that GIF and copies it for you to paste.
+private struct GiphyGrid: View {
+    @ObservedObject var model: KeyboardModel
+    var gifs: [GiphySearch.Gif]
+    @Binding var status: String?
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 90, maximum: 140), spacing: 6)], spacing: 6) {
+                ForEach(gifs) { gif in
+                    AsyncImage(url: gif.preview) { phase in
+                        if let image = phase.image {
+                            image.resizable().scaledToFill()
+                        } else {
+                            Color.hkKey.opacity(0.35)
+                        }
+                    }
+                    .frame(height: 80)
+                    .frame(maxWidth: .infinity)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .contentShape(Rectangle())
+                    .onTapGesture { copy(gif) }
+                    .accessibilityLabel(gif.title.isEmpty ? "GIF" : gif.title)
+                    .accessibilityAddTraits(.isButton)
+                }
+            }
+            .padding(6)
+            Text("Powered by GIPHY")
+                .font(.system(size: 10))
+                .foregroundStyle(Color.hkSecondary)
+                .padding(.bottom, 4)
+        }
+    }
+
+    private func copy(_ gif: GiphySearch.Gif) {
+        model.keyDown(.text(""))
+        status = "Copying..."
+        Task {
+            if let data = await GiphySearch.download(gif.full) {
+                UIPasteboard.general.setData(data, forPasteboardType: "com.compuserve.gif")
+                status = "Copied, tap the text field and Paste."
+            } else {
+                status = "Couldn't get that one."
+            }
+            try? await Task.sleep(for: .seconds(3))
+            status = nil
+        }
+    }
+}
+
+/// Giphy's search endpoint (developers.giphy.com/docs/api/endpoint/search): api_key, q (50 characters at
+/// most), limit and rating. Nothing else about you is sent. An ephemeral session keeps no cookies or cache.
+enum GiphySearch {
+    struct Gif: Identifiable {
+        var id: String
+        var title: String
+        var preview: URL
+        var full: URL
+    }
+
+    private struct Response: Decodable {
+        struct Item: Decodable {
+            struct Rendition: Decodable { var url: String? }
+            struct Images: Decodable {
+                var fixed_width_small: Rendition?
+                var fixed_width: Rendition?
+                var fixed_height: Rendition?
+                var downsized: Rendition?
+            }
+            var id: String
+            var title: String?
+            var images: Images
+        }
+        var data: [Item]
+    }
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 12
+        return URLSession(configuration: config)
+    }()
+
+    static func search(_ query: String, key: String) async throws -> [Gif] {
+        var parts = URLComponents(string: "https://api.giphy.com/v1/gifs/search")!
+        parts.queryItems = [
+            URLQueryItem(name: "api_key", value: key),
+            URLQueryItem(name: "q", value: String(query.trimmingCharacters(in: .whitespaces).prefix(50))),
+            URLQueryItem(name: "limit", value: "24"),
+            URLQueryItem(name: "rating", value: "pg-13"),
+        ]
+        guard let url = parts.url else { return [] }
+        let (data, response) = try await session.data(from: url)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let decoded = try JSONDecoder().decode(Response.self, from: data)
+        return decoded.data.compactMap { item in
+            let previewString = item.images.fixed_width_small?.url ?? item.images.fixed_width?.url
+            let fullString = item.images.fixed_height?.url ?? item.images.downsized?.url ?? item.images.fixed_width?.url
+            guard let previewString, let fullString,
+                  let preview = URL(string: previewString), let full = URL(string: fullString),
+                  preview.scheme == "https", full.scheme == "https" else { return nil }
+            return Gif(id: item.id, title: item.title ?? "", preview: preview, full: full)
+        }
+    }
+
+    /// The GIF's bytes, kept under 8 MB so the keyboard stays inside its memory.
+    static func download(_ url: URL) async -> Data? {
+        guard let (data, response) = try? await session.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200, data.count < 8_000_000 else { return nil }
+        return data
     }
 }

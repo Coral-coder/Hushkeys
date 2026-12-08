@@ -13,6 +13,7 @@ struct StickersScreen: View {
     @State private var working = false
     @State private var problem: String?
     @State private var gifSearch = Prefs.gifSearchOn
+    @State private var giphyKey = Prefs.giphyKey
 
     private let columns = [GridItem(.adaptive(minimum: 76), spacing: 10)]
 
@@ -67,10 +68,17 @@ struct StickersScreen: View {
             Section {
                 Toggle("GIF search", isOn: $gifSearch)
                     .onChange(of: gifSearch) { _, on in Prefs.gifSearchOn = on }
+                if gifSearch {
+                    TextField("Giphy API key", text: $giphyKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.system(.body, design: .monospaced))
+                        .onChange(of: giphyKey) { _, key in Prefs.giphyKey = key }
+                }
             } header: {
                 Text("GIF search")
             } footer: {
-                Text("Off unless you turn it on. Searching for GIFs would send the words you search for to an outside company such as Giphy or Tenor. This version has no search service built in yet, so nothing is sent either way.")
+                Text("Off unless you turn it on. When on, the words you search for go to Giphy with your Giphy key, and nothing else about you (Giphy still sees your internet address, like any website). Get a free key at developers.giphy.com: make an app there and copy its API key here. Needs Allow Full Access.")
             }
         }
         .navigationTitle("Stickers and GIFs")

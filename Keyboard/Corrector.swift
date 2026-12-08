@@ -208,7 +208,7 @@ final class Corrector {
             return checkerGuesses(word).filter { $0.lowercased() != word.lowercased() }
                 .prefix(limit).map { keepCase($0, like: word) }
         }
-        ranked(for: word, context).prefix(limit).map { matchCase($0.word, like: word) }
+        return ranked(for: word, context).prefix(limit).map { matchCase($0.word, like: word) }
     }
 
     /// Completions of a word you're partway through, the likeliest here first.
