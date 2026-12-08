@@ -1,9 +1,12 @@
 import SwiftUI
 
-/// Falling green characters for the Matrix theme, drawn in one Canvas at 15 frames a second.
-/// It keeps falling in Low Power Mode and with Reduce Motion on; the app's theme animation switch turns it off.
+/// Falling green characters for the Matrix theme, drawn in one Canvas at 12 frames a second.
+/// It keeps falling in Low Power Mode and with Reduce Motion on; it holds still while you type, and the app's
+/// theme animation switch turns it off.
 struct DigitalRain: View {
     var color: Color
+    /// Holds the rain on its current frame (while typing, or when iOS is short of memory).
+    var paused = false
 
     private static let glyphs: [String] =
         Array("ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝ0123456789").map(String.init)
@@ -12,7 +15,7 @@ struct DigitalRain: View {
     private static let tail = 14
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 15)) { timeline in
+        TimelineView(.animation(minimumInterval: 1.0 / 12, paused: paused)) { timeline in
             Canvas { context, size in
                 Self.draw(in: &context, size: size, color: color,
                           time: timeline.date.timeIntervalSinceReferenceDate)

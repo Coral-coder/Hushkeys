@@ -23,6 +23,8 @@ protocol KeyGridHost: AnyObject {
     func swiped(_ path: [CGPoint], decoder: SwipeDecoder)
     /// The language key: a tap moves to the next language you turned on, a hold picks one from the list.
     func nextLanguage()
+    /// A finger went down on a key (for the rain pause and the health notes).
+    func keyTouched(_ what: String)
     func pickLanguage(at index: Int)
 }
 
@@ -227,7 +229,7 @@ final class KeyGridView: UIView {
     private func startHeatLink() {
         guard heatLink == nil, window != nil else { return }
         let link = CADisplayLink(target: HeatTicker(self), selector: #selector(HeatTicker.tick(_:)))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 20, preferred: 20)
         lastHeatTick = CACurrentMediaTime()
         link.add(to: .main, forMode: .common)
         heatLink = link
@@ -540,6 +542,7 @@ final class KeyGridView: UIView {
             host?.keyDown(kind)
             keys[k].view.setPressed(true)
             countHeat(k)
+            host?.keyTouched(kind == .shift ? "shift" : (kind.isCharacter ? "letter" : "key"))
             switch kind {
             case .globe:
                 state.mode = .globe

@@ -14,6 +14,7 @@ struct KeyboardExtrasScreen: View {
     @State private var slimCount = Prefs.keyboardSizes.count
     @State private var edge = Prefs.edgeToEdge
     @State private var edgeLog = Prefs.edgeLog
+    @State private var health = KeyboardHealth.log
     @State private var blend = Prefs.blendEdges
     @State private var vignette = Prefs.vignette
     @State private var vignetteStrength = Prefs.vignetteStrength
@@ -80,6 +81,22 @@ struct KeyboardExtrasScreen: View {
             }
 
             Section {
+                if health.isEmpty {
+                    Text("Nothing yet. If the keyboard ever closes by itself, what it was doing shows here.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(health.reversed().enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.caption.monospaced()).textSelection(.enabled)
+                    }
+                }
+            } header: {
+                Text("Keyboard health")
+            } footer: {
+                Text("iOS doesn't send a crash report when a keyboard closes by itself, so Hushkeys notes what it was doing and how much memory it had. Newest first. Stays on this iPhone.")
+            }
+
+            Section {
                 Toggle("Clipboard tray", isOn: $clipboard)
                     .onChange(of: clipboard) { _, on in Prefs.clipboardTray = on }
                 Toggle("Suggested replies", isOn: $replies)
@@ -101,7 +118,10 @@ struct KeyboardExtrasScreen: View {
             }
         }
         .navigationTitle("Keys and helpers")
-        .onAppear { edgeLog = Prefs.edgeLog }
+        .onAppear {
+            edgeLog = Prefs.edgeLog
+            health = KeyboardHealth.log
+        }
     }
 }
 
