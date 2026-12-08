@@ -47,6 +47,8 @@ enum EdgeToEdge {
             log.append("bleed stopped: \(exception.name.rawValue) \(exception.reason ?? "")")
         }
         log.append(contentsOf: DockTheming.apply(to: controller, background: themeColor))
+        // 4. Off switch: look for any method that tells iOS to drop the strip under the keys, and try it.
+        log.append(contentsOf: DockProbe.run(controller: controller))
         Prefs.edgeLog = log
     }
 }
