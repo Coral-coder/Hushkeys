@@ -15,6 +15,8 @@ struct KeyboardExtrasScreen: View {
     @State private var edge = Prefs.edgeToEdge
     @State private var edgeLog = Prefs.edgeLog
     @State private var blend = Prefs.blendEdges
+    @State private var vignette = Prefs.vignette
+    @State private var vignetteStrength = Prefs.vignetteStrength
 
     var body: some View {
         Form {
@@ -49,8 +51,19 @@ struct KeyboardExtrasScreen: View {
             Section {
                 Toggle("Draw over the top and bottom strips", isOn: $edge)
                     .onChange(of: edge) { _, on in Prefs.edgeToEdge = on }
-                Toggle("Fade into the strips (dark mode)", isOn: $blend)
+                Toggle("Fade into the strips", isOn: $blend)
                     .onChange(of: blend) { _, on in Prefs.blendEdges = on }
+                Toggle("Vignette", isOn: $vignette)
+                    .onChange(of: vignette) { _, on in Prefs.vignette = on }
+                if vignette {
+                    HStack {
+                        Text("Soft")
+                        Slider(value: $vignetteStrength, in: 0...1)
+                            .onChange(of: vignetteStrength) { _, v in Prefs.vignetteStrength = v }
+                        Text("Strong")
+                    }
+                    .font(.footnote)
+                }
                 if edgeLog.isEmpty {
                     Text("Open the keyboard once, then come back here to see what it found.")
                         .font(.footnote)

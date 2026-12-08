@@ -104,10 +104,22 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "edgeToEdge") }
     }
 
-    /// Fade the theme into the dark strips iOS draws above and below the keyboard, so there's no hard edge.
+    /// Fade the theme into the strips iOS draws above and below the keyboard, so there's no hard edge.
     static var blendEdges: Bool {
         get { defaults.object(forKey: "blendEdges") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "blendEdges") }
+    }
+
+    /// A soft oval vignette: the theme fades out toward the keyboard's edges and corners.
+    static var vignette: Bool {
+        get { defaults.object(forKey: "vignette") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "vignette") }
+    }
+
+    /// How strong the vignette is, 0 (barely) to 1 (strong).
+    static var vignetteStrength: Double {
+        get { defaults.object(forKey: "vignetteStrength") as? Double ?? 0.4 }
+        set { defaults.set(min(max(newValue, 0), 1), forKey: "vignetteStrength") }
     }
 
     /// What the keyboard found the last time it tried, for the app to show.

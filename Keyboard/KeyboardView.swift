@@ -5,7 +5,7 @@ struct KeyboardView: View {
     @Environment(\.colorScheme) private var scheme
 
     /// The colour iOS paints its strips above and below a keyboard in dark mode, measured from a screenshot
-    /// on iOS 26. Only used in dark mode; the light mode colour hasn't been measured.
+    /// on the phone. Only used in dark mode; the light mode colour hasn't been measured.
     private static let stripDark = Color(red: 32 / 255, green: 32 / 255, blue: 32 / 255)
 
     var body: some View {
@@ -27,26 +27,25 @@ struct KeyboardView: View {
             }
         }
         .background {
-            // With glass keys the theme's colour is see-through, so it blends with the glass iOS draws
-            // around the keyboard (the strip on top and the globe area below are Apple's, not ours).
             if Theme.hasBackground {
-                ThemeBackground()
-                    .opacity(Theme.glass && Theme.photo == nil ? 0.5 : 1)
-                    // Past our own edges, over iOS's strips above and below, where iOS lets it show.
-                    .padding(.top, model.edgeToEdge ? -60 : 0)
-                    .padding(.bottom, model.edgeToEdge ? -140 : 0)
-                    .ignoresSafeArea()
-            }
-            // iOS won't let a keyboard draw over its strips, so fade the theme into them instead: no hard edge.
-            if model.blendEdges && scheme == .dark && Theme.hasBackground {
-                VStack(spacing: 0) {
-                    LinearGradient(colors: [Self.stripDark, Self.stripDark.opacity(0)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 12)
-                    Spacer(minLength: 0)
-                    LinearGradient(colors: [Self.stripDark.opacity(0), Self.stripDark], startPoint: .top, endPoint: .bottom)
-                        .frame(height: 14)
+                ZStack {
+                    // Under the faded edges in dark mode: the colour iOS paints its strips, so the theme melts
+                    // into them. In light mode nothing is drawn there and iOS's own backdrop shows through.
+                    if scheme == .dark && (model.blendEdges || model.vignette) {
+                        Self.stripDark
+                    }
+                    // With glass keys the theme's colour is see-through, so it blends with the glass iOS draws
+                    // around the keyboard (the strip on top and the globe area below are Apple's, not ours).
+                    ThemeBackground()
+                        .opacity(Theme.glass && Theme.photo == nil ? 0.5 : 1)
+                        .mask {
+                            EdgeMask(fade: model.blendEdges,
+                                     vignette: model.vignette ? model.vignetteStrength : nil)
+                        }
                 }
-                .allowsHitTesting(false)
+                // Top corners follow the curve of iOS's strip above the keys instead of sticking out past it.
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: EdgeMask.topCorner,
+                                                  topTrailingRadius: EdgeMask.topCorner, style: .continuous))
             }
         }
         .id(model.themeVersion)
@@ -376,5 +375,49 @@ struct RepeatingDeleteKey: View {
             )
             .accessibilityLabel("Delete")
             .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// Where the theme shows: soft fades at the top and bottom edges, and an optional oval vignette.
+struct EdgeMask: View {
+    var fade: Bool
+    /// Vignette strength 0...1, or nil for none.
+    var vignette: Double?
+
+    /// The curve of iOS's strip above the keys, measured from a screenshot on the phone (about 18 points).
+    static let topCorner: CGFloat = 18
+    private static let topFade: CGFloat = 12
+    private static let bottomFade: CGFloat = 14
+
+    var body: some View {
+        GeometryReader { geo in
+            let h = max(geo.size.height, 1)
+            Group {
+                if fade {
+                    LinearGradient(stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .black, location: min(Self.topFade / h, 0.4)),
+                        .init(color: .black, location: max(1 - Self.bottomFade / h, 0.6)),
+                        .init(color: .clear, location: 1),
+                    ], startPoint: .top, endPoint: .bottom)
+                } else {
+                    Color.black
+                }
+            }
+            .mask {
+                if let s = vignette {
+                    // 0.5 reaches the middle of each edge; the corners sit at about 0.71.
+                    let end = 0.78 - 0.2 * s
+                    let start = max(0.05, end - (0.18 + 0.3 * s))
+                    EllipticalGradient(stops: [
+                        .init(color: .black, location: 0),
+                        .init(color: .black, location: start / end),
+                        .init(color: .clear, location: 1),
+                    ], center: .center, startRadiusFraction: 0, endRadiusFraction: end)
+                } else {
+                    Color.black
+                }
+            }
+        }
     }
 }

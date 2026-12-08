@@ -90,10 +90,12 @@ final class KeyboardViewController: UIInputViewController {
         if Prefs.shakeToUndo { shake.start { [weak self] in self?.model.undoLast() } }
         model.edgeToEdge = Prefs.edgeToEdge
         model.blendEdges = Prefs.blendEdges
+        model.vignette = Prefs.vignette
+        model.vignetteStrength = Prefs.vignetteStrength
         // After the keyboard is on screen, so the window and the views above ours exist.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
             guard let self else { return }
-            EdgeToEdge.apply(controller: self, hosting: self.hostingView, themeColor: Theme.edgeColor)
+            EdgeToEdge.apply(controller: self, hosting: self.hostingView, themeColor: nil)
         }
     }
 
@@ -230,6 +232,8 @@ final class KeyboardModel: ObservableObject {
     /// The theme's background is drawn past the keyboard's edges (see EdgeToEdge).
     @Published var edgeToEdge = Prefs.edgeToEdge
     @Published var blendEdges = Prefs.blendEdges
+    @Published var vignette = Prefs.vignette
+    @Published var vignetteStrength = Prefs.vignetteStrength
     /// A short tone warning for the text so far, with a softer version, when tone check is on.
     @Published var toneFlag: ToneResult?
     /// The app being typed into, when iOS still says (not since iOS 26.4).
@@ -290,11 +294,10 @@ final class KeyboardModel: ObservableObject {
     var toolbarHeight: CGFloat { isLandscape ? 30 : 34 }
     /// Taken off under the bottom row (the keys stay the same size; only the gap below them shrinks).
     var bottomTrim: CGFloat { 4 }
-    var rowHeight: CGFloat { isLandscape ? 38 : 47 }
-    var numberRowHeight: CGFloat { isLandscape ? 32 : 35 }
-    /// The space bar row is taller than the others in portrait, so its keys reach further toward the thumbs.
-    /// The rows above give up the height, so the keyboard stays the same size.
-    var bottomRowExtra: CGFloat { isLandscape ? 0 : 9 }
+    var rowHeight: CGFloat { isLandscape ? 38 : 49 }
+    var numberRowHeight: CGFloat { isLandscape ? 32 : 38 }
+    /// Extra height for the space bar row only. Zero: a taller space bar looked taller, which isn't wanted.
+    var bottomRowExtra: CGFloat { 0 }
 
     /// The number row shows unless this app or kind of field is set to slim.
     var showsNumberRow: Bool { size == .full }
