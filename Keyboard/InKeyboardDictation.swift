@@ -4,7 +4,8 @@ import UIKit
 /// Records and transcribes inside the keyboard itself. The mic is recorded through a hidden web view
 /// (`WebMicCapture`), because iOS gives keyboard extensions no microphone of their own.
 ///
-/// Words come from Apple's SFSpeechRecognizer, on-device only (see KeyboardRecognizer). The containing app
+/// Words come from two of Apple's on-device speech models blended with how you type (BlendedRecognizer), or
+/// from Apple's SFSpeechRecognizer alone when the newer model isn't installed (KeyboardRecognizer). The containing app
 /// asks for the microphone and speech recognition first, because a keyboard can't show those prompts.
 /// Each step is written to MicTrace, so if iOS kills the keyboard the app can show where it stopped.
 @MainActor
@@ -20,6 +21,14 @@ final class InKeyboardDictation {
 
     private let capture = WebMicCapture()
     private let words = KeyboardRecognizer()
+    private let blended = BlendedRecognizer()
+    /// True when this take listens with the two blended models, false for the older recognizer alone.
+    private var usingBlend = false
+    /// How likely a lowercase word is after the one before (from the keyboard's corrector), for the blend.
+    var score: ((String, String?) -> Float)? {
+        get { blended.score }
+        set { blended.score = newValue }
+    }
 
     /// The containing app's mic permission, as the app last saw it. The keyboard never asks iOS itself:
     /// iOS raises "Feature not available in extensions of type com.apple.keyboard-service" for some audio
@@ -30,15 +39,38 @@ final class InKeyboardDictation {
         MicTrace.step("checking permissions")
         guard Self.micGranted else { throw Failure.noMicPermission }
         guard let host else { throw Failure.noHostView }
-        MicTrace.step("starting speech recognition")
-        words.onText = { [weak self] text in self?.onLiveText?(text) }
-        try words.start()
+        usingBlend = false
+        if Prefs.blendStarting {
+            // The last blended take never heard a word: the keyboard closed while it started. Step aside.
+            Prefs.blendStarting = false
+            Prefs.blendStoodDown = true
+            KeyboardHealth.appendNow("Blended dictation turned itself off: the keyboard closed while it was starting")
+        }
+        if Prefs.blendSpeechModels, !Prefs.blendStoodDown {
+            MicTrace.step("starting the blended speech models")
+            Prefs.blendStarting = true
+            blended.onText = { [weak self] text in self?.onLiveText?(text) }
+            blended.onFirstWords = { Prefs.blendStarting = false }
+            do {
+                try await blended.start()
+                usingBlend = true
+            } catch {
+                Prefs.blendStarting = false
+                MicTrace.step("blended speech unavailable (\(error)), using Apple's dictation model")
+            }
+        }
+        if !usingBlend {
+            MicTrace.step("starting speech recognition")
+            words.onText = { [weak self] text in self?.onLiveText?(text) }
+            try words.start()
+        }
         MicTrace.step("speech recognition ready")
         let meter = LevelMeter { [weak self] value in
             Task { @MainActor in self?.onLevel?(value) }
         }
+        let blend = usingBlend
         capture.onSamples = { [weak self] buffer in
-            self?.words.append(buffer)
+            if blend { self?.blended.append(buffer) } else { self?.words.append(buffer) }
             meter.process(buffer)
         }
         do {
@@ -46,8 +78,17 @@ final class InKeyboardDictation {
             try await capture.start(in: host)
         } catch {
             capture.onSamples = nil
-            words.cancel()
+            await stopEngines()
             throw error
+        }
+    }
+
+    private func stopEngines() async {
+        if usingBlend {
+            await blended.cancel()
+            Prefs.blendStarting = false
+        } else {
+            words.cancel()
         }
     }
 
@@ -55,13 +96,16 @@ final class InKeyboardDictation {
     func stop() async -> String {
         capture.stop()
         capture.onSamples = nil
-        return await words.finish()
+        guard usingBlend else { return await words.finish() }
+        let text = await blended.finish()
+        Prefs.blendStarting = false
+        return text
     }
 
     func cancel() async {
         capture.stop()
         capture.onSamples = nil
-        words.cancel()
+        await stopEngines()
     }
 }
 

@@ -44,6 +44,11 @@ final class KeyboardRecognizer {
         request.shouldReportPartialResults = true
         request.addsPunctuation = true
         request.taskHint = .dictation
+        // Your names and words, and the language model built from your typing, when the app has made one.
+        request.contextualStrings = PersonalSpeech.listenFor
+        let personal = PersonalSpeech.configuration(for: recognizer.locale)
+        if let personal { request.customizedLanguageModel = personal }
+        let usesPersonal = personal != nil
         self.request = request
         latest = ""
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
@@ -51,6 +56,8 @@ final class KeyboardRecognizer {
             let done = error != nil || (result?.isFinal ?? false)
             Task { @MainActor in
                 guard let self else { return }
+                // Nothing at all with the personal model: stop using it until the app builds a new one.
+                if error != nil, usesPersonal, self.latest.isEmpty, text == nil { PersonalSpeech.failed = true }
                 if let text { self.latest = text; self.onText?(text) }
                 if done, let cont = self.finished { self.finished = nil; cont.resume() }
             }

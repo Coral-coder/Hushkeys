@@ -18,6 +18,8 @@ struct HushkeysApp: App {
                 .task {
                     await setup.prepare()
                     await session.prepareModel()
+                    // Your personal speech model, rebuilt on the phone from your typing about once a day.
+                    await PersonalSpeechBuilder.buildIfDue()
                 }
                 .onOpenURL { url in
                     // hushkeys://start comes from the keyboard's mic button when no session is alive.

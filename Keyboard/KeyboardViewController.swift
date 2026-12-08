@@ -495,6 +495,9 @@ final class KeyboardModel: ObservableObject {
         if !Self.patchedMethods.isEmpty { MicTrace.step("patched: " + Self.patchedMethods.joined(separator: ", ")) }
         beginLive()
         local.onLiveText = { [weak self] text in self?.showLive(text) }
+        local.score = { [weak self] word, previous in
+            self?.corrector.score(word, TypingContext(previous: previous)) ?? 0
+        }
         local.onLevel = { [weak self] value in self?.level = value }
         mic = .listening
         listeningLocally = true

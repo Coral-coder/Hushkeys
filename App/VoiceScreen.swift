@@ -12,6 +12,14 @@ struct VoiceScreen: View {
     @State private var startedAt = Date()
     @State private var working = false
     @State private var problem: String?
+    @State private var blend = Prefs.blendSpeechModels && !Prefs.blendStoodDown
+    @State private var accent = Prefs.accentHint
+    @State private var personal = Prefs.personalSpeechModel
+    @State private var newerInstalled = false
+    @State private var installing = false
+    @State private var building = false
+    @State private var modelLine = PersonalSpeech.summary
+    @State private var speechProblem: String?
 
     /// Read one at a time. Varied sounds give a steadier voiceprint than one phrase repeated.
     private let lines = [
@@ -22,6 +30,53 @@ struct VoiceScreen: View {
 
     var body: some View {
         List {
+            Section {
+                Toggle("Blend two speech models", isOn: $blend)
+                    .onChange(of: blend) { _, on in
+                        Prefs.blendSpeechModels = on
+                        if on { Prefs.blendStoodDown = false; Prefs.blendStarting = false }
+                    }
+                if Prefs.blendStoodDown {
+                    Text("This turned itself off because the keyboard closed while starting it. Turn it on to try again.")
+                        .font(.footnote).foregroundStyle(.orange)
+                }
+                if NewerSpeechModel.isSupported {
+                    if newerInstalled {
+                        LabeledContent("Apple's newer model", value: "Installed")
+                    } else {
+                        Button(installing ? "Getting Apple's newer model…" : "Get Apple's newer speech model") {
+                            Task { await installNewer() }
+                        }
+                        .disabled(installing)
+                    }
+                } else {
+                    LabeledContent("Apple's newer model", value: "Not on this iPhone")
+                }
+                Toggle("Tune for my accent", isOn: $accent)
+                    .onChange(of: accent) { _, on in Prefs.accentHint = on }
+                Toggle("Learn from what I type", isOn: $personal)
+                    .onChange(of: personal) { _, on in
+                        Prefs.personalSpeechModel = on
+                        if on { Task { await rebuild() } }
+                    }
+                if personal {
+                    LabeledContent("Your speech model", value: modelLine)
+                    Button(building ? "Building…" : "Rebuild now") { Task { await rebuild() } }
+                        .disabled(building)
+                }
+                if let speechProblem {
+                    Text(speechProblem).foregroundStyle(.red)
+                }
+            } header: {
+                Text("How the keyboard hears you")
+            } footer: {
+                Text("The keyboard mic listens with two of Apple's speech models at once: the newer one Notes uses, "
+                     + "and the dictation model, which takes your own words, a model built from how you type, and a "
+                     + "hint to expect an accent. Where they disagree, the version that reads more like your writing wins. "
+                     + "Everything runs on this iPhone. Getting the newer model is a one-time download from Apple; "
+                     + "your speech and typing never leave the phone.")
+            }
+
             Section {
                 Toggle("Only type my voice", isOn: $onlyMine)
                     .disabled(!enrolled)
@@ -83,9 +138,37 @@ struct VoiceScreen: View {
             }
         }
         .navigationTitle("Your voice")
-        .task { enrolled = await VoiceFilter.shared.isEnrolled }
+        .task {
+            enrolled = await VoiceFilter.shared.isEnrolled
+            newerInstalled = await NewerSpeechModel.isInstalled()
+        }
         .onDisappear {
             if recording { _ = session.stopVoiceClip(); recording = false }
+        }
+    }
+
+    private func installNewer() async {
+        installing = true
+        speechProblem = nil
+        defer { installing = false }
+        do {
+            try await NewerSpeechModel.install()
+            newerInstalled = await NewerSpeechModel.isInstalled()
+            if !newerInstalled { speechProblem = "Apple's model didn't finish installing. Try again on Wi-Fi." }
+        } catch {
+            speechProblem = error.localizedDescription
+        }
+    }
+
+    private func rebuild() async {
+        building = true
+        speechProblem = nil
+        defer { building = false }
+        do {
+            try await PersonalSpeechBuilder.build()
+            modelLine = PersonalSpeech.summary
+        } catch {
+            speechProblem = error.localizedDescription
         }
     }
 
