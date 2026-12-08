@@ -430,7 +430,15 @@ final class KeyGridView: UIView {
     private static func same(_ a: UIColor?, _ b: UIColor?) -> Bool {
         switch (a, b) {
         case (nil, nil): return true
-        case let (a?, b?): return a.isEqual(b)
+        case let (a?, b?):
+            // Compared by value: two colours made the same way aren't always isEqual (colour spaces), and a
+            // false "changed" re-sets the glass, which makes it fade out and back in.
+            if a.isEqual(b) { return true }
+            var x: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            var y: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            guard a.getRed(&x.0, green: &x.1, blue: &x.2, alpha: &x.3),
+                  b.getRed(&y.0, green: &y.1, blue: &y.2, alpha: &y.3) else { return false }
+            return abs(x.0 - y.0) < 0.004 && abs(x.1 - y.1) < 0.004 && abs(x.2 - y.2) < 0.004 && abs(x.3 - y.3) < 0.004
         default: return false
         }
     }
