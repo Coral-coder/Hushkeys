@@ -1,11 +1,11 @@
 import SwiftUI
 
 /// Falling green characters for the Matrix theme, drawn in one Canvas at 12 frames a second.
-/// It keeps falling while you type, in Low Power Mode and with Reduce Motion on; the app's theme animation
-/// switch turns it off.
+/// It keeps falling in Low Power Mode and with Reduce Motion on, and while you type unless you choose to pause
+/// it then; the app's theme animation switch turns it off.
 struct DigitalRain: View {
     var color: Color
-    /// Holds the rain on its current frame (only when iOS warns the keyboard it's short of memory).
+    /// Holds the rain on its current frame (while typing if you turned that on, or when iOS is short of memory).
     var paused = false
 
     private static let glyphs: [String] =

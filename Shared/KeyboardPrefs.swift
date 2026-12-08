@@ -26,6 +26,12 @@ extension Prefs {
     // MARK: Overlays on the keys
 
     /// Each key tinted by how often you press it, live as you type, in the theme's colours.
+    /// Matrix rain holds still while you type and starts again a moment after. Off unless you turn it on.
+    static var rainPausesWhileTyping: Bool {
+        get { defaults.object(forKey: "rainPausesWhileTyping") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "rainPausesWhileTyping") }
+    }
+
     static var heatOverlay: Bool {
         get { defaults.object(forKey: "heatOverlay") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "heatOverlay") }

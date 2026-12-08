@@ -12,6 +12,7 @@ struct ThemeScreen: View {
     @State private var hasPhoto = FileManager.default.fileExists(atPath: Prefs.themePhotoURL.path)
     @State private var photoError: String?
     @State private var animate = Prefs.themeAnimation
+    @State private var rainPauses = Prefs.rainPausesWhileTyping
     @State private var glass = Prefs.glassKeys
     @State private var vfdBase = Prefs.vfdBase
     // Your own background picture, over any theme.
@@ -100,8 +101,11 @@ struct ThemeScreen: View {
                 Section {
                     Toggle("Digital rain", isOn: $animate)
                         .onChange(of: animate) { _, on in Prefs.themeAnimation = on }
+                    Toggle("Pause rain while typing", isOn: $rainPauses)
+                        .onChange(of: rainPauses) { _, on in Prefs.rainPausesWhileTyping = on }
+                        .disabled(!animate)
                 } footer: {
-                    Text("Green characters fall behind the keys. It pauses in Low Power Mode and with Reduce Motion on.")
+                    Text("Green characters fall behind the keys, also in Low Power Mode and with Reduce Motion on. Pause while typing holds the rain still as you type and starts it again a second after you stop, which is lighter on the glass keys.")
                 }
             }
 

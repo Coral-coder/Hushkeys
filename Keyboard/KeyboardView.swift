@@ -46,7 +46,7 @@ struct KeyboardView: View {
                         // Matrix rain sits above the dimmed colour at its own strength. Halved with the
                         // background (as before build 28) it was a fifth as bright and lost under the glass keys.
                         if Theme.rain {
-                            DigitalRain(color: Color(uiColor: Theme.label), paused: model.lowMemory)
+                            DigitalRain(color: Color(uiColor: Theme.label), paused: model.rainHeld || model.lowMemory)
                                 .opacity(0.6)
                         }
                     }

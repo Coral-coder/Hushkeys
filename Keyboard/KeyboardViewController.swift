@@ -230,6 +230,10 @@ final class KeyboardModel: ObservableObject {
 
     // Build 25 switches, read when the keyboard comes up (see KeyboardPrefs.swift).
     @Published var heatOverlay = Prefs.heatOverlay
+    /// Matrix rain holding still while you type, when you've turned that on in the app.
+    @Published var rainHeld = false
+    var rainPauses = Prefs.rainPausesWhileTyping
+    var rainHoldTask: Task<Void, Never>?
     /// iOS warned the keyboard it's short of memory: the rain stops until the keyboard opens again.
     @Published var lowMemory = false
     var lastHealthNote: CFTimeInterval = 0
@@ -362,10 +366,20 @@ final class KeyboardModel: ObservableObject {
             lastHealthNote = now
             KeyboardHealth.note("typing (\(what)), \(healthDetail)")
         }
+        guard rainPauses, Theme.rain else { return }
+        if !rainHeld { rainHeld = true }
+        rainHoldTask?.cancel()
+        rainHoldTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1200))
+            guard !Task.isCancelled else { return }
+            self?.rainHeld = false
+        }
     }
 
     func keyboardWillAppear() {
         lowMemory = false
+        rainHeld = false
+        rainPauses = Prefs.rainPausesWhileTyping
         KeyboardHealth.opened(healthDetail)
         Bridge.post(.keyboardShown)
         feedback.reload()
@@ -407,6 +421,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     func keyboardWillDisappear() {
+        rainHoldTask?.cancel()
         KeyboardHealth.closed()
         Prefs.micWasOn = mic == .listening || mic == .waitingForApp
         // Tell the app to turn the mic off, unless the keyboard is going away because it just opened the app.
