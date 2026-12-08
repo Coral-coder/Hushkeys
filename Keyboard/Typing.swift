@@ -13,6 +13,7 @@ extension KeyboardModel: KeyGridHost {
             numberRowHeight: numberRowHeight,
             rowHeight: rowHeight,
             bottomTrim: bottomTrim,
+            bottomRowExtra: bottomRowExtra,
             split: isLandscape && splitLandscape && !isNumeric && oneHanded == .off,
             heatOverlay: heatOverlay || Theme.thermal,
             aimOverlay: aimOverlay,

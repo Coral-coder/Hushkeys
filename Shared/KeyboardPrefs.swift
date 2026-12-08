@@ -104,6 +104,12 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "edgeToEdge") }
     }
 
+    /// Fade the theme into the dark strips iOS draws above and below the keyboard, so there's no hard edge.
+    static var blendEdges: Bool {
+        get { defaults.object(forKey: "blendEdges") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "blendEdges") }
+    }
+
     /// What the keyboard found the last time it tried, for the app to show.
     static var edgeLog: [String] {
         get { defaults.stringArray(forKey: "edgeLog") ?? [] }

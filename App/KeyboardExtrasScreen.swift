@@ -14,6 +14,7 @@ struct KeyboardExtrasScreen: View {
     @State private var slimCount = Prefs.keyboardSizes.count
     @State private var edge = Prefs.edgeToEdge
     @State private var edgeLog = Prefs.edgeLog
+    @State private var blend = Prefs.blendEdges
 
     var body: some View {
         Form {
@@ -48,6 +49,8 @@ struct KeyboardExtrasScreen: View {
             Section {
                 Toggle("Draw over the top and bottom strips", isOn: $edge)
                     .onChange(of: edge) { _, on in Prefs.edgeToEdge = on }
+                Toggle("Fade into the strips (dark mode)", isOn: $blend)
+                    .onChange(of: blend) { _, on in Prefs.blendEdges = on }
                 if edgeLog.isEmpty {
                     Text("Open the keyboard once, then come back here to see what it found.")
                         .font(.footnote)

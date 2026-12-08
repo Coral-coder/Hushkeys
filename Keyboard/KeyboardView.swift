@@ -2,6 +2,11 @@ import SwiftUI
 
 struct KeyboardView: View {
     @ObservedObject var model: KeyboardModel
+    @Environment(\.colorScheme) private var scheme
+
+    /// The colour iOS paints its strips above and below a keyboard in dark mode, measured from a screenshot
+    /// on iOS 26. Only used in dark mode; the light mode colour hasn't been measured.
+    private static let stripDark = Color(red: 32 / 255, green: 32 / 255, blue: 32 / 255)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,6 +36,17 @@ struct KeyboardView: View {
                     .padding(.top, model.edgeToEdge ? -60 : 0)
                     .padding(.bottom, model.edgeToEdge ? -140 : 0)
                     .ignoresSafeArea()
+            }
+            // iOS won't let a keyboard draw over its strips, so fade the theme into them instead: no hard edge.
+            if model.blendEdges && scheme == .dark && Theme.hasBackground {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [Self.stripDark, Self.stripDark.opacity(0)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 12)
+                    Spacer(minLength: 0)
+                    LinearGradient(colors: [Self.stripDark.opacity(0), Self.stripDark], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 14)
+                }
+                .allowsHitTesting(false)
             }
         }
         .id(model.themeVersion)

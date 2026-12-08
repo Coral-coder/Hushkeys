@@ -39,6 +39,8 @@ final class KeyGridView: UIView {
         var rowHeight: CGFloat = 52
         /// Taken off the bottom row's height: less empty space under the keys, same key size.
         var bottomTrim: CGFloat = 0
+        /// Added to the bottom row only: a taller space bar row that reaches lower, under the thumbs.
+        var bottomRowExtra: CGFloat = 0
         /// Landscape split: the keys part in the middle, half under each thumb.
         var split = false
         /// Live overlays on the keys: how often each key is pressed, and where you really hit each letter.
@@ -97,6 +99,7 @@ final class KeyGridView: UIView {
         var numberRowHeight: CGFloat
         var rowHeight: CGFloat
         var bottomTrim: CGFloat
+        var bottomRowExtra: CGFloat
         var split: Bool
     }
     private var laidOut: LayoutKey?
@@ -291,7 +294,8 @@ final class KeyGridView: UIView {
         trail.frame = bounds
         let layoutKey = LayoutKey(size: bounds.size, rows: config.rows,
                                   numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
-                                  bottomTrim: config.bottomTrim, split: config.split)
+                                  bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
+                                  split: config.split)
         guard layoutKey != laidOut else { return }
         laidOut = layoutKey
         let side: CGFloat = 3
@@ -306,7 +310,8 @@ final class KeyGridView: UIView {
         var index = 0
         for (r, row) in config.rows.enumerated() {
             let isLast = r == config.rows.count - 1
-            let height = (row.isNumberRow ? config.numberRowHeight : config.rowHeight) - (isLast ? config.bottomTrim : 0)
+            let height = (row.isNumberRow ? config.numberRowHeight : config.rowHeight)
+                + (isLast ? config.bottomRowExtra - config.bottomTrim : 0)
             let vgap: CGFloat = row.isNumberRow ? 7 : 10
             var x = side + row.indent * unit
             let count = row.keys.count
@@ -402,7 +407,8 @@ final class KeyGridView: UIView {
     }
 
     var preferredHeight: CGFloat {
-        config.rows.reduce(0) { $0 + ($1.isNumberRow ? config.numberRowHeight : config.rowHeight) } - config.bottomTrim
+        config.rows.reduce(0) { $0 + ($1.isNumberRow ? config.numberRowHeight : config.rowHeight) }
+            + config.bottomRowExtra - config.bottomTrim
     }
 
     private func keyIndex(at point: CGPoint) -> Int? {

@@ -72,15 +72,16 @@ enum Layouts {
     }
 
     private static func bottomRow(layer: KeyLayer, keyboardType: UIKeyboardType, showsGlobe: Bool) -> RowSpec {
-        var keys = [KeySpec(kind: .layer(layer == .letters ? .symbols : .letters), width: 1.5)]
+        // A wide space bar: the keys beside it give up width, so a thumb that lands a little off still hits it.
+        var keys = [KeySpec(kind: .layer(layer == .letters ? .symbols : .letters), width: 1.3)]
         if showsGlobe { keys.append(KeySpec(kind: .globe, width: 1.2)) }
         switch keyboardType {
-        case .emailAddress: keys.append(KeySpec(kind: .text("@")))
-        case .URL, .webSearch: keys.append(KeySpec(kind: .text("/")))
-        case .twitter: keys.append(KeySpec(kind: .text("@")))
-        default: keys.append(KeySpec(kind: .text(",")))
+        case .emailAddress: keys.append(KeySpec(kind: .text("@"), width: 0.85))
+        case .URL, .webSearch: keys.append(KeySpec(kind: .text("/"), width: 0.85))
+        case .twitter: keys.append(KeySpec(kind: .text("@"), width: 0.85))
+        default: keys.append(KeySpec(kind: .text(","), width: 0.85))
         }
-        let after = [KeySpec(kind: .text(".")), KeySpec(kind: .ret, width: 2.2)]
+        let after = [KeySpec(kind: .text("."), width: 0.85), KeySpec(kind: .ret, width: 2.0)]
         let used = (keys + after).reduce(0) { $0 + $1.width }
         keys.append(KeySpec(kind: .space, width: max(2, 10 - used)))
         return RowSpec(keys: keys + after)
