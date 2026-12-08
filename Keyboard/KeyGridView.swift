@@ -142,6 +142,7 @@ final class KeyGridView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil { stopHeatLink(); liveHeat.removeAll() }
         guard window != nil, Theme.vfd else { return }
         // The screen's scale is known now, so the dot grid can be drawn at the right size.
         refreshColors()
@@ -162,55 +163,99 @@ final class KeyGridView: UIView {
 
     // MARK: Live overlays
 
-    /// Key presses per key, read when the keyboard comes up and counted here as you type, so the heat map
-    /// follows you live without reading the file again.
-    private var heatCounts: [String: Int] = [:]
-    private var heatMax = 1
-
-    private static func heatName(_ kind: KeyKind) -> String? {
-        switch kind {
-        case .letter(let l): return l.lowercased()
-        case .text(let t): return t.lowercased()
-        case .space: return "space"
-        case .ret: return "return"
-        case .delete: return "delete"
-        default: return nil
-        }
-    }
+    /// Live heat: each touch warms the key you hit (and a little of the keys around it), and the warmth fades
+    /// away over a few seconds. Kept per key position, only for keys that are warm, and repainted by a display
+    /// link that runs only while something is still warm, so an idle keyboard does no work.
+    private var liveHeat: [Int: CGFloat] = [:]
+    private var heatLink: CADisplayLink?
+    private var lastHeatTick: CFTimeInterval = 0
+    /// Seconds for the heat to fall to about a third.
+    private static let heatFade: Double = 2.2
 
     private func refreshOverlays(reload: Bool) {
         let heatOn = config.heatOverlay && !Theme.vfd
         let aimOn = config.aimOverlay && !Theme.vfd
-        if reload, heatOn || aimOn {
-            heatCounts = TouchCalibration.shared.tapCounts()
-        }
-        heatMax = max(1, keys.compactMap { Self.heatName($0.spec.kind).flatMap { heatCounts[$0] } }.max() ?? 1)
+        if !heatOn { liveHeat.removeAll(); stopHeatLink() }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for key in keys {
-            paintHeat(key, on: heatOn)
+        for (i, key) in keys.enumerated() {
+            paintHeat(i, on: heatOn)
             placeAim(key, on: aimOn)
         }
         CATransaction.commit()
     }
 
-    private func paintHeat(_ key: Placed, on: Bool) {
-        guard on, let name = Self.heatName(key.spec.kind) else { key.view.setHeat(nil); return }
-        let count = heatCounts[name] ?? 0
-        guard count > 0 else { key.view.setHeat(nil); return }
-        // Square root so the middle keys don't all look cold next to e and space.
-        let t = CGFloat(sqrt(Double(count) / Double(heatMax)))
-        key.view.setHeat(heatColor(t))
+    private func paintHeat(_ i: Int, on: Bool) {
+        guard keys.indices.contains(i) else { return }
+        guard on, let t = liveHeat[i], t > 0.02 else { keys[i].view.setHeat(nil); return }
+        keys[i].view.setHeat(heatColor(min(t, 1)))
     }
 
     private func heatColor(_ t: CGFloat) -> UIColor {
-        if config.thermalColors { return HeatColors.ironbow(t).withAlphaComponent(0.25 + 0.6 * t) }
+        if config.thermalColors { return HeatColors.ironbow(t).withAlphaComponent(0.2 + 0.7 * t) }
         // From the theme: its trail colour when cool, its highlight colour, then its alarm red when hot.
         let cool = Theme.swipeTrail.resolvedColor(with: traitCollection).withAlphaComponent(1)
         let warm = Theme.action.resolvedColor(with: traitCollection)
         let hot = Theme.listening.resolvedColor(with: traitCollection)
         let color = t < 0.5 ? HeatColors.mix(cool, warm, t * 2) : HeatColors.mix(warm, hot, (t - 0.5) * 2)
-        return color.withAlphaComponent(0.12 + 0.5 * t)
+        return color.withAlphaComponent(0.15 + 0.6 * t)
+    }
+
+    /// A touch on key `k`: warm it at once, warm its neighbours a little, and start the fade.
+    private func countHeat(_ k: Int) {
+        guard config.heatOverlay, !Theme.vfd, keys.indices.contains(k) else { return }
+        let centre = CGPoint(x: keys[k].visual.midX, y: keys[k].visual.midY)
+        let reach = max(unit, 1) * 1.6
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for i in keys.indices {
+            let add: CGFloat
+            if i == k {
+                add = 0.55
+            } else {
+                let d = hypot(keys[i].visual.midX - centre.x, keys[i].visual.midY - centre.y)
+                guard d < reach else { continue }
+                add = 0.18 * (1 - d / reach)
+            }
+            liveHeat[i] = min(1.4, (liveHeat[i] ?? 0) + add)
+            paintHeat(i, on: true)
+        }
+        CATransaction.commit()
+        startHeatLink()
+    }
+
+    private func startHeatLink() {
+        guard heatLink == nil, window != nil else { return }
+        let link = CADisplayLink(target: HeatTicker(self), selector: #selector(HeatTicker.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 30)
+        lastHeatTick = CACurrentMediaTime()
+        link.add(to: .main, forMode: .common)
+        heatLink = link
+    }
+
+    private func stopHeatLink() {
+        heatLink?.invalidate()
+        heatLink = nil
+    }
+
+    fileprivate func heatTick(_ now: CFTimeInterval) {
+        let dt = max(0, min(now - lastHeatTick, 0.25))
+        lastHeatTick = now
+        let keep = CGFloat(exp(-dt / Self.heatFade))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, t) in liveHeat {
+            let next = t * keep
+            if next < 0.02 {
+                liveHeat[i] = nil
+                if keys.indices.contains(i) { keys[i].view.setHeat(nil) }
+            } else {
+                liveHeat[i] = next
+                paintHeat(i, on: true)
+            }
+        }
+        CATransaction.commit()
+        if liveHeat.isEmpty { stopHeatLink() }
     }
 
     private func placeAim(_ key: Placed, on: Bool) {
@@ -220,22 +265,6 @@ final class KeyGridView: UIView {
         let point = CGPoint(x: key.visual.width / 2 + CGFloat(aim.dx) * unit,
                             y: key.visual.height / 2 + CGFloat(aim.dy) * max(config.rowHeight, 1))
         key.view.setAim(point, color: Theme.label.resolvedColor(with: traitCollection))
-    }
-
-    /// One more press of key `k`: the heat map updates right away (only that key, unless it's the new hottest).
-    private func countHeat(_ k: Int) {
-        guard config.heatOverlay, !Theme.vfd, let name = Self.heatName(keys[k].spec.kind) else { return }
-        let count = (heatCounts[name] ?? 0) + 1
-        heatCounts[name] = count
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        if count > heatMax {
-            heatMax = count
-            for key in keys { paintHeat(key, on: true) }
-        } else {
-            paintHeat(keys[k], on: true)
-        }
-        CATransaction.commit()
     }
 
     /// After a word, calibration may have learned: move the aim dots (40 layer moves, no layout).
@@ -510,13 +539,13 @@ final class KeyGridView: UIView {
             let kind = keys[k].spec.kind
             host?.keyDown(kind)
             keys[k].view.setPressed(true)
+            countHeat(k)
             switch kind {
             case .globe:
                 state.mode = .globe
                 host?.globe(from: self, with: event)
             case .delete:
                 state.mode = .delete
-                countHeat(k)
                 host?.deleteBackward(word: false)
                 startRepeating(state)
             case .shift:
@@ -653,7 +682,6 @@ final class KeyGridView: UIView {
         state.committed = true
         guard let k = state.key else { return }
         keys[k].view.setPressed(false)
-        countHeat(k)
         popup.isHidden = true
         state.hold?.cancel()
         switch keys[k].spec.kind {
@@ -1101,4 +1129,14 @@ final class AlternatesView: UIView {
     }
 
     func refreshShadow() { layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor }
+}
+
+/// Holds the key grid weakly for the heat display link, which would otherwise keep it alive.
+private final class HeatTicker: NSObject {
+    weak var grid: KeyGridView?
+    init(_ grid: KeyGridView) { self.grid = grid }
+    @MainActor @objc func tick(_ link: CADisplayLink) {
+        guard let grid else { link.invalidate(); return }
+        grid.heatTick(link.timestamp)
+    }
 }

@@ -33,3 +33,10 @@ transgender and rainbow flags. Nothing is downloaded by the keyboard or the app.
 
 Stickers and GIFs you add in the app (Stickers and GIFs screen) are your own pictures, kept in the App
 Group's `stickers` folder on the phone. Nothing is bundled and nothing is sent anywhere.
+
+## Where emoji.txt came from (Dec 8 2026)
+
+unicode.org couldn't be reached from the build machine, so `Keyboard/Resources/emoji.txt` was made from the
+npm package `unicode-emoji-json` 0.9.0 (MIT licence, `Keyboard/Resources/emoji-LICENSE.txt`), which is built
+from Unicode's emoji data. Same format and groups as above. Skin tones are made by putting the tone after
+the first character; multi-person emoji (holding hands, couples, kiss) get no tone choices yet.

@@ -40,9 +40,16 @@ struct KeyboardView: View {
                     }
                     // With glass keys the theme's colour is see-through, so it blends with the glass iOS draws
                     // around the keyboard (the strip on top and the globe area below are Apple's, not ours).
-                    ThemeBackground()
-                        .opacity(Theme.glass && Theme.photo == nil ? 0.5 : 1)
-                        .mask {
+                    ZStack {
+                        ThemeBackground()
+                            .opacity(Theme.glass && Theme.photo == nil ? 0.5 : 1)
+                        // Matrix rain sits above the dimmed colour at its own strength. Halved with the
+                        // background (as before build 28) it was a fifth as bright and lost under the glass keys.
+                        if Theme.rain {
+                            DigitalRain(color: Color(uiColor: Theme.label)).opacity(0.6)
+                        }
+                    }
+                    .mask {
                             EdgeMask(fade: model.blendEdges,
                                      vignette: model.vignette ? model.vignetteStrength : nil)
                         }

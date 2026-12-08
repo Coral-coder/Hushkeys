@@ -46,21 +46,26 @@ enum Layouts {
                      language: KeyboardLanguage = KeyboardLanguages.english, languageKey: Bool = false) -> [RowSpec] {
         if layer == .numberPad { return numberPad(keyboardType: keyboardType, showsGlobe: showsGlobe) }
 
-        // Slim drops the number row from the letters; the symbol pages keep it, since that's where the digits are.
-        var rows = numberRow || layer != .letters
-            ? [RowSpec(keys: "1234567890".map { KeySpec(kind: .text(String($0))) }, isNumberRow: true)] : []
+        // The number row shows above the letters unless slim. The symbol pages always have the digits, but in
+        // slim they take the place of a symbol row (like Apple's own), so every page is the same height and the
+        // bottom row is never pushed off.
+        let digits = RowSpec(keys: "1234567890".map { KeySpec(kind: .text(String($0))) }, isNumberRow: numberRow)
+        var rows = numberRow ? [digits] : []
         switch layer {
         case .letters:
             rows.append(contentsOf: letterRows(language))
         case .symbols:
+            if !numberRow { rows.append(digits) }
             rows.append(RowSpec(keys: texts(["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""])))
-            rows.append(RowSpec(keys: texts(["[", "]", "{", "}", "#", "%", "^", "*", "+", "="])))
+            if numberRow { rows.append(RowSpec(keys: texts(["[", "]", "{", "}", "#", "%", "^", "*", "+", "="]))) }
             rows.append(RowSpec(keys: [KeySpec(kind: .layer(.moreSymbols), width: 1.5)]
                                 + texts([".", ",", "?", "!", "'"], width: 1.4)
                                 + [KeySpec(kind: .delete, width: 1.5)]))
         case .moreSymbols:
+            // Slim: the brackets row moves here; the row of § ° … ¿ ¡ « » “ ” goes to long-press on & 0 . ? ! and ".
+            if !numberRow { rows.append(RowSpec(keys: texts(["[", "]", "{", "}", "#", "%", "^", "*", "+", "="]))) }
             rows.append(RowSpec(keys: texts(["_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"])))
-            rows.append(RowSpec(keys: texts(["`", "§", "°", "…", "¿", "¡", "«", "»", "“", "”"])))
+            if numberRow { rows.append(RowSpec(keys: texts(["`", "§", "°", "…", "¿", "¡", "«", "»", "“", "”"]))) }
             rows.append(RowSpec(keys: [KeySpec(kind: .layer(.symbols), width: 1.5)]
                                 + texts([".", ",", "?", "!", "'"], width: 1.4)
                                 + [KeySpec(kind: .delete, width: 1.5)]))

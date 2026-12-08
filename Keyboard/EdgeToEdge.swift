@@ -17,6 +17,7 @@ enum EdgeToEdge {
         var log: [String] = ["\(Date().formatted(date: .abbreviated, time: .standard)), iOS \(UIDevice.current.systemVersion)"]
         guard Prefs.edgeToEdge else {
             log.append("experiment switched off")
+            log.append(contentsOf: chinReport(controller: controller))
             Prefs.edgeLog = log
             return
         }
@@ -46,9 +47,52 @@ enum EdgeToEdge {
         }) {
             log.append("bleed stopped: \(exception.name.rawValue) \(exception.reason ?? "")")
         }
+        log.append(contentsOf: chinReport(controller: controller))
         log.append(contentsOf: DockTheming.apply(to: controller, background: themeColor))
         // 4. Off switch: look for any method that tells iOS to drop the strip under the keys, and try it.
         log.append(contentsOf: DockProbe.run(controller: controller))
         Prefs.edgeLog = log
+    }
+
+    /// The strip under the keys ("chin"): how tall it is, what iOS says should be in it, and what views of ours
+    /// sit there. Read only; nothing is changed.
+    private static func chinReport(controller: UIInputViewController) -> [String] {
+        var lines: [String] = []
+        if let exception = HKCatchException({
+            let modes = UITextInputMode.activeInputModes
+            let names = modes.compactMap { $0.primaryLanguage }.joined(separator: ", ")
+            lines.append("chin: \(modes.count) keyboard(s) on [\(names)]; iOS asks for a globe key: \(controller.needsInputModeSwitchKey ? "yes" : "no"); dictation mic in strip: \(controller.hasDictationKey ? "yes" : "no")")
+            guard let window = controller.view.window else {
+                lines.append("chin: no window yet")
+                return
+            }
+            let ours = controller.view.convert(controller.view.bounds, to: window)
+            let safe = window.safeAreaInsets.bottom
+            if let screen = window.windowScene?.screen {
+                let onScreen = window.convert(ours, to: screen.coordinateSpace)
+                let below = screen.bounds.height - onScreen.maxY
+                lines.append("chin: \(Int(below.rounded())) pt from the keys to the screen bottom (home bar area \(Int(safe)) pt, so about \(Int(max(below - safe, 0).rounded())) pt of strip)")
+            }
+            lines.append("chin: our view's bottom inset \(Int(controller.view.safeAreaInsets.bottom)) pt, input view height \(Int(controller.inputView?.bounds.height ?? 0)) pt")
+            // Anything in our own window that lies below the keys.
+            var found: [String] = []
+            func scan(_ view: UIView, depth: Int) {
+                guard depth < 8, found.count < 12 else { return }
+                for sub in view.subviews where !sub.isHidden && sub.alpha > 0.01 {
+                    let f = sub.convert(sub.bounds, to: window)
+                    if f.minY >= ours.maxY - 1, f.height > 0 {
+                        found.append("\(type(of: sub)) \(Int(f.width))x\(Int(f.height)) at y \(Int(f.minY))")
+                    }
+                    scan(sub, depth: depth + 1)
+                }
+            }
+            scan(window, depth: 0)
+            lines.append(found.isEmpty
+                         ? "chin: nothing of ours below the keys; the strip is drawn outside our window"
+                         : "chin contents: " + found.joined(separator: "; "))
+        }) {
+            lines.append("chin report stopped: \(exception.name.rawValue) \(exception.reason ?? "")")
+        }
+        return lines
     }
 }
