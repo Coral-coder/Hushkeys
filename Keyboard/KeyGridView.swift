@@ -23,7 +23,7 @@ protocol KeyGridHost: AnyObject {
     func swiped(_ path: [CGPoint], decoder: SwipeDecoder)
     /// The language key: a tap moves to the next language you turned on, a hold picks one from the list.
     func nextLanguage()
-    /// A finger went down on a key (for the rain pause and the health notes).
+    /// A finger went down on a key (for the health notes).
     func keyTouched(_ what: String)
     func pickLanguage(at index: Int)
 }
