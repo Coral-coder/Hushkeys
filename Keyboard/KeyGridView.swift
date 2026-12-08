@@ -21,6 +21,9 @@ protocol KeyGridHost: AnyObject {
     func moveCursor(by offset: Int)
     func cursorStep()
     func swiped(_ path: [CGPoint], decoder: SwipeDecoder)
+    /// The language key: a tap moves to the next language you turned on, a hold picks one from the list.
+    func nextLanguage()
+    func pickLanguage(at index: Int)
 }
 
 /// The keys. Drawn and handled in UIKit so several fingers at once work like Apple's keyboard
@@ -52,6 +55,13 @@ final class KeyGridView: UIView {
         var overlayStamp = 0
         /// Bumped when the theme changes, so the keys repaint.
         var themeVersion = 0
+        /// The typing language: what shift types and the long-press choices.
+        var language: KeyboardLanguage = KeyboardLanguages.english
+        /// The language key's label, and the labels its long press offers (the languages you turned on).
+        var languageLabel = ""
+        var languageChoices: [String] = []
+        /// Shown on the space bar in place of "space" for a moment after a language switch.
+        var spaceLabel: String?
     }
 
     private(set) var config = Config()
@@ -518,8 +528,12 @@ final class KeyGridView: UIView {
                 scheduleHold(state, after: 0.45) { [weak self] in self?.enterCursorMode(state) }
             case .letter, .text:
                 showPopup(for: k)
-                if !Layouts.alternates(for: kind, shifted: config.shift != .off).isEmpty {
+                if !Layouts.alternates(for: kind, shifted: config.shift != .off, language: config.language).isEmpty {
                     scheduleHold(state, after: 0.38) { [weak self] in self?.showAlternates(state) }
+                }
+            case .language:
+                if config.languageChoices.count > 1 {
+                    scheduleHold(state, after: 0.45) { [weak self] in self?.showAlternates(state) }
                 }
             case .ret, .layer:
                 break
@@ -551,7 +565,8 @@ final class KeyGridView: UIView {
                     keys[now].view.setPressed(true)
                     showPopup(for: now)
                     state.hold?.cancel()
-                    if !Layouts.alternates(for: keys[now].spec.kind, shifted: config.shift != .off).isEmpty {
+                    if !Layouts.alternates(for: keys[now].spec.kind, shifted: config.shift != .off,
+                                           language: config.language).isEmpty {
                         scheduleHold(state, after: 0.38) { [weak self] in self?.showAlternates(state) }
                     }
                 }
@@ -590,7 +605,11 @@ final class KeyGridView: UIView {
                 trail.end()
                 host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit))
             case .alternates:
-                if let choice = alternates.selected { host?.typeText(choice) }
+                if let k = state.key, keys.indices.contains(k), keys[k].spec.kind == .language {
+                    if let index = alternates.selectedIndex { host?.pickLanguage(at: index) }
+                } else if let choice = alternates.selected {
+                    host?.typeText(choice)
+                }
                 alternates.isHidden = true
             case .globe:
                 host?.globe(from: self, with: event)
@@ -645,6 +664,7 @@ final class KeyGridView: UIView {
         case .space: host?.typeSpace(); refreshAim()
         case .ret: host?.typeReturn(); refreshAim()
         case .layer(let layer): host?.switchLayer(layer)
+        case .language: host?.nextLanguage()
         default: break
         }
     }
@@ -713,13 +733,17 @@ final class KeyGridView: UIView {
 
     private func showAlternates(_ state: TouchState) {
         guard state.mode == .tap, let k = state.key else { return }
-        let options = Layouts.alternates(for: keys[k].spec.kind, shifted: config.shift != .off)
+        let isLanguage = keys[k].spec.kind == .language
+        let options = isLanguage ? config.languageChoices
+            : Layouts.alternates(for: keys[k].spec.kind, shifted: config.shift != .off, language: config.language)
         guard !options.isEmpty else { return }
         state.mode = .alternates
         popup.isHidden = true
         host?.cursorStep()
         let key = keys[k].visual
-        let cell = max(key.width, 30)
+        var cell = max(key.width, 30)
+        // The language list fits across the keyboard however many languages are on.
+        if isLanguage { cell = max(24, min(max(key.width, 44), (bounds.width - 4) / CGFloat(options.count))) }
         let width = cell * CGFloat(options.count)
         var x = key.midX - cell / 2
         if x + width > bounds.width - 2 { x = max(2, bounds.width - 2 - width) }
@@ -809,7 +833,7 @@ final class KeyView: UIView {
         }
         switch kind {
         case .letter(let l):
-            title = config.shift == .off ? l : l.uppercased()
+            title = config.shift == .off ? l : config.language.shifted(l)
             label.text = title
             label.font = letterFont
         case .text(let t):
@@ -825,9 +849,14 @@ final class KeyView: UIView {
         case .globe:
             show(symbolNamed: "globe")
         case .space:
-            title = "space"
-            label.text = "space"
+            title = config.spaceLabel ?? "space"
+            label.text = title
             label.font = smallFont
+        case .language:
+            title = config.languageLabel
+            label.text = title
+            label.font = smallFont
+            accessibilityLabel = "Next language"
         case .ret:
             action = config.returnIsAction
             if let text = config.returnLabel {
@@ -870,7 +899,8 @@ final class KeyView: UIView {
         case .shift: return (config.shift == .locked ? "⇪" : "⇧", VFDFrame.highlight, 2)
         case .delete: return ("⌫", VFDFrame.highlight, 2)
         case .globe: return ("◎", VFDFrame.highlight, 2)
-        case .space: return ("SPACE", VFDFrame.dim, 1)
+        case .space: return (title.uppercased(), VFDFrame.dim, 1)
+        case .language: return (title.uppercased(), VFDFrame.highlight, 1)
         case .ret:
             if let text = config.returnLabel { return (text.uppercased(), VFDFrame.highlight, 1) }
             return ("⏎", VFDFrame.highlight, 2)

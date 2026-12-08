@@ -13,7 +13,11 @@ struct KeyboardView: View {
             if model.showsKeys {
                 toolbar
                     .frame(height: model.toolbarHeight)
-                if model.panelOpen {
+                if model.emojiOpen && !model.isNumeric {
+                    EmojiPanel(model: model)
+                        .frame(height: model.gridHeight)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                } else if model.panelOpen {
                     AssistPanel(model: model)
                         .frame(height: model.gridHeight)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -59,6 +63,9 @@ struct KeyboardView: View {
             panelHandle
                 .opacity(model.isNumeric ? 0 : 1)
                 .disabled(model.isNumeric)
+            emojiButton
+                .opacity(model.isNumeric ? 0 : 1)
+                .disabled(model.isNumeric)
 
             Group {
                 if model.mic == .listening || model.mic == .transcribing {
@@ -98,11 +105,30 @@ struct KeyboardView: View {
                         let down = drag.translation.height > 8
                         withAnimation(.easeOut(duration: 0.18)) {
                             if up { model.panelOpen = true } else if down { model.panelOpen = false } else { model.panelOpen.toggle() }
+                            if model.panelOpen { model.emojiOpen = false }
                         }
                     }
             )
             .accessibilityLabel(model.panelOpen ? "Back to keys" : "More: replies, clipboard, tone, translate")
             .accessibilityAddTraits(.isButton)
+    }
+
+    /// Next to the panel arrow: emoji, stickers and GIFs in place of the keys, at the same height.
+    private var emojiButton: some View {
+        Button {
+            withAnimation(.easeOut(duration: 0.18)) {
+                model.panelOpen = false
+                model.emojiOpen.toggle()
+            }
+        } label: {
+            Image(systemName: model.emojiOpen ? "keyboard" : "face.smiling")
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(model.emojiOpen ? Color.hkLabel : Color.hkSecondary)
+                .frame(width: 38, height: model.toolbarHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(model.emojiOpen ? "Back to keys" : "Emoji, stickers and GIFs")
     }
 
     /// The tone check found something: what it found, and a tap to use the softer version.
@@ -140,7 +166,10 @@ struct KeyboardView: View {
         .frame(height: model.gridHeight)
     }
 
-    private var suggestionBar: some View {
+    @ViewBuilder private var suggestionBar: some View {
+        if model.suggestions.first?.kind == .candidate {
+            CandidateBar(model: model)
+        } else {
         HStack(spacing: 0) {
             ForEach(Array(model.suggestions.enumerated()), id: \.offset) { index, suggestion in
                 if index > 0 {
@@ -170,6 +199,7 @@ struct KeyboardView: View {
                 }
                 .buttonStyle(.plain)
             }
+        }
         }
     }
 

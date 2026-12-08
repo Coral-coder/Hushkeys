@@ -159,10 +159,13 @@ final class KeyboardViewController: UIInputViewController {
 }
 
 struct Suggestion: Equatable {
-    enum Kind { case typed, fix, word, prediction, swipe, replacement, emoji }
+    /// `candidate`: a Chinese or Japanese word for what's being composed (see Languages/LanguageInput.swift).
+    enum Kind { case typed, fix, word, prediction, swipe, replacement, emoji, candidate }
     var text: String
     var kind: Kind
     var isDefault = false
+    /// For a candidate: how much of the composing input it uses up.
+    var consumed = 0
 }
 
 @MainActor
@@ -229,6 +232,8 @@ final class KeyboardModel: ObservableObject {
     @Published var overlayStamp = 0
     /// The pull-up panel (replies, clipboard, tone, translate, tools) is showing in place of the keys.
     @Published var panelOpen = false
+    /// The emoji, sticker and GIF section (EmojiPanel) is showing in place of the keys.
+    @Published var emojiOpen = false
     /// The theme's background is drawn past the keyboard's edges (see EdgeToEdge).
     @Published var edgeToEdge = Prefs.edgeToEdge
     @Published var blendEdges = Prefs.blendEdges
@@ -239,6 +244,15 @@ final class KeyboardModel: ObservableObject {
     /// The app being typed into, when iOS still says (not since iOS 26.4).
     var hostApp: String?
     var emojiOn = Prefs.emojiSuggestions
+
+    // Typing languages (see Languages/LanguageInput.swift). English alone until you pick others in the app.
+    @Published var language: KeyboardLanguage = KeyboardLanguages.english
+    @Published var enabledLanguages: [KeyboardLanguage] = [KeyboardLanguages.english]
+    /// The new language's name, on the space bar for a moment after a switch.
+    @Published var spaceFlash: String?
+    var spaceFlashTask: Task<Void, Never>?
+    /// Korean syllables and Chinese or Japanese readings being composed.
+    let composition = CompositionState()
     var toneOn = Prefs.toneCheck
     /// What the text looked like at the start of each recent word, for shake to undo and the Undo button.
     var undoPoints: [String] = []
@@ -344,8 +358,10 @@ final class KeyboardModel: ObservableObject {
         toneOn = Prefs.toneCheck
         overlayStamp += 1
         panelOpen = false
+        emojiOpen = false
         toneFlag = nil
         undoPoints = []
+        reloadLanguages()
         readTraits()
         size = savedSize()
         readTopic()
@@ -374,6 +390,8 @@ final class KeyboardModel: ObservableObject {
         corrector.learned.save()
         TypingStats.shared.flush()
         TouchCalibration.shared.flush()
+        finishComposition()
+        Prefs.currentLanguage = language.id
     }
 
     // MARK: Dictation

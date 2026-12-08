@@ -5,11 +5,11 @@ extension KeyboardModel: KeyGridHost {
     var gridConfig: KeyGridView.Config {
         KeyGridView.Config(
             rows: Layouts.rows(layer: layer, keyboardType: keyboardType, showsGlobe: showsGlobe,
-                               numberRow: showsNumberRow),
+                               numberRow: showsNumberRow, language: language, languageKey: showsLanguageKey),
             shift: shift,
             returnLabel: returnLabel,
             returnIsAction: returnIsAction,
-            swipeEnabled: swipeEnabled && layer == .letters,
+            swipeEnabled: swipeEnabled && layer == .letters && language.allowsSwipe,
             numberRowHeight: numberRowHeight,
             rowHeight: rowHeight,
             bottomTrim: bottomTrim,
@@ -19,7 +19,11 @@ extension KeyboardModel: KeyGridHost {
             aimOverlay: aimOverlay,
             thermalColors: Theme.thermal,
             overlayStamp: overlayStamp,
-            themeVersion: themeVersion)
+            themeVersion: themeVersion,
+            language: language,
+            languageLabel: language.shortLabel,
+            languageChoices: enabledLanguages.map(\.shortLabel),
+            spaceLabel: spaceFlash)
     }
 
     // MARK: Reading the text field
@@ -80,7 +84,7 @@ extension KeyboardModel: KeyGridHost {
         if keyboardType != type { keyboardType = type }
         secure = proxy.isSecureTextEntry ?? false
         let wantsCorrection = (proxy.autocorrectionType ?? .default) != .no
-        autocorrectOn = autocorrectPref && wantsCorrection && learning
+        autocorrectOn = autocorrectPref && wantsCorrection && learning && corrector.correctsSpelling
         let (label, isAction) = Self.returnKey(proxy.returnKeyType ?? .default)
         if returnLabel != label { returnLabel = label }
         if returnIsAction != isAction { returnIsAction = isAction }
@@ -107,6 +111,8 @@ extension KeyboardModel: KeyGridHost {
     }
 
     func textDidChange() {
+        // The app emptied the field (a message sent): nothing is being composed any more.
+        if proxy()?.hasText == false { dropComposition() }
         readTraits()
         readTopic()
         refresh()
@@ -116,6 +122,12 @@ extension KeyboardModel: KeyGridHost {
 
     func updateAutoShift() {
         guard shift != .locked, layer == .letters else { return }
+        // No capitals in this script (or shift is a second page of keys): never shift by itself.
+        guard language.autoCapitalizes else {
+            if autoShifted && shift == .on { shift = .off }
+            autoShifted = false
+            return
+        }
         let type = proxy()?.autocapitalizationType ?? .sentences
         let text = context
         var capital: Bool
@@ -193,7 +205,13 @@ extension KeyboardModel: KeyGridHost {
             }
             TypingStats.shared.keystroke(secure: self.statsOff)
             self.heat(letter.lowercased())
-            proxy.insertText(self.shift == .off ? letter : letter.uppercased())
+            // Korean, Japanese and Chinese build syllables or readings instead of typing the letter.
+            if self.composeLetter(letter) {
+                if self.shift == .on { self.shift = .off; self.autoShifted = false }
+                self.refresh()
+                return
+            }
+            proxy.insertText(self.shift == .off ? letter : self.language.shifted(letter))
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
             self.clearWordState()
             self.refresh()
@@ -205,6 +223,12 @@ extension KeyboardModel: KeyGridHost {
             guard let self, let proxy = self.proxy() else { return }
             TypingStats.shared.keystroke(secure: self.statsOff)
             self.heat(text.lowercased())
+            if self.composeText(text) {
+                if self.shift == .on { self.shift = .off; self.autoShifted = false }
+                self.lastSpaceAt = nil
+                self.refresh()
+                return
+            }
             let ending = [".", ",", "!", "?", ";", ":"].contains(text)
             if ending && self.layer != .numberPad {
                 let autoSpace = self.lastSpaceWasAuto
@@ -232,6 +256,11 @@ extension KeyboardModel: KeyGridHost {
             guard let self, let proxy = self.proxy() else { return }
             TypingStats.shared.keystroke(secure: self.statsOff)
             self.heat("space")
+            if self.composeSpace() {
+                self.lastSpaceAt = nil
+                self.refresh()
+                return
+            }
             let text = self.context
             // Two quick spaces after a word make a full stop.
             if self.doubleSpaceOn, let at = self.lastSpaceAt, Date().timeIntervalSince(at) < 0.9,
@@ -267,6 +296,11 @@ extension KeyboardModel: KeyGridHost {
             guard let self else { return }
             TypingStats.shared.keystroke(secure: self.statsOff)
             self.heat("return")
+            if self.composeReturn() {
+                self.lastSpaceAt = nil
+                self.refresh()
+                return
+            }
             self.markUndoPoint()
             self.commitWord(separator: "\n")
             self.lastSpaceAt = nil
@@ -282,6 +316,11 @@ extension KeyboardModel: KeyGridHost {
             guard let self, let proxy = self.proxy() else { return }
             TypingStats.shared.backspace(secure: self.statsOff)
             self.heat("delete")
+            if self.composeDelete() {
+                self.lastSpaceAt = nil
+                self.refresh()
+                return
+            }
             self.fragmentRun = []
             // Backspace right after an autocorrect puts back what you typed, and remembers it.
             if !word, let fix = self.lastCorrection, self.context.hasSuffix(fix.replacement + fix.separator) {
@@ -332,6 +371,7 @@ extension KeyboardModel: KeyGridHost {
     }
 
     func moveCursor(by offset: Int) {
+        finishComposition()
         proxy()?.adjustTextPosition(byCharacterOffset: offset)
         clearWordState()
         wordTaps = nil
@@ -368,7 +408,8 @@ extension KeyboardModel: KeyGridHost {
         let run = fragmentRun
         let runFresh = fragmentRunAt.map { Date().timeIntervalSince($0) < 4 } ?? false
 
-        if !word.isEmpty, autocorrectOn, runFresh, !run.isEmpty, let join = joinedFix(word, run: run, around) {
+        if !word.isEmpty, autocorrectOn, corrector.isEnglish, runFresh, !run.isEmpty,
+           let join = joinedFix(word, run: run, around) {
             // A stray space split a word: take the pieces back out and type the whole word.
             let span = join.pieces.joined(separator: " ")
             for _ in 0..<span.count { proxy.deleteBackward() }
@@ -383,7 +424,7 @@ extension KeyboardModel: KeyGridHost {
             kept = fix
             TypingStats.shared.autocorrected(secure: statsOff)
             if learning, let spots, fix.count == word.count { pendingCalibration = (fix, Self.aims(fix, spots), word) }
-        } else if !word.isEmpty, autocorrectOn, let split = splitFix(word, around) {
+        } else if !word.isEmpty, autocorrectOn, corrector.isEnglish, let split = splitFix(word, around) {
             // Two words with no space between them.
             for _ in 0..<word.count { proxy.deleteBackward() }
             let both = split.left + " " + split.right
@@ -586,7 +627,16 @@ extension KeyboardModel: KeyGridHost {
     }
 
     private func refreshSuggestions() {
-        guard !secure, !isNumeric, mic != .listening, corrector.lexicon != nil else {
+        guard !secure, !isNumeric, mic != .listening else {
+            setSuggestions([])
+            return
+        }
+        // Chinese and Japanese: the candidates for what's being composed (empty when nothing is).
+        if let candidates = candidateSuggestions() {
+            setSuggestions(candidates)
+            return
+        }
+        guard corrector.lexicon != nil else {
             setSuggestions([])
             return
         }
@@ -664,6 +714,8 @@ extension KeyboardModel: KeyGridHost {
             self.feedback.keyDown(.text(""))
             self.markUndoPoint()
             switch suggestion.kind {
+            case .candidate:
+                self.pickCandidate(suggestion)
             case .emoji:
                 // "lol" becomes 😂: the word goes and the emoji takes its place.
                 let word = self.currentWord

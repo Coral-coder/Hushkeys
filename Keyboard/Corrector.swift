@@ -10,20 +10,89 @@ final class Corrector {
     /// Words in what you're writing right now, so suggestions lean towards your subject.
     let topic = TopicCache()
     private let checker = UITextChecker()
-    private let language: String
+    /// The spell checker's language (see `use(_:)`).
+    private var language: String
+    /// English typing: the bundled word list, pairs and spatial fixes. Other languages lean on Apple's checker.
+    private(set) var isEnglish = true
+    /// False for a language the phone has no spell checker for: no autocorrect then.
+    private(set) var correctsSpelling = true
     /// Text replacements from Settings > General > Keyboard > Text Replacement: shortcut -> phrase.
     private var replacements: [String: String] = [:]
     /// Contact names and other words iOS knows for you.
     private var systemWords = Set<String>()
 
     init() {
+        language = Self.englishChecker()
+    }
+
+    /// The checker English typing has always used: your phone's first language if it has one, else English.
+    private static func englishChecker() -> String {
         let preferred = Locale.preferredLanguages.first?.replacingOccurrences(of: "-", with: "_") ?? "en_US"
         let available = UITextChecker.availableLanguages
-        if available.contains(preferred) {
-            language = preferred
-        } else {
-            language = available.first { $0.hasPrefix("en") } ?? "en_US"
+        if available.contains(preferred) { return preferred }
+        return available.first { $0.hasPrefix("en") } ?? "en_US"
+    }
+
+    /// The phone's spell checker for `code` ("de_DE"), or one for the same language ("de"), or nil.
+    static func checkerLanguage(for code: String) -> String? {
+        let available = UITextChecker.availableLanguages
+        if available.contains(code) { return code }
+        let base = code.split(separator: "_").first.map(String.init) ?? code
+        return available.first { $0 == base }
+            ?? available.first { $0.hasPrefix(base + "_") || $0.hasPrefix(base + "-") }
+    }
+
+    /// Spelling follows the typing language. English is exactly as before; another language uses Apple's
+    /// checker for it when the phone has one (German: de_DE), and no autocorrect when it doesn't.
+    func use(_ typing: KeyboardLanguage) {
+        rankCache = nil
+        if typing.isEnglish {
+            isEnglish = true
+            correctsSpelling = true
+            language = Self.englishChecker()
+            return
         }
+        isEnglish = false
+        if let code = typing.spellCheck, let match = Self.checkerLanguage(for: code) {
+            language = match
+            correctsSpelling = true
+        } else {
+            correctsSpelling = false
+        }
+    }
+
+    private func checkerAccepts(_ word: String) -> Bool {
+        let range = NSRange(location: 0, length: (word as NSString).length)
+        let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language)
+        return miss.location == NSNotFound
+    }
+
+    private func checkerGuesses(_ word: String) -> [String] {
+        let range = NSRange(location: 0, length: (word as NSString).length)
+        return (checker.guesses(forWordRange: range, in: word, language: language) ?? []).filter { !$0.contains(" ") }
+    }
+
+    /// Letters to change, add or remove to get from one word to the other (capitals ignored).
+    private static func distance(_ a: String, _ b: String) -> Int {
+        let x = Array(a.lowercased()), y = Array(b.lowercased())
+        if x.isEmpty { return y.count }
+        if y.isEmpty { return x.count }
+        var previous = Array(0...y.count)
+        for i in 1...x.count {
+            var row = [i] + [Int](repeating: 0, count: y.count)
+            for j in 1...y.count {
+                row[j] = min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1))
+            }
+            previous = row
+        }
+        return previous[y.count]
+    }
+
+    /// Another language's fix keeps the capitals you typed: nouns aren't capitalised for you.
+    private func keepCase(_ word: String, like typed: String) -> String {
+        guard let first = typed.first, first.isLowercase, let head = word.first, head.isUppercase,
+              typed.count < 2 || typed != typed.uppercased() else { return matchCase(word, like: typed) }
+        return head.lowercased() + word.dropFirst()
     }
 
     func useSystemLexicon(_ lexicon: UILexicon) {
@@ -52,6 +121,14 @@ final class Corrector {
     func isKnown(_ word: String) -> Bool {
         if word.rangeOfCharacter(from: .decimalDigits) != nil { return true }
         let lower = word.lowercased()
+        if !isEnglish {
+            if learned.knows(lower) || systemWords.contains(lower) { return true }
+            guard correctsSpelling else { return true }
+            if checkerAccepts(word) { return true }
+            // A German noun typed without its capital (and the like) is a word: left alone, never capitalised.
+            if let first = word.first, first.isLowercase { return checkerAccepts(first.uppercased() + word.dropFirst()) }
+            return false
+        }
         if lexicon?.contains(lower) == true || learned.knows(lower) || systemWords.contains(lower) { return true }
         // Proper names and acronyms the list doesn't have: trust capitalised words the checker accepts.
         let range = NSRange(location: 0, length: (word as NSString).length)
@@ -109,6 +186,13 @@ final class Corrector {
     func autocorrection(for word: String, _ context: TypingContext = TypingContext()) -> String? {
         guard word.count >= 1 else { return nil }
         if let phrase = replacement(for: word) { return phrase }
+        if !isEnglish {
+            guard correctsSpelling, word.count >= 2, !isKnown(word) else { return nil }
+            let reach = word.count <= 4 ? 1 : 2
+            guard let guess = checkerGuesses(word).first(where: { Self.distance($0, word) <= reach }) else { return nil }
+            let fixed = keepCase(guess, like: word)
+            return fixed == word ? nil : fixed
+        }
         if word == "i" { return "I" }
         guard word.count >= 2 else { return nil }
         if word.lowercased() == "i'm" || word.lowercased() == "im" { return matchCase("I'm", like: word) }
@@ -119,11 +203,29 @@ final class Corrector {
 
     /// Up to `limit` fixes for a misspelled word, best first.
     func corrections(for word: String, limit: Int, _ context: TypingContext = TypingContext()) -> [String] {
+        if !isEnglish {
+            guard correctsSpelling else { return [] }
+            return checkerGuesses(word).filter { $0.lowercased() != word.lowercased() }
+                .prefix(limit).map { keepCase($0, like: word) }
+        }
         ranked(for: word, context).prefix(limit).map { matchCase($0.word, like: word) }
     }
 
     /// Completions of a word you're partway through, the likeliest here first.
     func completions(for prefix: String, limit: Int, _ context: TypingContext = TypingContext()) -> [String] {
+        if !isEnglish {
+            guard !prefix.isEmpty else { return [] }
+            let lower = prefix.lowercased()
+            var found: [String] = []
+            if correctsSpelling {
+                let range = NSRange(location: 0, length: (prefix as NSString).length)
+                found += checker.completions(forPartialWordRange: range, in: prefix, language: language) ?? []
+            }
+            found += learned.words(startingWith: lower).map { learned.form(of: $0) ?? $0 }
+            var seen = Set<String>()
+            return found.filter { $0.lowercased() != lower && !$0.contains(" ") && seen.insert($0.lowercased()).inserted }
+                .prefix(limit).map { keepCase($0, like: prefix) }
+        }
         guard let lexicon, !prefix.isEmpty else { return [] }
         let lower = prefix.lowercased()
         var candidates = Set(lexicon.completionIndices(of: lower, limit: 40).map { lexicon.words[$0].lowercased() })
@@ -151,6 +253,14 @@ final class Corrector {
     /// Likely next words after a space, best first. `smart` are guesses from Apple's on-device model,
     /// best first; they get a lift but still have to make sense here.
     func predictions(_ context: TypingContext, limit: Int, smart: [String] = []) -> [String] {
+        if !isEnglish {
+            // Only what you yourself usually type next: the bundled pairs are English.
+            let words = learned.followers(of: context.previous ?? LearnedStore.start, before: context.previous2)
+            return words.map { ($0, score($0, context)) }
+                .sorted { $0.1 > $1.1 }
+                .prefix(limit)
+                .map { learned.form(of: $0.0) ?? $0.0 }
+        }
         guard let lexicon else { return [] }
         var candidates: [String: Float] = [:]
         if let before = context.previous, let bigrams = lexicon.bigrams, let first = lexicon.index(of: before) {

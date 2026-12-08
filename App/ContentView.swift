@@ -113,6 +113,8 @@ struct ContentView: View {
                     NavigationLink("Key feel and sounds") { FeelScreen() }
                     NavigationLink("Heat map and calibration") { KeyboardMapsScreen() }
                     NavigationLink("Overlays, layout and helpers") { KeyboardExtrasScreen() }
+                    NavigationLink("Languages") { LanguagesScreen() }
+                    NavigationLink("Stickers and GIFs") { StickersScreen() }
                     LabeledContent("Touch calibration",
                                    value: calibrationTaps < 30 ? "Learning" : "Tuned from \(calibrationTaps.formatted()) taps")
                     Button("Reset touch calibration", role: .destructive) { confirmCalibrationReset = true }

@@ -9,6 +9,8 @@ enum KeyKind: Equatable {
     case text(String)     // typed as is: digits, symbols, punctuation
     case shift, delete, space, ret, globe
     case layer(KeyLayer)
+    /// Next typing language (tap), or a list of the ones you turned on (hold). Only shown with 2 or more.
+    case language
 
     var isCharacter: Bool {
         switch self {
@@ -20,7 +22,7 @@ enum KeyKind: Equatable {
     /// Keys drawn in the darker "function key" colour.
     var isSpecial: Bool {
         switch self {
-        case .shift, .delete, .ret, .globe, .layer: return true
+        case .shift, .delete, .ret, .globe, .layer, .language: return true
         default: return false
         }
     }
@@ -40,7 +42,8 @@ struct RowSpec: Equatable {
 }
 
 enum Layouts {
-    static func rows(layer: KeyLayer, keyboardType: UIKeyboardType, showsGlobe: Bool, numberRow: Bool = true) -> [RowSpec] {
+    static func rows(layer: KeyLayer, keyboardType: UIKeyboardType, showsGlobe: Bool, numberRow: Bool = true,
+                     language: KeyboardLanguage = KeyboardLanguages.english, languageKey: Bool = false) -> [RowSpec] {
         if layer == .numberPad { return numberPad(keyboardType: keyboardType, showsGlobe: showsGlobe) }
 
         // Slim drops the number row from the letters; the symbol pages keep it, since that's where the digits are.
@@ -48,10 +51,7 @@ enum Layouts {
             ? [RowSpec(keys: "1234567890".map { KeySpec(kind: .text(String($0))) }, isNumberRow: true)] : []
         switch layer {
         case .letters:
-            rows.append(RowSpec(keys: letters("qwertyuiop")))
-            rows.append(RowSpec(keys: letters("asdfghjkl"), indent: 0.5))
-            rows.append(RowSpec(keys: [KeySpec(kind: .shift, width: 1.5)] + letters("zxcvbnm")
-                                + [KeySpec(kind: .delete, width: 1.5)]))
+            rows.append(contentsOf: letterRows(language))
         case .symbols:
             rows.append(RowSpec(keys: texts(["-", "/", ":", ";", "(", ")", "$", "&", "@", "\""])))
             rows.append(RowSpec(keys: texts(["[", "]", "{", "}", "#", "%", "^", "*", "+", "="])))
@@ -67,21 +67,84 @@ enum Layouts {
         case .numberPad:
             break
         }
-        rows.append(bottomRow(layer: layer, keyboardType: keyboardType, showsGlobe: showsGlobe))
+        rows.append(bottomRow(layer: layer, keyboardType: keyboardType, showsGlobe: showsGlobe,
+                              language: language, languageKey: languageKey))
         return rows
     }
 
-    private static func bottomRow(layer: KeyLayer, keyboardType: UIKeyboardType, showsGlobe: Bool) -> RowSpec {
+    /// The three letter rows of a language. Rows of more than 10 keys get narrower keys (like Apple's German
+    /// and Russian keyboards), never taller rows, so every language is the same height. Shift and delete sit
+    /// either side of the last row; a script with no shift gets a wider delete key instead.
+    private static func letterRows(_ language: KeyboardLanguage) -> [RowSpec] {
+        var keys = language.keyRows
+        if keys.count < 3 || keys.contains(where: { $0.isEmpty }) { keys = KeyboardLanguages.english.keyRows }
+        var result: [RowSpec] = []
+        var topWidth: CGFloat = 1
+        for r in 0..<2 {
+            let row = keys[r]
+            let count = CGFloat(row.count)
+            let width: CGFloat = count > 10 ? 10 / count : 1
+            if r == 0 { topWidth = width }
+            let indent = max(0, (10 - width * count) / 2)
+            result.append(RowSpec(keys: row.map { KeySpec(kind: kind(for: $0), width: width) }, indent: indent))
+        }
+        let last = keys[2]
+        let count = CGFloat(last.count)
+        if language.shiftMode == .none {
+            let width = min(topWidth, (10 - 1.5) / max(count, 1))
+            let delete = min(2.5, 10 - count * width)
+            let indent = max(0, 10 - count * width - delete)
+            result.append(RowSpec(keys: last.map { KeySpec(kind: kind(for: $0), width: width) }
+                                  + [KeySpec(kind: .delete, width: delete)], indent: indent))
+        } else {
+            var width: CGFloat = 1
+            var side: CGFloat = 1.5
+            if count + 3 > 10 {
+                width = min(topWidth, 10 / (count + 2))
+                side = (10 - count * width) / 2
+                if side < width {
+                    width = 10 / (count + 2)
+                    side = width
+                }
+            }
+            let indent = max(0, (10 - count * width - 2 * side) / 2)
+            result.append(RowSpec(keys: [KeySpec(kind: .shift, width: side)]
+                                  + last.map { KeySpec(kind: kind(for: $0), width: width) }
+                                  + [KeySpec(kind: .delete, width: side)], indent: indent))
+        }
+        return result
+    }
+
+    /// Letters and combining signs (Devanagari vowel signs, virama) are letter keys; anything else types as is.
+    private static func kind(for key: String) -> KeyKind {
+        let isLetter = key.unicodeScalars.contains { scalar in
+            switch scalar.properties.generalCategory {
+            case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter,
+                 .nonspacingMark, .spacingMark, .enclosingMark:
+                return true
+            default:
+                return false
+            }
+        }
+        return isLetter ? .letter(key) : .text(key)
+    }
+
+    private static func bottomRow(layer: KeyLayer, keyboardType: UIKeyboardType, showsGlobe: Bool,
+                                  language: KeyboardLanguage, languageKey: Bool) -> RowSpec {
         // A wide space bar: the keys beside it give up width, so a thumb that lands a little off still hits it.
         var keys = [KeySpec(kind: .layer(layer == .letters ? .symbols : .letters), width: 1.3)]
         if showsGlobe { keys.append(KeySpec(kind: .globe, width: 1.2)) }
+        // The language key's width comes out of the space bar.
+        if languageKey { keys.append(KeySpec(kind: .language, width: 1.0)) }
+        let comma = layer == .letters ? language.comma : ","
+        let period = layer == .letters ? language.period : "."
         switch keyboardType {
         case .emailAddress: keys.append(KeySpec(kind: .text("@"), width: 0.85))
         case .URL, .webSearch: keys.append(KeySpec(kind: .text("/"), width: 0.85))
         case .twitter: keys.append(KeySpec(kind: .text("@"), width: 0.85))
-        default: keys.append(KeySpec(kind: .text(","), width: 0.85))
+        default: keys.append(KeySpec(kind: .text(comma), width: 0.85))
         }
-        let after = [KeySpec(kind: .text("."), width: 0.85), KeySpec(kind: .ret, width: 2.0)]
+        let after = [KeySpec(kind: .text(period), width: 0.85), KeySpec(kind: .ret, width: 2.0)]
         let used = (keys + after).reduce(0) { $0 + $1.width }
         keys.append(KeySpec(kind: .space, width: max(2, 10 - used)))
         return RowSpec(keys: keys + after)
@@ -103,37 +166,36 @@ enum Layouts {
         return rows
     }
 
-    private static func letters(_ row: String) -> [KeySpec] { row.map { KeySpec(kind: .letter(String($0))) } }
-
     private static func texts(_ items: [String], width: CGFloat = 1) -> [KeySpec] {
         items.map { KeySpec(kind: .text($0), width: width) }
     }
 
     /// Long-press choices. The key's own character comes first, so letting go without moving types it.
-    static func alternates(for kind: KeyKind, shifted: Bool) -> [String] {
-        let base: String
+    /// Letters come from the language (English keeps the same accents it always had); punctuation from the
+    /// language where it differs (German „ “) and otherwise from the common table.
+    static func alternates(for kind: KeyKind, shifted: Bool,
+                           language: KeyboardLanguage = KeyboardLanguages.english) -> [String] {
+        var base: String
         switch kind {
         case .letter(let letter): base = letter
         case .text(let text): base = text
         default: return []
         }
-        guard let more = alternateTable[base] else { return [] }
+        // A shift page (Hindi, Korean): the shifted key's own choices, as they are.
+        if shifted, language.shiftMode == .page, case .letter = kind {
+            base = language.shifted(base)
+            guard let more = language.alternates[base] else { return [] }
+            return [base] + more
+        }
+        guard let more = language.alternates[base] ?? language.punctuationAlternates[base] ?? alternateTable[base]
+        else { return [] }
         let all = [base] + more
-        return shifted ? all.map { $0.uppercased() } : all
+        guard shifted, language.shiftMode == .letterCase else { return all }
+        return all.map { language.shifted($0) }
     }
 
+    /// Punctuation every language shares.
     private static let alternateTable: [String: [String]] = [
-        "a": ["à", "á", "â", "ä", "æ", "ã", "å", "ā"],
-        "c": ["ç", "ć", "č"],
-        "e": ["è", "é", "ê", "ë", "ē", "ė", "ę"],
-        "i": ["ì", "í", "î", "ï", "ī", "į"],
-        "l": ["ł"],
-        "n": ["ñ", "ń"],
-        "o": ["ò", "ó", "ô", "ö", "õ", "ø", "œ", "ō"],
-        "s": ["ß", "ś", "š"],
-        "u": ["ù", "ú", "û", "ü", "ū"],
-        "y": ["ÿ"],
-        "z": ["ž", "ź", "ż"],
         ".": [",", "?", "!", "'", "\"", ":", ";", "…"],
         ",": [";", ":", "'", "\""],
         "-": ["–", "—", "•"],
