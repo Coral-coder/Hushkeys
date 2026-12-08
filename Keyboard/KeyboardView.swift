@@ -2,11 +2,6 @@ import SwiftUI
 
 struct KeyboardView: View {
     @ObservedObject var model: KeyboardModel
-    @Environment(\.colorScheme) private var scheme
-
-    /// The colour iOS paints its strips above and below a keyboard in dark mode, measured from a screenshot
-    /// on the phone. Only used in dark mode; the light mode colour hasn't been measured.
-    private static let stripDark = Color(red: 32 / 255, green: 32 / 255, blue: 32 / 255)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -33,11 +28,9 @@ struct KeyboardView: View {
         .background {
             if Theme.hasBackground {
                 ZStack {
-                    // Under the faded edges in dark mode: the colour iOS paints its strips, so the theme melts
-                    // into them. In light mode nothing is drawn there and iOS's own backdrop shows through.
-                    if scheme == .dark && (model.blendEdges || model.vignette) {
-                        Self.stripDark
-                    }
+                    // Nothing is drawn under the faded edges, so they melt into the glass panel iOS draws around
+                    // the keyboard, whatever colour the app tints it. (Build 31 and earlier painted a fixed dark
+                    // grey there in dark mode, which framed the keys in a dark box inside iOS's tinted panel.)
                     // With glass keys the theme's colour is see-through, so it blends with the glass iOS draws
                     // around the keyboard (the strip on top and the globe area below are Apple's, not ours).
                     ZStack {
@@ -424,8 +417,9 @@ struct EdgeMask: View {
 
     /// The curve of iOS's strip above the keys, measured from a screenshot on the phone (about 18 points).
     static let topCorner: CGFloat = 18
-    private static let topFade: CGFloat = 12
-    private static let bottomFade: CGFloat = 14
+    private static let topFade: CGFloat = 16
+    /// Longer at the bottom so the space row's backdrop melts into iOS's strip under the keys.
+    private static let bottomFade: CGFloat = 26
 
     var body: some View {
         GeometryReader { geo in
