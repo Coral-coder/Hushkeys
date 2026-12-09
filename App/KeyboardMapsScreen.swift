@@ -16,6 +16,7 @@ struct KeyboardMapsScreen: View {
     @State private var mode: Mode = .heat
     @State private var showCounts = false
     @State private var exaggerate = true
+    @State private var tuneAll = Prefs.tuneAllKeys
     @State private var confirmHeatReset = false
     @State private var confirmCalibrationReset = false
 
@@ -135,12 +136,35 @@ struct KeyboardMapsScreen: View {
                 .font(.headline)
             Text(map.overall.samples == 0
                  ? "Type real words with the keyboard and your touches show up here as dots around each key."
-                 : "Each dot is one of your recent taps. The arrow points from the middle of the key to where you hit on average. Redder keys get missed more.")
+                 : "Each dot is one of your recent taps. The arrow points from the middle of the key to where you hit on average. Redder keys get missed more. Numbers, space, return, delete, shift and 123 learn too, from every press you don't take back.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             KeyboardCanvas(aspect: KeyMapLayout.aspect) { context, size in
                 CalibrationMap.draw(in: &context, size: size, map: map, exaggerate: exaggerate ? 3 : 1)
             }
+            let offMap = KeyMapStats.offMapKeys(map)
+            if !offMap.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Symbol and other keys")
+                        .font(.subheadline.weight(.semibold))
+                    ForEach(offMap, id: \.key) { item in
+                        HStack {
+                            Text(KeyMapLayout.name(item.key))
+                                .font(.subheadline.monospaced().weight(.bold))
+                                .frame(minWidth: 34, alignment: .leading)
+                            Text(KeyMapStats.describe(dx: item.offset.dx, dy: item.offset.dy))
+                                .font(.subheadline)
+                            Spacer()
+                            Text("\(item.offset.samples.formatted()) taps")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            Toggle("Tune every key, not just letters", isOn: $tuneAll)
+                .font(.subheadline)
+                .onChange(of: tuneAll) { _, on in Prefs.tuneAllKeys = on }
             Toggle("Make arrows 3 times longer", isOn: $exaggerate)
                 .font(.subheadline)
         }
@@ -200,7 +224,7 @@ struct KeyboardMapsScreen: View {
                 stat("Most pressed", hottest.map { KeyMapLayout.name($0.key) } ?? "None yet",
                      hottest.map { "\($0.value.formatted()) presses" })
                 stat("Key presses mapped", presses.formatted(), nil)
-                stat("Taps calibrated", map.overall.samples.formatted(),
+                stat("Taps calibrated", KeyMapStats.calibratedTaps(map).formatted(),
                      map.overall.samples < 30 ? "still learning" : "tuning your keys")
             }
         }
@@ -421,13 +445,15 @@ enum CalibrationMap {
                 context.fill(shape, with: .color(Color(red: 0.95, green: 0.2, blue: 0.25).opacity(min(0.75, rate * 4))))
                 context.fill(shape, with: .color(.white.opacity(0.05)))
             }
-            context.stroke(shape, with: .color(.white.opacity(key.isLetter ? 0.28 : 0.1)), lineWidth: 0.8)
+            let learned = key.isLetter || map.spots[key.id]?.isEmpty == false
+            if learned && !key.isLetter { context.fill(shape, with: .color(.white.opacity(0.05))) }
+            context.stroke(shape, with: .color(.white.opacity(learned ? 0.28 : 0.1)), lineWidth: 0.8)
             let label = context.resolve(Text(key.label)
                 .font(.system(size: key.label.count > 2 ? 9 : 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(key.isLetter ? 0.45 : 0.2)))
+                .foregroundStyle(.white.opacity(learned ? 0.45 : 0.2)))
             context.draw(label, at: CGPoint(x: frame.minX + 7, y: frame.minY + 8))
         }
-        for key in KeyMapLayout.keys where key.isLetter {
+        for key in KeyMapLayout.keys where key.isLetter || map.spots[key.id]?.isEmpty == false {
             let frame = KeyMapLayout.frame(key, size)
             let center = CGPoint(x: frame.midX, y: frame.midY)
             // Crosshair at the key's middle.
@@ -467,8 +493,24 @@ enum KeyMapStats {
 
     /// The letter whose average touch is furthest from its middle, among letters with enough taps to trust.
     static func furthestOff(_ map: TouchCalibration.Map) -> (key: String, offset: TouchCalibration.Offset)? {
-        map.keys.filter { $0.value.samples >= 12 }
+        map.keys.filter { $0.value.samples >= 12 && isLetter($0.key) }
             .max { hypot($0.value.dx, $0.value.dy) < hypot($1.value.dx, $1.value.dy) }
+            .map { ($0.key, $0.value) }
+    }
+
+    static func isLetter(_ id: String) -> Bool { id.count == 1 && id.first?.isLetter == true }
+
+    /// Letter taps plus presses on every other key that taught calibration.
+    static func calibratedTaps(_ map: TouchCalibration.Map) -> Int {
+        map.overall.samples + map.keys.filter { !isLetter($0.key) }.reduce(0) { $0 + $1.value.samples }
+    }
+
+    /// Keys with calibration that the map above doesn't draw (symbols, #+=, abc), most used first.
+    static func offMapKeys(_ map: TouchCalibration.Map) -> [(key: String, offset: TouchCalibration.Offset)] {
+        let drawn = Set(KeyMapLayout.keys.map(\.id))
+        return map.keys.filter { !drawn.contains($0.key) && !isLetter($0.key) && $0.value.samples > 0 }
+            .sorted { $0.value.samples > $1.value.samples }
+            .prefix(12)
             .map { ($0.key, $0.value) }
     }
 

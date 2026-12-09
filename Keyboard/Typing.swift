@@ -71,6 +71,19 @@ extension KeyboardModel: KeyGridHost {
 
     func noteTap(_ offsets: [Character: CGVector]) { pendingTapOffsets = offsets }
 
+    /// Calibration for keys other than letters. Each press waits for the next one: if the next press is delete
+    /// and this one typed something (a digit, a symbol, space or return), it was a slip and isn't learned.
+    func noteKeyTap(_ name: String, dx: Double, dy: Double, isLetter: Bool) {
+        let before = pendingKeyTap
+        pendingKeyTap = nil
+        guard learning, Prefs.tuneAllKeys else { return }
+        if let before {
+            let undone = name == "delete" && !["delete", "shift", "123", "abc", "#+="].contains(before.name)
+            if !undone { TouchCalibration.shared.learnKey(before.name, dx: before.dx, dy: before.dy) }
+        }
+        if !isLetter { pendingKeyTap = (name, dx, dy) }
+    }
+
     /// Counts a key press for the heat map in the app. Skipped where learning is off (passwords and the like).
     private func heat(_ key: String) {
         guard learning else { return }
@@ -158,6 +171,7 @@ extension KeyboardModel: KeyGridHost {
     }
 
     func shiftTapped(double: Bool) {
+        heat("shift")
         autoShifted = false
         if double {
             shift = .locked
@@ -167,6 +181,7 @@ extension KeyboardModel: KeyGridHost {
     }
 
     func switchLayer(_ new: KeyLayer) {
+        if let name = KeyGridView.calibrationName(.layer(new)) { heat(name) }
         layer = new
         if new == .letters { refresh() }
     }
@@ -331,6 +346,18 @@ extension KeyboardModel: KeyGridHost {
                 self.lastCorrection = nil
                 self.pendingCalibration = nil
                 TypingStats.shared.autocorrectUndone(secure: self.statsOff)
+                self.refresh()
+                return
+            }
+            // Backspace right after a swiped word takes the whole word, like it went in. The space before it
+            // stays, so the next swipe or tap carries straight on.
+            if !word, self.lastInsertWasSwipe, let swipe = self.lastSwipe, !swipe.word.isEmpty,
+               self.context.hasSuffix(swipe.word) {
+                for _ in 0..<swipe.word.count { proxy.deleteBackward() }
+                self.wordTaps = nil
+                self.wordTapOffsets = nil
+                self.clearWordState()
+                self.lastSpaceAt = nil
                 self.refresh()
                 return
             }

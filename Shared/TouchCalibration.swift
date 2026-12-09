@@ -79,6 +79,8 @@ final class TouchCalibration: @unchecked Sendable {
     private var knownDate: Date?
     /// Offsets worked out once after each change, so a touch only looks them up.
     private var offsetCache: [Character: (dx: Double, dy: Double)] = [:]
+    /// The same for every other key (digits, symbols, space, return, delete, shift, 123), by name.
+    private var namedCache: [String: (dx: Double, dy: Double)] = [:]
     private var overallCache: (dx: Double, dy: Double) = (0, 0)
 
     private static var folder: URL? {
@@ -120,6 +122,14 @@ final class TouchCalibration: @unchecked Sendable {
         return overallCache
     }
 
+    /// How far `name`'s key really is from where it's drawn, for keys other than letters ("1", ",", "space",
+    /// "return", "delete", "shift", "123", "abc", "#+="). Zero until that key has taps of its own.
+    func offset(named name: String) -> (dx: Double, dy: Double) {
+        lock.lock(); defer { lock.unlock() }
+        loadIfNeeded()
+        return namedCache[name] ?? (0, 0)
+    }
+
     /// The overall offset at the weight a letter with no samples of its own gets.
     private var overallFill: (dx: Double, dy: Double) {
         let overall = stored.overall
@@ -133,14 +143,21 @@ final class TouchCalibration: @unchecked Sendable {
         let overallWeight = min(1, Double(overall.samples) / (Self.trustAfter * 3))
         overallCache = (Self.clamp(overallWeight * overall.dx), Self.clamp(overallWeight * overall.dy))
         var cache: [Character: (dx: Double, dy: Double)] = [:]
+        var named: [String: (dx: Double, dy: Double)] = [:]
         for (key, own) in stored.keys {
-            guard let letter = key.first else { continue }
+            guard let letter = key.first, key.count == 1, letter.isLetter else {
+                // Every other key goes by its own taps only: your aim on letters says little about the space bar.
+                let weight = min(1, Double(own.samples) / Self.trustAfter)
+                named[key] = (Self.clamp(weight * own.dx), Self.clamp(weight * own.dy))
+                continue
+            }
             let weight = min(1, Double(own.samples) / Self.trustAfter)
             let dx = weight * own.dx + (1 - weight) * overallWeight * overall.dx
             let dy = weight * own.dy + (1 - weight) * overallWeight * overall.dy
             cache[letter] = (Self.clamp(dx), Self.clamp(dy))
         }
         offsetCache = cache
+        namedCache = named
     }
 
     /// Learns from one finished word: `taps[i]` is where letter `i` was tapped, measured from the middle of
@@ -172,6 +189,24 @@ final class TouchCalibration: @unchecked Sendable {
                 }
             }
         }
+        rebuildCache()
+        dirty = true
+        saveIfDue(force: false)
+    }
+
+    /// Learns from one press on a key other than a letter: where it landed, from the key's middle, in key units
+    /// (x in letter-key widths, y in rows). Only presses you kept are sent here: one undone by the next press
+    /// of delete is dropped by the keyboard. Letters still learn only from words, as before.
+    func learnKey(_ name: String, dx: Double, dy: Double) {
+        guard !name.isEmpty, name.count <= 8, !(name.count == 1 && name.first?.isLetter == true),
+              dx.isFinite, dy.isFinite, abs(dy) < 0.75 else { return }
+        lock.lock(); defer { lock.unlock() }
+        loadIfNeeded()
+        Self.update(&stored.keys[name, default: Offset()], (dx, dy))
+        var list = stored.spots[name] ?? []
+        list.append(Spot(x: (dx * 1000).rounded() / 1000, y: (dy * 1000).rounded() / 1000))
+        if list.count > Self.spotsKept { list.removeFirst(list.count - Self.spotsKept) }
+        stored.spots[name] = list
         rebuildCache()
         dirty = true
         saveIfDue(force: false)

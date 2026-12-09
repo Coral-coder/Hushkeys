@@ -82,6 +82,13 @@ enum Prefs {
         set { defaults.set(newValue, forKey: "autocorrect") }
     }
 
+    /// Touch calibration for every key, not just letters: the number row, space, return, delete, shift and
+    /// the 123 and symbol keys learn where you really hit them, and their borders follow a little.
+    static var tuneAllKeys: Bool {
+        get { bool("tuneAllKeys", default: true) }
+        set { defaults.set(newValue, forKey: "tuneAllKeys") }
+    }
+
     /// Next-word guesses from Apple's on-device model (Apple Intelligence), when the phone has it.
     /// Runs on the phone; nothing is sent anywhere.
     static var smartPredictions: Bool {

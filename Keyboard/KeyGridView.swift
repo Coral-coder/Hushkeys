@@ -11,6 +11,9 @@ protocol KeyGridHost: AnyObject {
     /// Where the finger landed for the letter about to be typed, from the middle of each nearby letter key,
     /// in key units (x in key widths, y in rows). Sent just before `typeLetter`, for touch calibration.
     func noteTap(_ offsets: [Character: CGVector])
+    /// Every key press, by calibration name, with where it landed from the key's middle (x in letter-key
+    /// widths, y in rows). Letters only use this to settle the press before; other keys learn from it.
+    func noteKeyTap(_ name: String, dx: Double, dy: Double, isLetter: Bool)
     func typeText(_ text: String)
     func deleteBackward(word: Bool)
     func typeSpace()
@@ -261,8 +264,15 @@ final class KeyGridView: UIView {
     }
 
     private func placeAim(_ key: Placed, on: Bool) {
-        guard on, case .letter(let l) = key.spec.kind, let c = l.lowercased().first else { key.view.setAim(nil); return }
-        let aim = TouchCalibration.shared.offset(for: c)
+        guard on, let name = Self.calibrationName(key.spec.kind) else { key.view.setAim(nil); return }
+        let aim: (dx: Double, dy: Double)
+        if case .letter = key.spec.kind, let c = name.first {
+            aim = TouchCalibration.shared.offset(for: c)
+        } else if Prefs.tuneAllKeys {
+            aim = TouchCalibration.shared.offset(named: name)
+        } else {
+            key.view.setAim(nil); return
+        }
         guard aim.dx != 0 || aim.dy != 0 else { key.view.setAim(nil); return }
         let point = CGPoint(x: key.visual.width / 2 + CGFloat(aim.dx) * unit,
                             y: key.visual.height / 2 + CGFloat(aim.dy) * max(config.rowHeight, 1))
@@ -460,8 +470,60 @@ final class KeyGridView: UIView {
             + config.bottomRowExtra - config.bottomTrim
     }
 
+    /// The name a key goes by in calibration and the heat map, or nil for keys that aren't tuned.
+    nonisolated static func calibrationName(_ kind: KeyKind) -> String? {
+        switch kind {
+        case .letter(let l): return l.lowercased()
+        case .text(let t): return t.count <= 3 ? t.lowercased() : nil
+        case .space: return "space"
+        case .ret: return "return"
+        case .delete: return "delete"
+        case .shift: return "shift"
+        case .layer(let layer):
+            switch layer {
+            case .letters: return "abc"
+            case .moreSymbols: return "#+="
+            case .symbols, .numberPad: return "123"
+            }
+        case .globe, .language: return nil
+        }
+    }
+
+    /// Half a key's learned offset, never more than a sixth of a key, as points.
+    private func tunedShift(_ key: Placed) -> CGVector {
+        guard let name = Self.calibrationName(key.spec.kind) else { return .zero }
+        let aim: (dx: Double, dy: Double)
+        if case .letter = key.spec.kind, let c = name.first {
+            aim = TouchCalibration.shared.offset(for: c)
+        } else {
+            aim = TouchCalibration.shared.offset(named: name)
+        }
+        let cap = 1.0 / 6
+        return CGVector(dx: CGFloat(min(max(aim.dx / 2, -cap), cap)) * unit,
+                        dy: CGFloat(min(max(aim.dy / 2, -cap), cap)) * max(config.rowHeight, 1))
+    }
+
+    /// Calibration for the keys that aren't letters: each key's border follows where you really hit it.
+    /// A touch near the border between key `i` and a neighbour goes to the neighbour only when it's inside
+    /// the neighbour's tuned area and outside key `i`'s. Letter-to-letter borders are left to the letter logic.
+    private func tunedNeighbour(_ point: CGPoint, of i: Int) -> Int? {
+        guard Prefs.tuneAllKeys else { return nil }
+        let reach = max(unit, 1) / 6 + 1
+        let iIsLetter: Bool = { if case .letter = keys[i].spec.kind { return true }; return false }()
+        let own = tunedShift(keys[i])
+        if keys[i].hit.offsetBy(dx: own.dx, dy: own.dy).contains(point) { return nil }
+        for j in keys.indices where j != i && distance(point, keys[j].hit) < reach {
+            if iIsLetter, case .letter = keys[j].spec.kind { continue }
+            guard Self.calibrationName(keys[j].spec.kind) != nil else { continue }
+            let shift = tunedShift(keys[j])
+            if keys[j].hit.offsetBy(dx: shift.dx, dy: shift.dy).contains(point) { return j }
+        }
+        return nil
+    }
+
     private func keyIndex(at point: CGPoint) -> Int? {
         if let i = keys.firstIndex(where: { $0.hit.contains(point) }) {
+            if let j = tunedNeighbour(point, of: i) { return j }
             // Touch calibration: if your taps usually land a little low or to one side, read this tap as if it
             // landed where you aimed. Only ever between letter keys, never onto space, shift or a digit.
             guard case .letter = keys[i].spec.kind else { return i }
@@ -550,6 +612,12 @@ final class KeyGridView: UIView {
             host?.keyDown(kind)
             keys[k].view.setPressed(true)
             countHeat(k)
+            if let name = Self.calibrationName(kind) {
+                let v = keys[k].visual
+                host?.noteKeyTap(name, dx: Double((point.x - v.midX) / max(unit, 1)),
+                                 dy: Double((point.y - v.midY) / max(config.rowHeight, 1)),
+                                 isLetter: { if case .letter = kind { return true }; return false }())
+            }
             host?.keyTouched(kind == .shift ? "shift" : (kind.isCharacter ? "letter" : "key"))
             switch kind {
             case .globe:
