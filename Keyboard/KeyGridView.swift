@@ -165,10 +165,23 @@ final class KeyGridView: UIView {
         let overlaysChanged = new.heatOverlay != config.heatOverlay || new.aimOverlay != config.aimOverlay
             || new.thermalColors != config.thermalColors || new.overlayStamp != config.overlayStamp
         config = new
-        if rebuild { rebuildKeys() }
+        // Fingers already down when the layout changes (letters back after a space on the symbols page,
+        // typed fast) still type: they're read again on the new keys instead of being dropped.
+        var held: [TouchState] = []
+        if rebuild {
+            held = touches.values.filter { $0.mode == .tap && !$0.committed }
+            rebuildKeys(keeping: held)
+        }
         refreshLabels()
         if overlaysChanged || rebuild { refreshOverlays(reload: overlaysChanged) }
         setNeedsLayout()
+        if !held.isEmpty {
+            layoutIfNeeded()
+            for state in held {
+                state.key = keyIndex(at: state.start)
+                if let k = state.key { keys[k].view.setPressed(true) }
+            }
+        }
     }
 
     // MARK: Live overlays
@@ -295,8 +308,19 @@ final class KeyGridView: UIView {
 
     // MARK: Building and laying out
 
-    private func rebuildKeys() {
-        cancelAllTouches()
+    private func rebuildKeys(keeping held: [TouchState] = []) {
+        let keep = Set(held.map(ObjectIdentifier.init))
+        for (id, state) in touches where !keep.contains(ObjectIdentifier(state)) {
+            end(state)
+            touches[id] = nil
+        }
+        for state in held {
+            state.hold?.cancel()
+            state.key = nil
+        }
+        popup.isHidden = true
+        alternates.isHidden = true
+        trail.cancel()
         // Glass is kept and reused across layouts (letters, 123, #+=): a new glass view fades in from nothing,
         // which made keys blink out when switching.
         var spare = keys.map(\.glass)
@@ -758,8 +782,10 @@ final class KeyGridView: UIView {
             if state.mode == .globe { host?.globe(from: self, with: event) }
             // A quick space tap low on the keyboard can be cancelled by iOS's own bottom-edge gestures.
             // It was still a tap on space, so type the space instead of dropping it.
+            // The same for a quick letter tap that iOS cancelled as it took the touch for itself: typing fast,
+            // that letter would otherwise go missing.
             if state.mode == .tap, !state.committed, let k = state.key, keys.indices.contains(k),
-               keys[k].spec.kind == .space, CACurrentMediaTime() - state.began < 0.4 {
+               keys[k].spec.kind == .space || keys[k].spec.kind.isCharacter, CACurrentMediaTime() - state.began < 0.4 {
                 commit(state)
                 keys[k].view.setPressed(false)
                 continue

@@ -131,7 +131,13 @@ extension KeyboardModel: KeyGridHost {
         // The app emptied the field (a message sent): nothing is being composed any more.
         if proxy()?.hasText == false { dropComposition() }
         readTraits()
-        readTopic()
+        // Many apps report a change after every key: the topic (read from the whole message) only needs a
+        // fresh look now and then, not between each pair of fast keys.
+        let now = CACurrentMediaTime()
+        if now - lastTopicRead > 1.5 {
+            lastTopicRead = now
+            readTopic()
+        }
         refresh()
     }
 
@@ -770,12 +776,25 @@ extension KeyboardModel: KeyGridHost {
 
     /// Shift updates now; the suggestion bar a moment later, once a burst of fast taps has landed, so working
     /// out suggestions never sits between one key and the next.
+    ///
+    /// Typing fast, the bar waits for a short pause (and never more than about a third of a second) instead of
+    /// working between every pair of keys, so the next key is never kept waiting behind it.
     func refresh() {
         updateAutoShift()
-        guard !suggestionsQueued else { return }
-        suggestionsQueued = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
-            guard let self else { return }
+        let now = CACurrentMediaTime()
+        let fast = now - lastRefreshCall < 0.15
+        lastRefreshCall = now
+        if suggestionsQueued {
+            // One already waits: in a long burst, let it run on time rather than putting it off again.
+            guard now - firstQueuedAt < 0.3 else { return }
+        } else {
+            suggestionsQueued = true
+            firstQueuedAt = now
+        }
+        suggestionGeneration &+= 1
+        let generation = suggestionGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + (fast ? 0.12 : 0.03)) { [weak self] in
+            guard let self, self.suggestionGeneration == generation else { return }
             self.suggestionsQueued = false
             let began = CACurrentMediaTime()
             self.refreshSuggestions()

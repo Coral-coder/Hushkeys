@@ -12,7 +12,7 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        model.proxy = { [weak self] in self?.textDocumentProxy }
+        model.proxy = { [weak self] in self?.typingProxy }
         model.advance = { [weak self] in self?.advanceToNextInputMode() }
         model.inputModeList = { [weak self] view, event in
             guard let self else { return }
@@ -64,6 +64,9 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    /// The text proxy the typing code uses: keeps up with fast typing in apps that report changes late.
+    private lazy var typingProxy = TypingProxy { [unowned self] in self.textDocumentProxy }
+
     /// When this open began and whether the process had just started, for the slow-open note.
     private var openBegan: CFTimeInterval = 0
     private var opensSoFar = 0
@@ -71,6 +74,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         openBegan = CACurrentMediaTime()
+        typingProxy.forget()
         model.showsGlobe = needsInputModeSwitchKey
         model.hasFullAccess = hasFullAccess
         if hasFullAccess { Prefs.noteKeyboardHasFullAccess() }
@@ -300,6 +304,10 @@ final class KeyboardModel: ObservableObject {
     var autoShifted = false
     /// A suggestion update is waiting (see `refresh()`).
     var suggestionsQueued = false
+    var lastRefreshCall: CFTimeInterval = 0
+    var firstQueuedAt: CFTimeInterval = 0
+    var suggestionGeneration = 0
+    var lastTopicRead: CFTimeInterval = 0
     /// The autocorrect switch in the app, read when the keyboard comes up rather than on every key.
     var autocorrectPref = Prefs.autocorrect
     var secure = false
