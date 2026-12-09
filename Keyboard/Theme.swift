@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 import UIKit
 
 /// The keyboard's colours and shapes, from the theme chosen in the Hushkeys app (`ThemeSpec`).
@@ -54,7 +55,7 @@ enum Theme {
         if let newMedia {
             newPhoto = UIImage(cgImage: newMedia.still)
         } else if new.photo {
-            newPhoto = UIImage(contentsOfFile: Prefs.themePhotoURL.path)
+            newPhoto = Self.keyboardPhoto(Prefs.themePhotoURL)
         } else if let newTexture {
             // Pool Light plays its ripples live; its still only needs to be small.
             let size = newTexture == .caustics ? CGSize(width: 110, height: 82) : ThemeTexture.keyboardSize
@@ -136,6 +137,27 @@ extension Color {
 }
 
 /// The keyboard's background for themes that have one.
+extension Theme {
+    /// Your photo, cut to the keyboard's shape before it's drawn. The keyboard only ever shows a wide band of
+    /// it (scaled to fill), so a tall photo would otherwise hold twice the memory for rows nobody sees.
+    static func keyboardPhoto(_ url: URL) -> UIImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let full = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        let width = full.width, height = full.height
+        // The keyboard is always wider than 1.25 to 1, so a band that shape keeps everything it shows.
+        let keptHeight = min(height, Int((Double(width) / 1.25).rounded(.up)))
+        guard keptHeight < height else { return UIImage(cgImage: full) }
+        let top = (height - keptHeight) / 2
+        guard let ctx = CGContext(data: nil, width: width, height: keptHeight, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return UIImage(cgImage: full) }
+        // Core Graphics counts up from the bottom: shift the photo down so its middle band lands in the context.
+        ctx.draw(full, in: CGRect(x: 0, y: -(height - top - keptHeight), width: width, height: height))
+        guard let band = ctx.makeImage() else { return UIImage(cgImage: full) }
+        return UIImage(cgImage: band)
+    }
+}
+
 struct ThemeBackground: View {
     @Environment(\.colorScheme) private var scheme
 

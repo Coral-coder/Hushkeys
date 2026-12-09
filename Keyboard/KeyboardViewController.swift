@@ -248,7 +248,7 @@ final class KeyboardModel: ObservableObject {
     @Published var rainHeld = false
     var rainPauses = Prefs.rainPausesWhileTyping
     var rainHoldTask: Task<Void, Never>?
-    /// iOS warned the keyboard it's short of memory: the rain stops until the keyboard opens again.
+    /// Memory is running low: caches have been let go once, until memory comes back. The effects keep going.
     @Published var lowMemory = false
     var lastHealthNote: CFTimeInterval = 0
     @Published var aimOverlay = Prefs.aimOverlay
@@ -376,7 +376,7 @@ final class KeyboardModel: ObservableObject {
 
     // MARK: Showing and hiding
 
-    /// Below this much memory left, the rain and live heat stop until the keyboard opens again.
+    /// Below this much memory left, the keyboard lets go of its caches. The rain and live heat always keep going.
     static let lowMemoryMB = 18
     /// Below this much free memory a take ends early, keeping its words, instead of iOS closing the keyboard.
     static let stopListeningMB = 9
@@ -448,15 +448,14 @@ final class KeyboardModel: ObservableObject {
         if now - lastHealthNote > 2 {
             lastHealthNote = now
             KeyboardHealth.note("typing (\(what)), \(healthDetail)")
-            // Running low: drop the moving effects before iOS has to close the keyboard.
+            // Running low: let go of whatever can be made again, once until memory comes back.
             let free = MicTrace.availableMB()
             if !lowMemory, free < Self.lowMemoryMB {
                 lowMemory = true
-                KeyboardHealth.appendNow("memory running low, rain and live heat stopped, \(healthDetail)")
+                let freed = releaseCaches()
+                KeyboardHealth.appendNow("memory running low, gave back \(freed) MB: \(MemoryReport.summary), \(healthDetail)")
             } else if lowMemory, free > Self.lowMemoryMB + 12 {
-                // Memory came back: start the rain and the live heat again without waiting for the next open.
                 lowMemory = false
-                KeyboardHealth.appendNow("memory back, rain and live heat on again, \(healthDetail)")
             }
         }
         guard rainPauses, Theme.rain else { return }
@@ -639,8 +638,8 @@ final class KeyboardModel: ObservableObject {
         }
     }
 
-    /// While a take runs: notes the memory every few seconds (so a closed keyboard says where it stood), drops the
-    /// moving effects when memory runs low, and ends the take cleanly, keeping its words, before iOS would have to
+    /// While a take runs: notes the memory every few seconds (so a closed keyboard says where it stood), lets go of
+    /// caches when memory runs low, and ends the take cleanly, keeping its words, before iOS would have to
     /// close the keyboard.
     private func watchMemoryWhileListening() {
         memoryWatch?.cancel()
@@ -654,7 +653,8 @@ final class KeyboardModel: ObservableObject {
                 if ticks % 5 == 0 { MicTrace.step("listening") }
                 if free < Self.lowMemoryMB, !self.lowMemory {
                     self.lowMemory = true
-                    KeyboardHealth.appendNow("memory running low while listening, rain and live heat stopped, \(self.healthDetail)")
+                    let freed = self.releaseCaches()
+                    KeyboardHealth.appendNow("memory running low while listening, gave back \(freed) MB: \(MemoryReport.summary)")
                 }
                 if free < Self.stopListeningMB {
                     KeyboardHealth.appendNow("memory nearly gone while listening (\(free) MB left), finished the take early")

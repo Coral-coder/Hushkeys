@@ -19,7 +19,7 @@ extension KeyboardModel: KeyGridHost {
             bottomTrim: bottomTrim,
             bottomRowExtra: bottomRowExtra,
             split: isLandscape && splitLandscape && !isNumeric && oneHanded == .off,
-            heatOverlay: (heatOverlay || Theme.thermal) && !lowMemory,
+            heatOverlay: heatOverlay || Theme.thermal,
             aimOverlay: aimOverlay,
             thermalColors: Theme.thermal,
             overlayStamp: overlayStamp,
