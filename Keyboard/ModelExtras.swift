@@ -93,7 +93,7 @@ extension KeyboardModel {
     /// the phone, and nothing runs while you're typing.
     func scheduleToneCheck() {
         toneTask?.cancel()
-        guard toneOn, learning, !secure, ToneChecker.available else {
+        guard toneOn, learning, !secure, ToneChecker.available, ModelMemory.roomy else {
             if toneFlag != nil { toneFlag = nil }
             return
         }

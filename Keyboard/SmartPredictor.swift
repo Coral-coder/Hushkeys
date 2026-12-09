@@ -23,7 +23,7 @@ final class SmartPredictor {
         """
 
     private var usable: Bool {
-        guard Prefs.smartPredictions, !unavailable else { return false }
+        guard Prefs.smartPredictions, !unavailable, ModelMemory.roomy else { return false }
         if case .available = SystemLanguageModel.default.availability { return true }
         return false
     }
@@ -42,7 +42,7 @@ final class SmartPredictor {
         task = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 350_000_000)
             guard !Task.isCancelled else { return }
-            let words = await Self.guess(context)
+            let words = await ModelMemory.measure("Apple Intelligence word guess") { await Self.guess(context) }
             guard !Task.isCancelled, let self else { return }
             self.pending = nil
             guard let words else {

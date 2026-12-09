@@ -382,8 +382,9 @@ final class KeyboardModel: ObservableObject {
     static let stopListeningMB = 9
     /// The mic doesn't start with less than this left: starting it then is what closed the keyboard.
     static let micMinimumMB = 25
-    /// Below this much left, the mic listens with one speech model instead of two.
-    static let blendMinimumMB = 60
+    /// Below this much left, the mic listens with one speech model instead of two. Typing comes first, so the
+    /// second model only joins when there's lots of room.
+    static let blendMinimumMB = 90
     /// With less than this left when the keyboard closes, it starts fresh next time instead (see restartIfBloated).
     static let restartBelowMB = 60
 

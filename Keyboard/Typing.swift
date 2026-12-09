@@ -1013,7 +1013,7 @@ extension KeyboardModel: KeyGridHost {
     /// Replies for the bar when the message is empty and you copied something in the last five minutes.
     /// Asks Apple's on-device model once per copy; nil until the replies are ready (or when there are none).
     private func quickReplySlots() -> [Suggestion]? {
-        guard Prefs.replySuggestions, Prefs.clipboardTray, hasFullAccess, ReplySuggester.available,
+        guard Prefs.replySuggestions, Prefs.clipboardTray, hasFullAccess, ReplySuggester.available, ModelMemory.roomy,
               proxy()?.documentContextAfterInput?.isEmpty != false,
               let copied = ClipboardTray.shared.items.first, Date().timeIntervalSince(copied.at) < 300
         else { return nil }
