@@ -52,6 +52,10 @@ struct AssistPanel: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            // Every tab's list keeps a little room under its last row, and a short one doesn't bounce.
+            .contentMargins(.bottom, 8, for: .scrollContent)
+            .scrollBounceBehavior(.basedOnSize)
+            .clipped()
         }
         .padding(.top, 4)
         .onAppear { if model.toneFlag != nil { tab = .tone } }
@@ -337,15 +341,14 @@ private struct ToolsTab: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 8) {
-                HStack(spacing: 6) {
+                // One row of five, so the tab fits the keyboard's height even without the number row.
+                HStack(spacing: 5) {
                     tool("Undo", "arrow.uturn.backward", enabled: model.canUndo) { model.undoLast() }
                     tool("Voice only", "waveform") { model.panelOpen = false; model.toggleExpanded() }
                     tool(model.size == .full ? "Slim here" : "Full here",
                          model.size == .full ? "rectangle.compress.vertical" : "rectangle.expand.vertical") {
                         model.setSize(model.size == .full ? .slim : .full)
                     }
-                }
-                HStack(spacing: 6) {
                     tool("Left hand", "keyboard.onehanded.left", on: model.oneHanded == .left) {
                         model.setOneHanded(model.oneHanded == .left ? .off : .left); model.panelOpen = false
                     }
@@ -353,14 +356,14 @@ private struct ToolsTab: View {
                         model.setOneHanded(model.oneHanded == .right ? .off : .right); model.panelOpen = false
                     }
                 }
-                Text(model.size == .full ? "Slim hides the number row \(model.sizePlace)." : "Slim \(model.sizePlace).")
+                Text((model.size == .full ? "Slim hides the number row \(model.sizePlace)." : "Slim \(model.sizePlace).")
+                     + " Hold the space bar and slide to move the cursor.")
                     .font(.system(size: 12))
                     .foregroundStyle(Color.hkSecondary)
-                Text("Hold the space bar and slide to move the cursor.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.hkSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 8)
+            .padding(.horizontal, 6)
         }
     }
 
@@ -369,7 +372,7 @@ private struct ToolsTab: View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 17))
-                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
             }
             .foregroundStyle(on ? Color(uiColor: Theme.actionLabel) : Color.hkLabel)
             .frame(maxWidth: .infinity, minHeight: 50)
