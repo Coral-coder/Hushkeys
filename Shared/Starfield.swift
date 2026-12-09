@@ -1,15 +1,16 @@
 import SwiftUI
 
 /// The Nebula theme's sky: soft purple, pink and teal gas clouds with stars over them, drawn in one Canvas.
-/// The stars twinkle slowly (8 frames a second) when theme animation is on, and hold still in Low Power Mode,
-/// with Reduce Motion, or with animation off.
+/// The stars twinkle slowly (8 frames a second, 4 in Low Power Mode) when theme animation is on,
+/// and hold still with Reduce Motion or with animation off.
 struct Starfield: View {
     var animated: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let frozen = !animated || reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled
-        TimelineView(.animation(minimumInterval: 1.0 / 8, paused: frozen)) { timeline in
+        let frozen = !animated || reduceMotion
+        let fps: Double = ProcessInfo.processInfo.isLowPowerModeEnabled ? 4 : 8
+        TimelineView(.animation(minimumInterval: 1.0 / fps, paused: frozen)) { timeline in
             Canvas { context, size in
                 Self.draw(in: &context, size: size, time: frozen ? 0 : timeline.date.timeIntervalSinceReferenceDate)
             }

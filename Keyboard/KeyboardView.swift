@@ -8,19 +8,33 @@ struct KeyboardView: View {
             if model.showsKeys {
                 toolbar
                     .frame(height: model.toolbarHeight)
-                if model.emojiOpen && !model.isNumeric {
-                    EmojiPanel(model: model)
-                        .frame(height: model.gridHeight)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if model.panelOpen {
-                    AssistPanel(model: model)
-                        .frame(height: model.gridHeight)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                } else if model.oneHanded != .off && !model.isLandscape {
-                    oneHandedKeys
-                } else {
-                    KeyGrid(model: model)
+                ZStack(alignment: .top) {
+                    // The keys stay put while emoji or the panel is up, moved out of sight rather than removed.
+                    // Removed and added back, every key's glass was made again and faded in, and on iOS 26.1
+                    // and later glass that's faded in from nothing can stay invisible (Apple forum thread
+                    // 808410): the keys' glass flickered away. Never faded, never removed.
+                    Group {
+                        if model.oneHanded != .off && !model.isLandscape {
+                            oneHandedKeys
+                        } else {
+                            KeyGrid(model: model)
+                        }
+                    }
+                    .offset(y: keysCovered ? 3000 : 0)
+                    .allowsHitTesting(!keysCovered)
+                    .accessibilityHidden(keysCovered)
+                    .transaction { $0.animation = nil }
+                    if model.emojiOpen && !model.isNumeric {
+                        EmojiPanel(model: model)
+                            .frame(height: model.gridHeight)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    } else if model.panelOpen {
+                        AssistPanel(model: model)
+                            .frame(height: model.gridHeight)
+                            .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
                 }
+                .frame(height: model.gridHeight, alignment: .top)
             } else {
                 voiceStrip
             }
@@ -55,6 +69,9 @@ struct KeyboardView: View {
         }
         .id(model.themeVersion)
     }
+
+    /// Emoji or the panel is showing where the keys go.
+    private var keysCovered: Bool { (model.emojiOpen && !model.isNumeric) || model.panelOpen }
 
     // MARK: Keyboard mode
 

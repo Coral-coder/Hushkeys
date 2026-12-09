@@ -7,6 +7,9 @@ import UIKit
 /// per frame. It holds still on one frame with theme animation off, Reduce Motion on or in Low Power Mode,
 /// and does nothing at all while it isn't on screen or the app it's in is in the background.
 struct AnimatedBackground: UIViewRepresentable {
+    /// Posted when the keyboard is about to show, so a background that missed the host's foreground notice moves again.
+    static let keyboardAppeared = Notification.Name("HushkeysKeyboardAppeared")
+
     enum Source: Equatable {
         case media(FrameSequence)
         case caustics(CausticsLook)
@@ -66,6 +69,7 @@ final class LoopingLayerView: UIView {
         center.addObserver(self, selector: #selector(conditionsChanged), name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(hostWentAway), name: .NSExtensionHostDidEnterBackground, object: nil)
         center.addObserver(self, selector: #selector(hostCameBack), name: .NSExtensionHostWillEnterForeground, object: nil)
+        center.addObserver(self, selector: #selector(keyboardAppeared), name: AnimatedBackground.keyboardAppeared, object: nil)
         #if HUSHKEYS_APP
         // In the app's own preview, the app is the host.
         center.addObserver(self, selector: #selector(hostWentAway), name: UIApplication.didEnterBackgroundNotification, object: nil)
@@ -155,7 +159,17 @@ final class LoopingLayerView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        // Being put on screen means a host is showing the keyboard now. The background and foreground
+        // notices can come from different apps, so a missed "came back" must not keep the motion stopped.
+        if window != nil { hostActive = true }
         updateTicking()
+    }
+
+    @objc private func keyboardAppeared() {
+        DispatchQueue.main.async { [weak self] in
+            self?.hostActive = true
+            self?.updateTicking()
+        }
     }
 
     @objc private func conditionsChanged() {
@@ -177,9 +191,11 @@ final class LoopingLayerView: UIView {
     }
 
     private var canMove: Bool {
-        wantsMotion && hostActive && window != nil
-            && !UIAccessibility.isReduceMotionEnabled && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        wantsMotion && hostActive && window != nil && !UIAccessibility.isReduceMotionEnabled
     }
+
+    /// Low Power Mode halves the frame rate instead of stopping the motion.
+    private var speed: Float { ProcessInfo.processInfo.isLowPowerModeEnabled ? 0.5 : 1 }
 
     private func updateTicking() {
         guard let source, canMove else {
@@ -191,7 +207,7 @@ final class LoopingLayerView: UIView {
             guard sequence.count > 1 else { ticker.stop(); return }
             // The GIF's own rate, but never more than 20 frames a second.
             let shortest = sequence.info.delays.map { max($0, BackgroundMedia.minDelay) }.min() ?? 0.1
-            ticker.start(fps: Float(min(20, max(4, 1 / shortest)))) { [weak self] now in self?.tick(now) }
+            ticker.start(fps: Float(min(20, max(4, 1 / shortest))) * speed) { [weak self] now in self?.tick(now) }
         case .caustics:
             if causticFrames.isEmpty {
                 Caustics.loadFrames { [weak self] frames in
@@ -201,7 +217,7 @@ final class LoopingLayerView: UIView {
                 }
                 return
             }
-            ticker.start(fps: Float(Caustics.fps)) { [weak self] now in self?.tick(now) }
+            ticker.start(fps: Float(Caustics.fps) * speed) { [weak self] now in self?.tick(now) }
         }
     }
 

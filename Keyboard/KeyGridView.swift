@@ -418,8 +418,14 @@ final class KeyGridView: UIView {
     /// Tints each key's glass from the theme. Only touches a key whose tint or corner changed, so typing stays
     /// smooth and glass never re-appears mid-typing.
     private func refreshGlass() {
-        glassContainer.frame = bounds
-        glassContainer.isHidden = !Theme.glass
+        // Never animated: a glass effect set inside an animation fades in, and glass that starts faded out
+        // can stay invisible on iOS 26.1 and later.
+        UIView.performWithoutAnimation { applyGlass() }
+    }
+
+    private func applyGlass() {
+        if glassContainer.frame != bounds { glassContainer.frame = bounds }
+        if glassContainer.isHidden != !Theme.glass { glassContainer.isHidden = !Theme.glass }
         guard Theme.glass else { return }
         let radius = Double(Theme.keyCorner)
         if glassTints.count != keys.count { glassTints = Array(repeating: nil, count: keys.count); glassRadius = -1 }

@@ -371,9 +371,14 @@ final class KeyboardModel: ObservableObject {
             lastHealthNote = now
             KeyboardHealth.note("typing (\(what)), \(healthDetail)")
             // Running low: drop the moving effects before iOS has to close the keyboard.
-            if !lowMemory, MicTrace.availableMB() < Self.lowMemoryMB {
+            let free = MicTrace.availableMB()
+            if !lowMemory, free < Self.lowMemoryMB {
                 lowMemory = true
                 KeyboardHealth.appendNow("memory running low, rain and live heat stopped, \(healthDetail)")
+            } else if lowMemory, free > Self.lowMemoryMB + 12 {
+                // Memory came back: start the rain and the live heat again without waiting for the next open.
+                lowMemory = false
+                KeyboardHealth.appendNow("memory back, rain and live heat on again, \(healthDetail)")
             }
         }
         guard rainPauses, Theme.rain else { return }
@@ -388,6 +393,7 @@ final class KeyboardModel: ObservableObject {
 
     func keyboardWillAppear() {
         lowMemory = false
+        NotificationCenter.default.post(name: AnimatedBackground.keyboardAppeared, object: nil)
         rainHeld = false
         rainPauses = Prefs.rainPausesWhileTyping
         KeyboardHealth.opened(healthDetail)
