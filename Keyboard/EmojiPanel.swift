@@ -76,6 +76,9 @@ struct EmojiPanel: View {
     }
 
     private func start() {
+        // A line in the keyboard's health notes, so if opening emoji ever closes the keyboard, the app shows
+        // how much memory it had.
+        KeyboardHealth.appendNow("emoji opened, \(MicTrace.availableMB()) MB free")
         recents = Prefs.emojiRecents
         recentsShown = recents
         tones = Prefs.emojiTones
@@ -183,9 +186,13 @@ struct EmojiPanel: View {
     private var emojiGrid: some View {
         if let catalog {
             GeometryReader { geo in
-                let rows = Self.rowCount(for: geo.size.height - titleHeight)
-                let side = floor((geo.size.height - titleHeight) / CGFloat(rows))
-                strip(catalog: catalog, rows: rows, side: side)
+                let height = geo.size.height.isFinite ? geo.size.height : 0
+                // Before the first real layout the height can be 0: draw nothing rather than negative sizes.
+                if height - titleHeight >= 60 {
+                    let rows = Self.rowCount(for: height - titleHeight)
+                    let side = floor((height - titleHeight) / CGFloat(rows))
+                    strip(catalog: catalog, rows: rows, side: side)
+                }
             }
         } else {
             ProgressView()
@@ -269,6 +276,7 @@ struct EmojiPanel: View {
         }
         columns = built
         columnsKey = key
+        KeyboardHealth.appendNow("emoji strip ready, \(built.count) columns of \(rows), \(MicTrace.availableMB()) MB free")
         if let start = built.first(where: { $0.section == category && $0.first }) {
             leadingColumn = start.id
         }

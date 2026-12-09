@@ -35,6 +35,8 @@ struct KeyboardView: View {
                     }
                 }
                 .frame(height: model.gridHeight, alignment: .top)
+                // The keys moved out of sight under emoji or the panel are cut off here, so they cost nothing to draw.
+                .clipped()
             } else {
                 voiceStrip
             }

@@ -782,10 +782,16 @@ extension KeyboardModel: KeyGridHost {
             let words = corrector.predictions(around, limit: 3, smart: guesses ?? [])
             // Likeliest in the middle, like Apple's keyboard.
             let ordered = words.count == 3 ? [words[1], words[0], words[2]] : words
-            setSuggestions(ordered.map {
+            var slots = ordered.map {
                 Suggestion(text: shift == .on ? $0.prefix(1).uppercased() + $0.dropFirst() : $0, kind: .prediction,
                            isDefault: $0 == words.first && words.count == 3)
-            })
+            }
+            // Right after one space, the word just finished keeps its emoji: tapping it adds the emoji
+            // after the word ("pizza " becomes "pizza 🍕 "). A second space or a new word moves on.
+            if let emoji = emojiAfterSpace(text) {
+                if slots.count == 3 { slots[2] = emoji } else { slots.append(emoji) }
+            }
+            setSuggestions(slots)
             return
         }
         let around = typingContext()
@@ -815,6 +821,15 @@ extension KeyboardModel: KeyGridHost {
             if shown.count == 3 { shown[2] = emoji } else { shown.append(emoji) }
         }
         setSuggestions(shown)
+    }
+
+    /// The emoji for the word before the cursor, when the text ends in that word and exactly one space.
+    private func emojiAfterSpace(_ text: String) -> Suggestion? {
+        guard text.hasSuffix(" "), !text.hasSuffix("  ") else { return nil }
+        let body = text.dropLast()
+        let word = String(body.reversed().prefix(while: { $0.isLetter || $0 == "'" || $0 == "’" }).reversed())
+        guard !word.isEmpty, word.count == body.count || body.dropLast(word.count).last?.isLetter == false else { return nil }
+        return emojiSuggestion(for: word)
     }
 
     /// Remembers a word you finished, for your own predictions and the subject you're writing about.
