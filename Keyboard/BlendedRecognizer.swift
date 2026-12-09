@@ -29,7 +29,8 @@ final class BlendedRecognizer {
     /// Called once, the first time either model reports words.
     var onFirstWords: (() -> Void)?
 
-    func start() async throws {
+    /// `single`: the newer model alone, for when the keyboard is short of memory.
+    func start(single: Bool = false) async throws {
         let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
         let installed = await SpeechTranscriber.installedLocales
         guard installed.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) else {
@@ -37,7 +38,7 @@ final class BlendedRecognizer {
         }
         let main = SpeechTranscriber(locale: locale, preset: .progressiveTranscription)
         var other: DictationTranscriber?
-        if let dictationLocale = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
+        if !single, let dictationLocale = await DictationTranscriber.supportedLocale(equivalentTo: locale) {
             let preset = DictationTranscriber.Preset.progressiveLongDictation
             var hints = preset.contentHints
             if Prefs.accentHint { hints.insert(.atypicalSpeech) }
@@ -66,8 +67,8 @@ final class BlendedRecognizer {
         hasOther = other != nil
         favoured = Set(PersonalSpeech.listenFor.map { VoiceBlend.key($0) })
         // Bounded, so audio can't pile up in the keyboard's small memory if the models fall behind:
-        // about a minute of 16 kHz chunks.
-        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(600))
+        // about half a minute of 16 kHz chunks.
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(300))
         let analyzer = SpeechAnalyzer(modules: modules)
         if let other {
             // Your names and words, for the dictation model (the only one that takes them).

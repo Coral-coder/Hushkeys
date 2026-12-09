@@ -77,6 +77,15 @@ final class T9Index: @unchecked Sendable {
         building = false
     }
 
+    /// Lets the index go when the keypad is off (rebuilt the next time it's turned on).
+    func release() {
+        lock.lock(); defer { lock.unlock() }
+        guard ready, !building else { return }
+        keys = []
+        ids = []
+        ready = false
+    }
+
     /// Words whose whole sequence is `digits`, most common first.
     func exact(_ digits: String, limit: Int) -> [Int32] {
         lock.lock(); defer { lock.unlock() }

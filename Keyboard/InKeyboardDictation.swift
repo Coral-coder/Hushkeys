@@ -24,6 +24,8 @@ final class InKeyboardDictation {
     private let blended = BlendedRecognizer()
     /// True when this take listens with the two blended models, false for the older recognizer alone.
     private var usingBlend = false
+    /// Listen with the newer speech model alone instead of two, when the keyboard is short of memory.
+    var singleModel = false
     /// How likely a lowercase word is after the one before (from the keyboard's corrector), for the blend.
     var score: ((String, String?) -> Float)? {
         get { blended.score }
@@ -47,12 +49,12 @@ final class InKeyboardDictation {
             KeyboardHealth.appendNow("Blended dictation turned itself off: the keyboard closed while it was starting")
         }
         if Prefs.blendSpeechModels, !Prefs.blendStoodDown {
-            MicTrace.step("starting the blended speech models")
+            MicTrace.step(singleModel ? "starting the newer speech model alone (memory is tight)" : "starting the blended speech models")
             Prefs.blendStarting = true
             blended.onText = { [weak self] text in self?.onLiveText?(text) }
             blended.onFirstWords = { Prefs.blendStarting = false }
             do {
-                try await blended.start()
+                try await blended.start(single: singleModel)
                 usingBlend = true
             } catch {
                 Prefs.blendStarting = false
