@@ -65,7 +65,9 @@ final class BlendedRecognizer {
         mainFinal = ""; mainHeard = ""; otherFinal = ""; otherHeard = ""
         hasOther = other != nil
         favoured = Set(PersonalSpeech.listenFor.map { VoiceBlend.key($0) })
-        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream()
+        // Bounded, so audio can't pile up in the keyboard's small memory if the models fall behind:
+        // about a minute of 16 kHz chunks.
+        let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(600))
         let analyzer = SpeechAnalyzer(modules: modules)
         if let other {
             // Your names and words, for the dictation model (the only one that takes them).

@@ -79,7 +79,11 @@ extension KeyboardModel {
     // MARK: Emoji for words
 
     func emojiSuggestion(for word: String) -> Suggestion? {
-        guard emojiOn, word.count >= 2, let emoji = EmojiWords.emoji(for: word.lowercased()).first else { return nil }
+        guard emojiOn, word.count >= 2 else { return nil }
+        let lower = word.lowercased()
+        // The hand-made list first (it knows "lol" and "omw"), then the emoji's own names.
+        guard let emoji = EmojiWords.emoji(for: lower).first ?? (lower.count >= 3 ? EmojiNameIndex.shared.emoji(for: lower) : nil)
+        else { return nil }
         return Suggestion(text: emoji, kind: .emoji)
     }
 

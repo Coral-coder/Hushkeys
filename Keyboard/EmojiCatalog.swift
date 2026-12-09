@@ -165,3 +165,67 @@ enum EmojiCatalog {
         return categories
     }
 }
+
+/// Emoji by the words in their Unicode names, for suggestions the hand-made list (EmojiWords) doesn't cover:
+/// "pizza" -> 🍕, "giraffe" -> 🦒, "japan" -> 🇯🇵. Built once, off the main thread, from the bundled emoji file
+/// only (not the whole emoji section), the first time the keyboard shows with emoji suggestions on.
+final class EmojiNameIndex: @unchecked Sendable {
+    static let shared = EmojiNameIndex()
+
+    private let lock = NSLock()
+    private var table: [String: String]?
+    private var building = false
+
+    /// Words in emoji names too general to stand for one emoji.
+    private static let skipped: Set<String> = [
+        "with", "without", "and", "the", "for", "from", "face", "sign", "button", "symbol", "mark", "flag",
+        "skin", "tone", "light", "medium", "dark", "small", "large", "big", "white", "black", "person", "people",
+        "hand", "hands", "open", "closed", "left", "right", "up", "down", "over", "under", "squared", "circled",
+        "old", "new", "high", "low", "keycap", "selector", "type", "two", "one", "three", "red", "blue", "green",
+        "yellow", "orange", "purple", "brown", "heavy", "double", "single", "japanese", "button:", "mark:"]
+
+    /// The emoji for a lowercase word, or nil when there's none or the index isn't built yet.
+    func emoji(for word: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard let table else { return nil }
+        if let hit = table[word] { return hit }
+        if word.count > 3, word.hasSuffix("s") { return table[String(word.dropLast())] }
+        return nil
+    }
+
+    /// Starts building the index in the background, once.
+    func prepare() {
+        lock.lock()
+        let start = table == nil && !building
+        if start { building = true }
+        lock.unlock()
+        guard start else { return }
+        Task.detached(priority: .utility) { [self] in
+            let built = Self.build()
+            self.lock.lock()
+            self.table = built
+            self.building = false
+            self.lock.unlock()
+        }
+    }
+
+    private static func build() -> [String: String] {
+        guard let url = Bundle.main.url(forResource: "emoji", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        var exact: [String: String] = [:]
+        var byWord: [String: String] = [:]
+        for line in text.split(whereSeparator: { $0.isNewline }) where !line.hasPrefix("#") && !line.hasPrefix("@") {
+            let parts = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard parts.count >= 2, !parts[0].isEmpty else { continue }
+            let emoji = String(parts[0])
+            let name = parts[1].lowercased().replacingOccurrences(of: "flag: ", with: "")
+            let words = name.split(whereSeparator: { !$0.isLetter }).map(String.init)
+            if words.count == 1, let only = words.first, only.count >= 3, exact[only] == nil { exact[only] = emoji }
+            for word in words where word.count >= 3 && !skipped.contains(word) && byWord[word] == nil {
+                byWord[word] = emoji
+            }
+        }
+        // A name that is just the word ("dog") beats a longer name that has it ("dog face").
+        return byWord.merging(exact) { _, exactOne in exactOne }
+    }
+}

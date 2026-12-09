@@ -2,7 +2,8 @@ import Foundation
 
 /// Blends two transcripts of the same take, word by word. Where the two models agree the words stand. Where
 /// they differ, each version of that stretch is read against how you type (your words, your word pairs and
-/// the bundled ones), and the one that reads more like you wins; the main model keeps close calls.
+/// the bundled ones), and the other model wins only when it reads clearly more like you; the main model keeps
+/// close calls, so a rarer word it heard (a name, slang) isn't swapped for a commoner one.
 enum VoiceBlend {
     /// `score(word, previous)`: how likely lowercase `word` is after lowercase `previous` (nil at the start),
     /// on a 0...9 log scale where higher is likelier. `favoured` are your own names and words (lowercase).
@@ -78,9 +79,9 @@ enum VoiceBlend {
         if a.isEmpty {
             let keys = b.map(key)
             if keys.first == previous || keys.last == next { return [] }
-            return reading(b, previous: previous, next: next, favoured: favoured, score: score) >= 4.5 ? b : []
+            return reading(b, previous: previous, next: next, favoured: favoured, score: score) >= 5.0 ? b : []
         }
-        let mainReads = reading(a, previous: previous, next: next, favoured: favoured, score: score) + 0.4
+        let mainReads = reading(a, previous: previous, next: next, favoured: favoured, score: score) + 1.0
         let otherReads = reading(b, previous: previous, next: next, favoured: favoured, score: score)
         return otherReads > mainReads ? dressed(b, like: a) : a
     }

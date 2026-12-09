@@ -194,6 +194,7 @@ final class KeyboardModel: ObservableObject {
     private var listeningLocally = false
     /// True from the tap until the mic is open or has failed, so a second tap can't start a second one.
     private var startingLocally = false
+    private var memoryWatch: Task<Void, Never>?
 
     let corrector = Corrector()
     let feedback = Feedback()
@@ -358,6 +359,8 @@ final class KeyboardModel: ObservableObject {
 
     /// Below this much memory left, the rain and live heat stop until the keyboard opens again.
     static let lowMemoryMB = 18
+    /// Below this much free memory a take ends early, keeping its words, instead of iOS closing the keyboard.
+    static let stopListeningMB = 9
 
     /// What the health notes say about the keyboard's state, in a few words.
     var healthDetail: String {
@@ -410,6 +413,7 @@ final class KeyboardModel: ObservableObject {
         splitLandscape = Prefs.splitLandscape
         oneHanded = Prefs.oneHanded
         emojiOn = Prefs.emojiSuggestions
+        if emojiOn { EmojiNameIndex.shared.prepare() }
         toneOn = Prefs.toneCheck
         overlayStamp += 1
         panelOpen = false
@@ -517,6 +521,7 @@ final class KeyboardModel: ObservableObject {
                 // Still open: if the keyboard dies while listening, the next tap says so.
                 MicTrace.step("listening")
                 Prefs.clearKeyboardMicProblem()
+                watchMemoryWhileListening()
             } catch {
                 startingLocally = false
                 MicTrace.end("didn't start: \(Self.describe(error))")
@@ -532,6 +537,33 @@ final class KeyboardModel: ObservableObject {
                     mic = .idle
                     clearLive()
                     if !automatic { showNotice(Self.shortReason(error)) }
+                }
+            }
+        }
+    }
+
+    /// While a take runs: notes the memory every few seconds (so a closed keyboard says where it stood), drops the
+    /// moving effects when memory runs low, and ends the take cleanly, keeping its words, before iOS would have to
+    /// close the keyboard.
+    private func watchMemoryWhileListening() {
+        memoryWatch?.cancel()
+        memoryWatch = Task { @MainActor [weak self] in
+            var ticks = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, self.listeningLocally, self.mic == .listening else { return }
+                ticks += 1
+                let free = MicTrace.availableMB()
+                if ticks % 5 == 0 { MicTrace.step("listening") }
+                if free < Self.lowMemoryMB, !self.lowMemory {
+                    self.lowMemory = true
+                    KeyboardHealth.appendNow("memory running low while listening, rain and live heat stopped, \(self.healthDetail)")
+                }
+                if free < Self.stopListeningMB {
+                    KeyboardHealth.appendNow("memory nearly gone while listening (\(free) MB left), finished the take early")
+                    self.stopLocal()
+                    self.showNotice("Memory ran low, so I finished listening early and kept your words.", seconds: 8)
+                    return
                 }
             }
         }
@@ -579,6 +611,7 @@ final class KeyboardModel: ObservableObject {
     }
 
     private func stopLocal(then action: (() -> Void)? = nil) {
+        memoryWatch?.cancel()
         mic = .transcribing
         MicTrace.step("stopping")
         Task {
@@ -606,6 +639,7 @@ final class KeyboardModel: ObservableObject {
 
     /// The keyboard is going away. Live words already typed stay where they are.
     func stopIfListening() {
+        memoryWatch?.cancel()
         if listeningLocally {
             listeningLocally = false
             startingLocally = false

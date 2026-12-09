@@ -182,6 +182,11 @@ final class Corrector {
 
     // MARK: Fixes
 
+    /// How likely a fix has to read (Zipf scale, after its slip penalty) before autocorrect makes it on its own.
+    static let autocorrectFloor: Float = 3.0
+    /// How far the best fix has to be ahead of the next one before autocorrect makes it on its own.
+    static let autocorrectMargin: Float = 0.35
+
     /// The fix autocorrect would make on the next space or punctuation, or nil to leave the word alone.
     func autocorrection(for word: String, _ context: TypingContext = TypingContext()) -> String? {
         guard word.count >= 1 else { return nil }
@@ -197,7 +202,11 @@ final class Corrector {
         guard word.count >= 2 else { return nil }
         if word.lowercased() == "i'm" || word.lowercased() == "im" { return matchCase("I'm", like: word) }
         if isKnown(word) { return nil }
-        guard let best = ranked(for: word, context).first, best.score >= 2.6 else { return nil }
+        let options = ranked(for: word, context)
+        guard let best = options.first, best.score >= Self.autocorrectFloor else { return nil }
+        // A close call between two words is the context guessing, not a clear fix: leave the word for you
+        // to pick from the suggestions instead of swapping it on the space.
+        if options.count > 1, best.score - options[1].score < Self.autocorrectMargin { return nil }
         return matchCase(best.word, like: word)
     }
 

@@ -757,6 +757,10 @@ extension KeyboardModel: KeyGridHost {
             var slots = [Suggestion(text: swipe.word, kind: .swipe, isDefault: true)]
             if let first = others.first { slots.insert(Suggestion(text: first, kind: .swipe), at: 0) }
             if others.count > 1 { slots.append(Suggestion(text: others[1], kind: .swipe)) }
+            // An emoji for the swiped word too, like typed words get.
+            if let emoji = emojiSuggestion(for: swipe.word) {
+                if slots.count == 3 { slots[2] = emoji } else { slots.append(emoji) }
+            }
             setSuggestions(slots)
             return
         }
