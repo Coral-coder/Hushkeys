@@ -92,53 +92,80 @@ struct EmojiPanel: View {
         }
     }
 
-    // MARK: Browsing
+    // MARK: Browsing, laid out like Apple's: one strip that scrolls sideways through every category
+
+    /// One column of the strip: a few emoji stacked, and the category's name over its first column.
+    private struct Column: Identifiable {
+        let id: Int
+        let section: String
+        let first: Bool
+        let items: [EmojiItem]
+    }
+
+    /// The strip's columns for the current row count, rebuilt only when the rows or the catalog change.
+    @State private var columns: [Column] = []
+    @State private var columnsKey = ""
+    /// The column at the strip's left edge, which the category bar follows. Setting it scrolls there.
+    @State private var leadingColumn: Int?
+    private let titleHeight: CGFloat = 15
 
     private var browse: some View {
         VStack(spacing: 0) {
             header
-                .frame(height: 30)
+                .frame(height: 28)
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             footer
-                .frame(height: 36)
+                .frame(height: 34)
         }
     }
 
     private var header: some View {
         HStack(spacing: 4) {
-            ForEach(Pane.allCases) { item in
-                Button { pane = item } label: {
-                    Text(item.rawValue)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(pane == item ? Color.hkLabel : Color.hkSecondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: 26)
-                        .background(pane == item ? Color.hkKey.opacity(0.7) : Color.clear, in: Capsule())
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
-            Spacer(minLength: 4)
             if pane == .emoji {
-                Text(EmojiCatalog.title(category))
-                    .font(.system(size: 12))
-                    .foregroundStyle(Color.hkSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
                 Button { searching = true; query = "" } label: {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Color.hkLabel)
-                        .frame(width: 36, height: 28)
-                        .contentShape(Rectangle())
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("Search Emoji")
+                            .font(.system(size: 14))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(Color.hkSecondary)
+                    .padding(.horizontal, 9)
+                    .frame(height: 24)
+                    .background(Color.hkKey.opacity(0.55), in: Capsule())
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(catalog == nil)
                 .accessibilityLabel("Search emoji")
+            } else {
+                Spacer(minLength: 0)
+            }
+            ForEach(Pane.allCases) { item in
+                Button { pane = item } label: {
+                    paneLabel(item)
+                        .foregroundStyle(pane == item ? Color.hkLabel : Color.hkSecondary)
+                        .frame(width: 38, height: 24)
+                        .background(pane == item ? Color.hkKey.opacity(0.7) : Color.clear, in: Capsule())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.rawValue)
             }
         }
         .padding(.horizontal, 6)
+    }
+
+    @ViewBuilder
+    private func paneLabel(_ item: Pane) -> some View {
+        switch item {
+        case .emoji: Image(systemName: "face.smiling").font(.system(size: 15, weight: .medium))
+        case .stickers: Image(systemName: "square.on.circle").font(.system(size: 14, weight: .medium))
+        case .gifs: Text("GIF").font(.system(size: 12, weight: .bold))
+        }
     }
 
     @ViewBuilder
@@ -155,25 +182,10 @@ struct EmojiPanel: View {
     @ViewBuilder
     private var emojiGrid: some View {
         if let catalog {
-            let items = itemsFor(category, in: catalog)
-            if items.isEmpty {
-                PanelHint(text: category == EmojiCatalog.recentsID ? "Emoji you use show up here." : "Nothing here yet.")
-            } else {
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 40, maximum: 60), spacing: 0)], spacing: 0) {
-                        ForEach(items, id: \.emoji) { item in
-                            cell(item, size: 28)
-                        }
-                    }
-                    .padding(.horizontal, 4)
-                    if !catalog.fromFile {
-                        Text("Basic list: the full emoji list file is missing from this build.")
-                            .font(.system(size: 11))
-                            .foregroundStyle(Color.hkSecondary)
-                            .padding(.vertical, 6)
-                    }
-                }
-                .id(category)
+            GeometryReader { geo in
+                let rows = Self.rowCount(for: geo.size.height - titleHeight)
+                let side = floor((geo.size.height - titleHeight) / CGFloat(rows))
+                strip(catalog: catalog, rows: rows, side: side)
             }
         } else {
             ProgressView()
@@ -181,11 +193,94 @@ struct EmojiPanel: View {
         }
     }
 
-    private func itemsFor(_ id: String, in catalog: EmojiCatalog.Loaded) -> [EmojiItem] {
-        if id == EmojiCatalog.recentsID {
-            return recentsShown.map { EmojiItem(emoji: $0, name: "", tones: []) }
+    /// As many rows as fit at a comfortable size: 3 to 5, like Apple's.
+    static func rowCount(for height: CGFloat) -> Int { min(5, max(3, Int(height / 29))) }
+
+    private func strip(catalog: EmojiCatalog.Loaded, rows: Int, side: CGFloat) -> some View {
+        let width = max(side + 8, 40)
+        return ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 0) {
+                ForEach(columns) { column in
+                    columnView(column, side: side, width: width)
+                }
+                if !catalog.fromFile {
+                    Text("Basic list: the full emoji list file is missing from this build.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.hkSecondary)
+                        .frame(width: 160)
+                        .padding(.top, titleHeight)
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.horizontal, 4)
         }
-        return catalog.categories.first(where: { $0.id == id })?.items ?? []
+        .scrollPosition(id: $leadingColumn, anchor: .leading)
+        .onChange(of: leadingColumn) { _, id in
+            guard let id, columns.indices.contains(id) else { return }
+            let section = columns[id].section
+            if category != section { category = section }
+        }
+        .task(id: "\(rows)-\(catalog.categories.count)-\(recentsShown.count)") {
+            rebuildColumns(catalog: catalog, rows: rows)
+        }
+    }
+
+    private func columnView(_ column: Column, side: CGFloat, width: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            Color.clear
+                .frame(height: titleHeight)
+                .overlay(alignment: .leading) {
+                    if column.first {
+                        Text(EmojiCatalog.title(column.section).uppercased())
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(Color.hkSecondary)
+                            .lineLimit(1)
+                            .fixedSize()
+                            .padding(.leading, 4)
+                    }
+                }
+            ForEach(column.items, id: \.emoji) { item in
+                cell(item, size: max(20, side * 0.74))
+                    .frame(width: width, height: side)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: width)
+        .zIndex(column.first ? 1 : 0)
+    }
+
+    /// Splits every category, Frequently used first, into columns of `rows` emoji, read top to bottom.
+    private func rebuildColumns(catalog: EmojiCatalog.Loaded, rows: Int) {
+        let key = "\(rows)-\(catalog.categories.count)-\(recentsShown.joined())"
+        guard key != columnsKey else { return }
+        var built: [Column] = []
+        var sections: [(String, [EmojiItem])] = []
+        if !recentsShown.isEmpty {
+            sections.append((EmojiCatalog.recentsID, recentsShown.map { EmojiItem(emoji: $0, name: "", tones: []) }))
+        }
+        sections += catalog.categories.map { ($0.id, $0.items) }
+        for (section, items) in sections {
+            var index = 0
+            while index < items.count {
+                let slice = Array(items[index..<min(index + rows, items.count)])
+                built.append(Column(id: built.count, section: section, first: index == 0, items: slice))
+                index += rows
+            }
+        }
+        columns = built
+        columnsKey = key
+        if let start = built.first(where: { $0.section == category && $0.first }) {
+            leadingColumn = start.id
+        }
+    }
+
+    /// Scrolls the strip to a category's first column.
+    private func jump(to section: String) {
+        if section == EmojiCatalog.recentsID, recentsShown != recents { recentsShown = recents }
+        category = section
+        if let start = columns.first(where: { $0.section == section && $0.first }) {
+            withAnimation(.easeOut(duration: 0.2)) { leadingColumn = start.id }
+        }
     }
 
     /// One emoji: tap to type it (in the skin tone you last picked), hold for its skin tones.
@@ -193,7 +288,7 @@ struct EmojiPanel: View {
         let shown = shownEmoji(item)
         return Text(shown)
             .font(.system(size: size))
-            .frame(maxWidth: .infinity, minHeight: size + 14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { typeEmoji(shown) }
             .onLongPressGesture(minimumDuration: 0.35) {
@@ -227,7 +322,7 @@ struct EmojiPanel: View {
                 Text("ABC")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Color.hkLabel)
-                    .frame(width: 48, height: 32)
+                    .frame(width: 48, height: 30)
                     .background(Color.hkSpecial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .contentShape(Rectangle())
             }
@@ -244,7 +339,7 @@ struct EmojiPanel: View {
                 Image(systemName: "delete.left")
                     .font(.system(size: 17))
                     .foregroundStyle(Color.hkLabel)
-                    .frame(width: 46, height: 32)
+                    .frame(width: 46, height: 30)
                     .background(Color.hkSpecial, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .contentShape(Rectangle())
             }
@@ -256,20 +351,17 @@ struct EmojiPanel: View {
 
     private var categoryIDs: [String] {
         let loaded = catalog?.categories.map { $0.id } ?? EmojiCatalog.order
-        return [EmojiCatalog.recentsID] + loaded
+        return recents.isEmpty ? loaded : [EmojiCatalog.recentsID] + loaded
     }
 
     private var categoryBar: some View {
         HStack(spacing: 0) {
             ForEach(categoryIDs, id: \.self) { id in
-                Button {
-                    if id == EmojiCatalog.recentsID { recentsShown = recents }
-                    category = id
-                } label: {
+                Button { jump(to: id) } label: {
                     Image(systemName: EmojiCatalog.icon(id))
                         .font(.system(size: 15, weight: category == id ? .semibold : .regular))
                         .foregroundStyle(category == id ? Color.hkLabel : Color.hkSecondary)
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .frame(maxWidth: .infinity, minHeight: 30)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -376,7 +468,7 @@ struct EmojiPanel: View {
                 LazyHStack(spacing: 0) {
                     ForEach(items, id: \.emoji) { item in
                         cell(item, size: 26)
-                            .frame(width: 44)
+                            .frame(width: 44, height: 44)
                     }
                 }
                 .padding(.horizontal, 4)

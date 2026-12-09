@@ -33,7 +33,7 @@ enum EmojiCatalog {
 
     static func title(_ id: String) -> String {
         switch id {
-        case recentsID: return "Recently used"
+        case recentsID: return "Frequently used"
         case "smileys": return "Smileys and emotion"
         case "people": return "People and body"
         case "animals": return "Animals and nature"
