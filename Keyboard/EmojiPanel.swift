@@ -97,20 +97,8 @@ struct EmojiPanel: View {
 
     // MARK: Browsing, laid out like Apple's: one strip that scrolls sideways through every category
 
-    /// One column of the strip: a few emoji stacked, and the category's name over its first column.
-    private struct Column: Identifiable {
-        let id: Int
-        let section: String
-        let first: Bool
-        let items: [EmojiItem]
-    }
-
-    /// The strip's columns for the current row count, rebuilt only when the rows or the catalog change.
-    @State private var columns: [Column] = []
-    @State private var columnsKey = ""
-    /// The column at the strip's left edge, which the category bar follows. Setting it scrolls there.
-    @State private var leadingColumn: Int?
-    private let titleHeight: CGFloat = 15
+    /// Asks the strip to scroll to a category: the id, and a count that changes on every ask.
+    @State private var jumpRequest: (id: String, count: Int) = ("", 0)
 
     private var browse: some View {
         VStack(spacing: 0) {
@@ -185,110 +173,36 @@ struct EmojiPanel: View {
     @ViewBuilder
     private var emojiGrid: some View {
         if let catalog {
-            GeometryReader { geo in
-                let height = geo.size.height.isFinite ? geo.size.height : 0
-                // Before the first real layout the height can be 0: draw nothing rather than negative sizes.
-                if height - titleHeight >= 60 {
-                    let rows = Self.rowCount(for: height - titleHeight)
-                    let side = floor((height - titleHeight) / CGFloat(rows))
-                    strip(catalog: catalog, rows: rows, side: side)
-                }
-            }
+            EmojiStrip(sections: stripSections(catalog), tones: tones, category: category, jump: jumpRequest,
+                       onScroll: { section in if category != section { category = section } },
+                       onTap: { typeEmoji($0) },
+                       onHold: { item in
+                           guard !item.tones.isEmpty else { return }
+                           model.keyDown(.text(""))
+                           toneChoice = item
+                       })
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    /// As many rows as fit at a comfortable size: 3 to 5, like Apple's.
-    static func rowCount(for height: CGFloat) -> Int { min(5, max(3, Int(height / 29))) }
-
-    private func strip(catalog: EmojiCatalog.Loaded, rows: Int, side: CGFloat) -> some View {
-        let width = max(side + 8, 40)
-        return ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: 0) {
-                ForEach(columns) { column in
-                    columnView(column, side: side, width: width)
-                }
-                if !catalog.fromFile {
-                    Text("Basic list: the full emoji list file is missing from this build.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color.hkSecondary)
-                        .frame(width: 160)
-                        .padding(.top, titleHeight)
-                }
-            }
-            .scrollTargetLayout()
-            .padding(.horizontal, 4)
-        }
-        .scrollPosition(id: $leadingColumn, anchor: .leading)
-        .onChange(of: leadingColumn) { _, id in
-            guard let id, columns.indices.contains(id) else { return }
-            let section = columns[id].section
-            if category != section { category = section }
-        }
-        .task(id: "\(rows)-\(catalog.categories.count)-\(recentsShown.count)") {
-            rebuildColumns(catalog: catalog, rows: rows)
-        }
-    }
-
-    private func columnView(_ column: Column, side: CGFloat, width: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            Color.clear
-                .frame(height: titleHeight)
-                .overlay(alignment: .leading) {
-                    if column.first {
-                        Text(EmojiCatalog.title(column.section).uppercased())
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.hkSecondary)
-                            .lineLimit(1)
-                            .fixedSize()
-                            .padding(.leading, 4)
-                    }
-                }
-            ForEach(column.items, id: \.emoji) { item in
-                cell(item, size: max(20, side * 0.74))
-                    .frame(width: width, height: side)
-            }
-            Spacer(minLength: 0)
-        }
-        .frame(width: width)
-        .zIndex(column.first ? 1 : 0)
-    }
-
-    /// Splits every category, Frequently used first, into columns of `rows` emoji, read top to bottom.
-    private func rebuildColumns(catalog: EmojiCatalog.Loaded, rows: Int) {
-        let key = "\(rows)-\(catalog.categories.count)-\(recentsShown.joined())"
-        guard key != columnsKey else { return }
-        var built: [Column] = []
-        var sections: [(String, [EmojiItem])] = []
+    /// Every category in order, Frequently used first when there is one.
+    private func stripSections(_ catalog: EmojiCatalog.Loaded) -> [EmojiStrip.Section] {
+        var sections: [EmojiStrip.Section] = []
         if !recentsShown.isEmpty {
-            sections.append((EmojiCatalog.recentsID, recentsShown.map { EmojiItem(emoji: $0, name: "", tones: []) }))
+            sections.append(.init(id: EmojiCatalog.recentsID, title: EmojiCatalog.title(EmojiCatalog.recentsID),
+                                  items: recentsShown.map { EmojiItem(emoji: $0, name: "", tones: []) }))
         }
-        sections += catalog.categories.map { ($0.id, $0.items) }
-        for (section, items) in sections {
-            var index = 0
-            while index < items.count {
-                let slice = Array(items[index..<min(index + rows, items.count)])
-                built.append(Column(id: built.count, section: section, first: index == 0, items: slice))
-                index += rows
-            }
-        }
-        columns = built
-        columnsKey = key
-        KeyboardHealth.appendNow("emoji strip ready, \(built.count) columns of \(rows), \(MicTrace.availableMB()) MB free")
-        if let start = built.first(where: { $0.section == category && $0.first }) {
-            leadingColumn = start.id
-        }
+        sections += catalog.categories.map { .init(id: $0.id, title: EmojiCatalog.title($0.id), items: $0.items) }
+        return sections
     }
 
-    /// Scrolls the strip to a category's first column.
+    /// Scrolls the strip to a category's first emoji.
     private func jump(to section: String) {
         if section == EmojiCatalog.recentsID, recentsShown != recents { recentsShown = recents }
         category = section
-        if let start = columns.first(where: { $0.section == section && $0.first }) {
-            withAnimation(.easeOut(duration: 0.2)) { leadingColumn = start.id }
-        }
+        jumpRequest = (section, jumpRequest.count + 1)
     }
 
     /// One emoji: tap to type it (in the skin tone you last picked), hold for its skin tones.
@@ -946,5 +860,257 @@ enum GiphySearch {
         guard let (data, response) = try? await session.data(from: url),
               (response as? HTTPURLResponse)?.statusCode == 200, data.count < 8_000_000 else { return nil }
         return data
+    }
+}
+
+// MARK: - The sideways strip
+
+/// The emoji strip, drawn in UIKit like Apple's: columns read top to bottom, swiped sideways through every
+/// category, with the current category's name pinned at the top left. Only the emoji on screen exist, which
+/// keeps the keyboard's memory low however long the list is.
+struct EmojiStrip: UIViewRepresentable {
+    struct Section: Equatable {
+        let id: String
+        let title: String
+        let items: [EmojiItem]
+    }
+
+    let sections: [Section]
+    let tones: [String: String]
+    let category: String
+    let jump: (id: String, count: Int)
+    let onScroll: (String) -> Void
+    let onTap: (String) -> Void
+    let onHold: (EmojiItem) -> Void
+
+    func makeCoordinator() -> StripView.Coordinator { StripView.Coordinator() }
+
+    func makeUIView(context: Context) -> StripView {
+        let view = StripView(coordinator: context.coordinator)
+        return view
+    }
+
+    func updateUIView(_ view: StripView, context: Context) {
+        let c = context.coordinator
+        c.onScroll = onScroll
+        c.onTap = onTap
+        c.onHold = onHold
+        view.update(sections: sections, tones: tones, start: category, jump: jump)
+    }
+
+    final class StripView: UIView {
+        private let coordinator: Coordinator
+        private let title = UILabel()
+        private let layout = UICollectionViewFlowLayout()
+        private let collection: UICollectionView
+        static let titleHeight: CGFloat = 15
+
+        init(coordinator: Coordinator) {
+            self.coordinator = coordinator
+            layout.scrollDirection = .horizontal
+            layout.minimumLineSpacing = 0
+            layout.minimumInteritemSpacing = 0
+            layout.sectionInset = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 10)
+            collection = UICollectionView(frame: .zero, collectionViewLayout: layout)
+            super.init(frame: .zero)
+            backgroundColor = .clear
+            clipsToBounds = true
+            title.font = .systemFont(ofSize: 10, weight: .semibold)
+            title.textColor = Theme.secondaryLabel
+            addSubview(title)
+            collection.backgroundColor = .clear
+            collection.showsHorizontalScrollIndicator = false
+            collection.alwaysBounceHorizontal = true
+            collection.contentInset = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+            collection.register(Cell.self, forCellWithReuseIdentifier: Cell.id)
+            collection.dataSource = coordinator
+            collection.delegate = coordinator
+            let hold = UILongPressGestureRecognizer(target: coordinator, action: #selector(Coordinator.held(_:)))
+            hold.minimumPressDuration = 0.35
+            collection.addGestureRecognizer(hold)
+            addSubview(collection)
+            coordinator.collection = collection
+            coordinator.title = title
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            title.frame = CGRect(x: 8, y: 0, width: bounds.width - 16, height: Self.titleHeight)
+            let frame = CGRect(x: 0, y: Self.titleHeight, width: bounds.width,
+                               height: max(0, bounds.height - Self.titleHeight))
+            guard collection.frame != frame else { return }
+            collection.frame = frame
+            // As many rows as fit at a comfortable size: 3 to 5, like Apple's.
+            let height = frame.height
+            guard height.isFinite, height >= 60 else { return }
+            let rows = min(5, max(3, Int(height / 29)))
+            let side = floor(height / CGFloat(rows))
+            layout.itemSize = CGSize(width: max(side + 8, 40), height: side)
+            coordinator.fontSize = max(20, side * 0.74)
+            layout.invalidateLayout()
+            collection.reloadData()
+            coordinator.afterLayout()
+        }
+
+        func update(sections: [Section], tones: [String: String], start: String, jump: (id: String, count: Int)) {
+            let c = coordinator
+            if c.sections != sections {
+                c.sections = sections
+                collection.reloadData()
+                if c.pendingStart == nil && !c.started { c.pendingStart = start }
+                c.afterLayout()
+            }
+            if c.tones != tones {
+                c.tones = tones
+                for case let cell as Cell in collection.visibleCells {
+                    if let path = collection.indexPath(for: cell) { c.configure(cell, at: path) }
+                }
+            }
+            if jump.count != c.jumpCount {
+                c.jumpCount = jump.count
+                c.scroll(to: jump.id, animated: true)
+            }
+        }
+    }
+
+    final class Cell: UICollectionViewCell {
+        static let id = "emoji"
+        let label = UILabel()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            label.textAlignment = .center
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.6
+            contentView.addSubview(label)
+            isAccessibilityElement = true
+            accessibilityTraits = .button
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            label.frame = contentView.bounds
+        }
+
+        override var isHighlighted: Bool {
+            didSet { contentView.alpha = isHighlighted ? 0.5 : 1 }
+        }
+    }
+
+    final class Coordinator: NSObject, UICollectionViewDataSource, UICollectionViewDelegate {
+        weak var collection: UICollectionView?
+        weak var title: UILabel?
+        var sections: [Section] = []
+        var tones: [String: String] = [:]
+        var fontSize: CGFloat = 26
+        var jumpCount = 0
+        var pendingStart: String?
+        var started = false
+        var shownSection = ""
+        /// While the strip glides to a category you tapped, the bar keeps showing that category.
+        var jumping = false
+        var onScroll: (String) -> Void = { _ in }
+        var onTap: (String) -> Void = { _ in }
+        var onHold: (EmojiItem) -> Void = { _ in }
+
+        func shown(_ item: EmojiItem) -> String {
+            guard !item.tones.isEmpty, let chosen = tones[item.emoji] else { return item.emoji }
+            return chosen
+        }
+
+        func item(at path: IndexPath) -> EmojiItem? {
+            guard sections.indices.contains(path.section),
+                  sections[path.section].items.indices.contains(path.item) else { return nil }
+            return sections[path.section].items[path.item]
+        }
+
+        func configure(_ cell: Cell, at path: IndexPath) {
+            guard let item = item(at: path) else { cell.label.text = nil; return }
+            let text = shown(item)
+            cell.label.font = .systemFont(ofSize: fontSize)
+            cell.label.text = text
+            cell.accessibilityLabel = item.name.isEmpty ? text : item.name
+        }
+
+        /// Once the strip has a size: go to where the panel opened, then keep the pinned name right.
+        func afterLayout() {
+            guard let collection, collection.bounds.height >= 60, !sections.isEmpty else { return }
+            collection.layoutIfNeeded()
+            if let start = pendingStart {
+                pendingStart = nil
+                started = true
+                scroll(to: start, animated: false)
+                KeyboardHealth.appendNow("emoji strip ready, \(MicTrace.availableMB()) MB free")
+            }
+            updateTitle()
+        }
+
+        func scroll(to id: String, animated: Bool) {
+            guard let collection, let index = sections.firstIndex(where: { $0.id == id }),
+                  !sections[index].items.isEmpty,
+                  let frame = collection.layoutAttributesForItem(at: IndexPath(item: 0, section: index))?.frame
+            else { return }
+            let inset = collection.contentInset
+            let most = max(-inset.left, collection.contentSize.width + inset.right - collection.bounds.width)
+            let x = min(max(frame.minX - inset.left, -inset.left), most)
+            shownSection = id
+            jumping = animated && abs(collection.contentOffset.x - x) > 1
+            collection.setContentOffset(CGPoint(x: x, y: 0), animated: animated)
+            if !jumping { updateTitle() }
+        }
+
+        /// The category at the strip's left edge: its name stays pinned, and the category bar follows it.
+        func updateTitle() {
+            guard let collection, !sections.isEmpty else { return }
+            let edge = collection.contentOffset.x + collection.contentInset.left + 1
+            var current = 0
+            for index in sections.indices where !sections[index].items.isEmpty {
+                guard let frame = collection.layoutAttributesForItem(at: IndexPath(item: 0, section: index))?.frame
+                else { continue }
+                if frame.minX <= edge { current = index } else { break }
+            }
+            let section = sections[current]
+            title?.text = section.title.uppercased()
+            if !jumping, section.id != shownSection {
+                shownSection = section.id
+                let report = onScroll
+                DispatchQueue.main.async { report(section.id) }
+            }
+        }
+
+        func numberOfSections(in collectionView: UICollectionView) -> Int { sections.count }
+
+        func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+            sections.indices.contains(section) ? sections[section].items.count : 0
+        }
+
+        func collectionView(_ collectionView: UICollectionView, cellForItemAt path: IndexPath) -> UICollectionViewCell {
+            let cell = collectionView.dequeueReusableCell(withReuseIdentifier: Cell.id, for: path)
+            if let cell = cell as? Cell { configure(cell, at: path) }
+            return cell
+        }
+
+        func collectionView(_ collectionView: UICollectionView, didSelectItemAt path: IndexPath) {
+            collectionView.deselectItem(at: path, animated: false)
+            guard let item = item(at: path) else { return }
+            onTap(shown(item))
+        }
+
+        func scrollViewDidScroll(_ scrollView: UIScrollView) { updateTitle() }
+
+        func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { jumping = false }
+
+        func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { jumping = false }
+
+        @objc func held(_ gesture: UILongPressGestureRecognizer) {
+            guard gesture.state == .began, let collection,
+                  let path = collection.indexPathForItem(at: gesture.location(in: collection)),
+                  let item = item(at: path) else { return }
+            onHold(item)
+        }
     }
 }

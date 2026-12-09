@@ -352,7 +352,7 @@ extension KeyboardModel: KeyGridHost {
             // Backspace right after a swiped word takes the whole word, like it went in. The space before it
             // stays, so the next swipe or tap carries straight on.
             if !word, self.lastInsertWasSwipe, let swipe = self.lastSwipe, !swipe.word.isEmpty,
-               self.context.hasSuffix(swipe.word) {
+               self.swipedWordIsBeforeCursor(swipe.word) {
                 for _ in 0..<swipe.word.count { proxy.deleteBackward() }
                 self.wordTaps = nil
                 self.wordTapOffsets = nil
@@ -384,6 +384,18 @@ extension KeyboardModel: KeyGridHost {
         }
     }
 
+    /// Whether the swiped word is still right before the cursor. Some apps report the text before the cursor
+    /// late or cut short, so that counts too when nothing else was typed since the swipe.
+    private func swipedWordIsBeforeCursor(_ swiped: String) -> Bool {
+        let text = context
+        if text.hasSuffix(swiped) { return true }
+        // Cut short: what the app shows is the end of the swiped word.
+        if !text.isEmpty, text.count < swiped.count, swiped.hasSuffix(text) { return true }
+        // Late: the app still shows the text from before the swipe.
+        if let before = swipeContextBefore, text == before { return true }
+        return false
+    }
+
     /// Characters to remove for a whole-word delete: spaces, then the word (or one other character).
     private func wordDeleteCount() -> Int {
         let reversed = Array(context.reversed())
@@ -410,6 +422,7 @@ extension KeyboardModel: KeyGridHost {
         lastCorrection = nil
         lastSwipe = nil
         lastInsertWasSwipe = false
+        swipeContextBefore = nil
         lastSpaceWasAuto = false
     }
 
@@ -692,6 +705,7 @@ extension KeyboardModel: KeyGridHost {
             let previous = around.previous
             let needsSpace = !(text.isEmpty || text.last?.isWhitespace == true || "([{\"'“‘/@#".contains(text.last!))
             let cased = self.swipeCase(best)
+            self.swipeContextBefore = text
             proxy.insertText((needsSpace ? " " : "") + cased)
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
             self.lastCorrection = nil

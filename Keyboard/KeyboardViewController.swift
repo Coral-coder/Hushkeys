@@ -285,6 +285,8 @@ final class KeyboardModel: ObservableObject {
     var lastCorrection: (original: String, replacement: String, separator: String)?
     var lastSwipe: (word: String, options: [String])?
     var lastInsertWasSwipe = false
+    /// The text before the cursor just before the last swipe went in, for apps that report the new text late.
+    var swipeContextBefore: String?
     var lastSpaceWasAuto = false
     var lastSpaceAt: Date?
     /// Where each letter of the word being typed was tapped (see KeyGridHost.typeLetter).
