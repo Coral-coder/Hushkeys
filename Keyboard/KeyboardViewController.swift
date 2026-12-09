@@ -166,7 +166,8 @@ final class KeyboardViewController: UIInputViewController {
 
 struct Suggestion: Equatable {
     /// `candidate`: a Chinese or Japanese word for what's being composed (see Languages/LanguageInput.swift).
-    enum Kind { case typed, fix, word, prediction, swipe, replacement, emoji, candidate }
+    /// `reply`: a short reply to the message you just copied, from Apple's on-device model.
+    enum Kind { case typed, fix, word, prediction, swipe, replacement, emoji, candidate, reply }
     var text: String
     var kind: Kind
     var isDefault = false
@@ -228,6 +229,7 @@ final class KeyboardModel: ObservableObject {
     @Published var returnLabel: String?
     @Published var returnIsAction = false
     @Published var swipeEnabled = Prefs.swipeTyping
+    @Published var swipeSensitivity = Prefs.swipeSensitivity
 
     // Build 25 switches, read when the keyboard comes up (see KeyboardPrefs.swift).
     @Published var heatOverlay = Prefs.heatOverlay
@@ -287,6 +289,10 @@ final class KeyboardModel: ObservableObject {
     var lastInsertWasSwipe = false
     /// The text before the cursor just before the last swipe went in, for apps that report the new text late.
     var swipeContextBefore: String?
+    /// Short replies to the message you copied last, for the empty field (from Apple's on-device model).
+    var quickReplies: (source: UUID, replies: [String])?
+    var quickReplyAsked: UUID?
+    let quickReplier = ReplySuggester()
     var lastSpaceWasAuto = false
     var lastSpaceAt: Date?
     /// Where each letter of the word being typed was tapped (see KeyGridHost.typeLetter).
@@ -407,6 +413,7 @@ final class KeyboardModel: ObservableObject {
         corrector.learned.reload()
         TouchCalibration.shared.reload()
         swipeEnabled = Prefs.swipeTyping
+        swipeSensitivity = Prefs.swipeSensitivity
         autoCapitalizeOn = Prefs.autoCapitalize
         doubleSpaceOn = Prefs.doubleSpacePeriod
         autocorrectPref = Prefs.autocorrect

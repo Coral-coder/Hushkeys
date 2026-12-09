@@ -43,6 +43,8 @@ final class KeyGridView: UIView {
         var returnLabel: String?
         var returnIsAction = false
         var swipeEnabled = true
+        /// 0 to 1: how short a slide may start a swipe word.
+        var swipeSensitivity = 0.35
         var numberRowHeight: CGFloat = 44
         var rowHeight: CGFloat = 52
         /// Taken off the bottom row's height: less empty space under the keys, same key size.
@@ -666,7 +668,10 @@ final class KeyGridView: UIView {
                 guard !state.committed, let k = state.key else { continue }
                 let kind = keys[k].spec.kind
                 let moved = hypot(point.x - state.start.x, point.y - state.start.y)
-                if case .letter = kind, config.swipeEnabled, touches.count == 1, moved > max(unit * 0.8, 22) {
+                if case .letter = kind, config.swipeEnabled, touches.count == 1, moved > swipeStartDistance,
+                   keyIndex(at: point) != k {
+                    // A swipe starts only once the finger has clearly left the key it came down on, so a
+                    // tap that drifts a little as it lands or lifts stays a tap.
                     enterSwipe(state, at: point)
                 } else if kind == .space, abs(point.x - state.start.x) > 30 {
                     // A thumb drifts a little on a quick space tap; only a real slide moves the cursor.
@@ -718,7 +723,13 @@ final class KeyGridView: UIView {
                 if !state.committed { commit(state) }
             case .swipe:
                 trail.end()
-                host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit))
+                if isFlickedTap(state) {
+                    // A quick, short slide is a tap that skidded: type the key it came down on.
+                    state.mode = .tap
+                    commit(state)
+                } else {
+                    host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit))
+                }
             case .alternates:
                 if let k = state.key, keys.indices.contains(k), keys[k].spec.kind == .language {
                     if let index = alternates.selectedIndex { host?.pickLanguage(at: index) }
@@ -816,6 +827,20 @@ final class KeyGridView: UIView {
                 }
             }
         }
+    }
+
+    /// How far a finger slides from where it landed before it becomes a swipe: 1.4 keys at the
+    /// least sensitive setting down to 0.7 at the most.
+    private var swipeStartDistance: CGFloat {
+        let keys = 1.4 - 0.7 * CGFloat(min(1, max(0, config.swipeSensitivity)))
+        return max(unit * keys, 24)
+    }
+
+    /// A slide that was over in a blink and never went far: a tap, not a word.
+    private func isFlickedTap(_ state: TouchState) -> Bool {
+        let quick = CACurrentMediaTime() - state.began < 0.2
+        let span = state.points.map { hypot($0.x - state.start.x, $0.y - state.start.y) }.max() ?? 0
+        return quick && span < unit * 1.6 && state.key != nil
     }
 
     private func enterSwipe(_ state: TouchState, at point: CGPoint) {

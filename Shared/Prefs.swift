@@ -77,6 +77,12 @@ enum Prefs {
         set { defaults.set(newValue, forKey: "swipeTyping") }
     }
 
+    /// How easily a sliding finger becomes a swipe word, 0 (only a long, clear slide) to 1 (a short slide).
+    static var swipeSensitivity: Double {
+        get { defaults.object(forKey: "swipeSensitivity") as? Double ?? 0.35 }
+        set { defaults.set(min(1, max(0, newValue)), forKey: "swipeSensitivity") }
+    }
+
     static var autocorrect: Bool {
         get { bool("autocorrect", default: true) }
         set { defaults.set(newValue, forKey: "autocorrect") }

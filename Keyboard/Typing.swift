@@ -10,6 +10,7 @@ extension KeyboardModel: KeyGridHost {
             returnLabel: returnLabel,
             returnIsAction: returnIsAction,
             swipeEnabled: swipeEnabled && layer == .letters && language.allowsSwipe,
+            swipeSensitivity: swipeSensitivity,
             numberRowHeight: numberRowHeight,
             rowHeight: rowHeight,
             bottomTrim: bottomTrim,
@@ -785,6 +786,11 @@ extension KeyboardModel: KeyGridHost {
                 setSuggestions([])
                 return
             }
+            // An empty message right after you copied one: short replies to it, like Apple's smart replies.
+            if text.isEmpty, let replies = quickReplySlots() {
+                setSuggestions(replies)
+                return
+            }
             let around = typingContext(skippingCurrent: false)
             // Apple's on-device model, when there is one: asked once you pause, then folded in.
             let recent = String(text.suffix(240))
@@ -837,6 +843,28 @@ extension KeyboardModel: KeyGridHost {
         setSuggestions(shown)
     }
 
+    /// Replies for the bar when the message is empty and you copied something in the last five minutes.
+    /// Asks Apple's on-device model once per copy; nil until the replies are ready (or when there are none).
+    private func quickReplySlots() -> [Suggestion]? {
+        guard Prefs.replySuggestions, Prefs.clipboardTray, hasFullAccess, ReplySuggester.available,
+              proxy()?.documentContextAfterInput?.isEmpty != false,
+              let copied = ClipboardTray.shared.items.first, Date().timeIntervalSince(copied.at) < 300
+        else { return nil }
+        if let ready = quickReplies, ready.source == copied.id {
+            let short = ready.replies.filter { $0.count <= 26 }.prefix(3)
+            return short.isEmpty ? nil : short.map { Suggestion(text: $0, kind: .reply) }
+        }
+        guard quickReplyAsked != copied.id else { return nil }
+        quickReplyAsked = copied.id
+        Task { [weak self] in
+            guard let self else { return }
+            let replies = await self.quickReplier.suggest(context: "", copied: copied.text)
+            self.quickReplies = (copied.id, replies)
+            self.refresh()
+        }
+        return nil
+    }
+
     /// The emoji for the word before the cursor, when the text ends in that word and exactly one space.
     private func emojiAfterSpace(_ text: String) -> Suggestion? {
         guard text.hasSuffix(" "), !text.hasSuffix("  ") else { return nil }
@@ -868,8 +896,11 @@ extension KeyboardModel: KeyGridHost {
                 proxy.insertText(suggestion.text + " ")
                 self.clearWordState()
                 self.lastSpaceWasAuto = true
+            case .reply:
+                proxy.insertText(suggestion.text)
+                self.clearWordState()
             case .swipe:
-                guard let swipe = self.lastSwipe, self.context.hasSuffix(swipe.word) else { return }
+                guard let swipe = self.lastSwipe, self.swipedWordIsBeforeCursor(swipe.word) else { return }
                 for _ in 0..<swipe.word.count { proxy.deleteBackward() }
                 proxy.insertText(suggestion.text)
                 self.lastSwipe = (suggestion.text, swipe.options)
@@ -900,7 +931,7 @@ extension KeyboardModel: KeyGridHost {
                 self.lastSpaceWasAuto = true
             }
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
-            if suggestion.kind != .swipe && suggestion.kind != .emoji {
+            if suggestion.kind != .swipe && suggestion.kind != .emoji && suggestion.kind != .reply {
                 let picked = suggestion.kind == .typed ? suggestion.text.trimmingCharacters(in: CharacterSet(charactersIn: "“”")) : suggestion.text
                 TypingStats.shared.wordCommitted(picked, secure: self.statsOff, swiped: false)
             }

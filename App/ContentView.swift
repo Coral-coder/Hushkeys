@@ -6,6 +6,7 @@ struct ContentView: View {
 
     @State private var startListening = Prefs.startListening
     @State private var swipeTyping = Prefs.swipeTyping
+    @State private var swipeSensitivity = Prefs.swipeSensitivity
     @State private var autocorrect = Prefs.autocorrect
     @State private var autoCapitalize = Prefs.autoCapitalize
     @State private var smartPredictions = Prefs.smartPredictions
@@ -102,6 +103,22 @@ struct ContentView: View {
                 Section("Typing") {
                     Toggle("Swipe typing", isOn: $swipeTyping)
                         .onChange(of: swipeTyping) { _, on in Prefs.swipeTyping = on }
+                    if swipeTyping {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Swipe sensitivity")
+                            Slider(value: $swipeSensitivity, in: 0...1) {
+                                Text("Swipe sensitivity")
+                            } minimumValueLabel: {
+                                Text("Firm").font(.caption)
+                            } maximumValueLabel: {
+                                Text("Light").font(.caption)
+                            }
+                            .onChange(of: swipeSensitivity) { _, value in Prefs.swipeSensitivity = value }
+                            Text("Firm needs a longer slide before it reads a swipe, so taps that slip stay taps.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Toggle("Autocorrect", isOn: $autocorrect)
                         .onChange(of: autocorrect) { _, on in Prefs.autocorrect = on }
                     Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)
