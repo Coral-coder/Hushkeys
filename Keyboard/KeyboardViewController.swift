@@ -391,7 +391,7 @@ final class KeyboardModel: ObservableObject {
     /// is off, quick replies, cached sticker and GIF pictures. Returns about how many MB iOS got back.
     @discardableResult
     func releaseCaches() -> Int {
-        ThemeTextures.purge()
+        ThemeTexture.purge()
         Caustics.purge()
         if !t9On { T9Index.shared.release() }
         quickReplies = nil
