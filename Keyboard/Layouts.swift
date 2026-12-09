@@ -11,6 +11,9 @@ enum KeyKind: Equatable {
     case layer(KeyLayer)
     /// Next typing language (tap), or a list of the ones you turned on (hold). Only shown with 2 or more.
     case language
+    /// The T9 keypad: a number key (2 is abc, 1 is punctuation), and the key that steps to the next word.
+    case t9(Int)
+    case t9Next
 
     var isCharacter: Bool {
         switch self {
@@ -22,7 +25,7 @@ enum KeyKind: Equatable {
     /// Keys drawn in the darker "function key" colour.
     var isSpecial: Bool {
         switch self {
-        case .shift, .delete, .ret, .globe, .layer, .language: return true
+        case .shift, .delete, .ret, .globe, .layer, .language, .t9Next: return true
         default: return false
         }
     }
@@ -75,6 +78,18 @@ enum Layouts {
         rows.append(bottomRow(layer: layer, keyboardType: keyboardType, showsGlobe: showsGlobe,
                               language: language, languageKey: languageKey))
         return rows
+    }
+
+    /// The T9 keypad in place of the letters: three rows of number keys with delete, next word and shift
+    /// beside them, then the usual bottom row. Same height as the letters, so nothing grows.
+    static func t9Rows(keyboardType: UIKeyboardType, showsGlobe: Bool, language: KeyboardLanguage,
+                       languageKey: Bool) -> [RowSpec] {
+        func pad(_ digits: [Int], _ last: KeyKind) -> RowSpec {
+            RowSpec(keys: digits.map { KeySpec(kind: .t9($0), width: 2.6) } + [KeySpec(kind: last, width: 2.2)])
+        }
+        return [pad([1, 2, 3], .delete), pad([4, 5, 6], .t9Next), pad([7, 8, 9], .shift),
+                bottomRow(layer: .letters, keyboardType: keyboardType, showsGlobe: showsGlobe,
+                          language: language, languageKey: languageKey)]
     }
 
     /// The three letter rows of a language. Rows of more than 10 keys get narrower keys (like Apple's German

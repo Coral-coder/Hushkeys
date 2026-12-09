@@ -167,7 +167,8 @@ final class KeyboardViewController: UIInputViewController {
 struct Suggestion: Equatable {
     /// `candidate`: a Chinese or Japanese word for what's being composed (see Languages/LanguageInput.swift).
     /// `reply`: a short reply to the message you just copied, from Apple's on-device model.
-    enum Kind { case typed, fix, word, prediction, swipe, replacement, emoji, candidate, reply }
+    /// `t9`: a word for the number keys pressed so far.
+    enum Kind { case typed, fix, word, prediction, swipe, replacement, emoji, candidate, reply, t9 }
     var text: String
     var kind: Kind
     var isDefault = false
@@ -230,6 +231,14 @@ final class KeyboardModel: ObservableObject {
     @Published var returnIsAction = false
     @Published var swipeEnabled = Prefs.swipeTyping
     @Published var swipeSensitivity = Prefs.swipeSensitivity
+    @Published var t9On = Prefs.t9Keypad
+    /// T9: the keys pressed for the word in progress, what's shown for it, its words and which is shown.
+    var t9Digits = ""
+    var t9Shown = ""
+    var t9Choices: [String] = []
+    var t9Choice = 0
+    var t9Caps: ShiftState = .off
+    var t9Around: TypingContext?
 
     // Build 25 switches, read when the keyboard comes up (see KeyboardPrefs.swift).
     @Published var heatOverlay = Prefs.heatOverlay
@@ -414,6 +423,8 @@ final class KeyboardModel: ObservableObject {
         TouchCalibration.shared.reload()
         swipeEnabled = Prefs.swipeTyping
         swipeSensitivity = Prefs.swipeSensitivity
+        t9On = Prefs.t9Keypad
+        if t9On, let lexicon = corrector.lexicon { T9Index.shared.prepare(lexicon) {} }
         autoCapitalizeOn = Prefs.autoCapitalize
         doubleSpaceOn = Prefs.doubleSpacePeriod
         autocorrectPref = Prefs.autocorrect

@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var startListening = Prefs.startListening
     @State private var swipeTyping = Prefs.swipeTyping
     @State private var swipeSensitivity = Prefs.swipeSensitivity
+    @State private var t9Keypad = Prefs.t9Keypad
     @State private var autocorrect = Prefs.autocorrect
     @State private var autoCapitalize = Prefs.autoCapitalize
     @State private var smartPredictions = Prefs.smartPredictions
@@ -118,6 +119,13 @@ struct ContentView: View {
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
+                    }
+                    Toggle("T9 keypad", isOn: $t9Keypad)
+                        .onChange(of: t9Keypad) { _, on in Prefs.t9Keypad = on }
+                    if t9Keypad {
+                        Text("Letters on a phone keypad: press each key once and Hushkeys picks the word. The circle key steps to the next word.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                     Toggle("Autocorrect", isOn: $autocorrect)
                         .onChange(of: autocorrect) { _, on in Prefs.autocorrect = on }

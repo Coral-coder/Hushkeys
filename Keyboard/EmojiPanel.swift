@@ -883,7 +883,7 @@ struct EmojiStrip: UIViewRepresentable {
     let onTap: (String) -> Void
     let onHold: (EmojiItem) -> Void
 
-    func makeCoordinator() -> StripView.Coordinator { StripView.Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> StripView {
         let view = StripView(coordinator: context.coordinator)

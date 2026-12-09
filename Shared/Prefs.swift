@@ -83,6 +83,12 @@ enum Prefs {
         set { defaults.set(min(1, max(0, newValue)), forKey: "swipeSensitivity") }
     }
 
+    /// Letters on a T9 number pad instead of the full keyboard.
+    static var t9Keypad: Bool {
+        get { bool("t9Keypad", default: false) }
+        set { defaults.set(newValue, forKey: "t9Keypad") }
+    }
+
     static var autocorrect: Bool {
         get { bool("autocorrect", default: true) }
         set { defaults.set(newValue, forKey: "autocorrect") }

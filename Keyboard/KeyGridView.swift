@@ -29,6 +29,8 @@ protocol KeyGridHost: AnyObject {
     /// A finger went down on a key (for the health notes).
     func keyTouched(_ what: String)
     func pickLanguage(at index: Int)
+    func t9Key(_ digit: Int)
+    func t9Next()
 }
 
 /// The keys. Drawn and handled in UIKit so several fingers at once work like Apple's keyboard
@@ -494,7 +496,8 @@ final class KeyGridView: UIView {
             case .moreSymbols: return "#+="
             case .symbols, .numberPad: return "123"
             }
-        case .globe, .language: return nil
+        case .t9(let digit): return "t9-\(digit)"
+        case .globe, .language, .t9Next: return nil
         }
     }
 
@@ -652,7 +655,7 @@ final class KeyGridView: UIView {
                 if config.languageChoices.count > 1 {
                     scheduleHold(state, after: 0.45) { [weak self] in self?.showAlternates(state) }
                 }
-            case .ret, .layer:
+            case .ret, .layer, .t9, .t9Next:
                 break
             }
         }
@@ -798,6 +801,8 @@ final class KeyGridView: UIView {
         case .ret: host?.typeReturn(); refreshAim()
         case .layer(let layer): host?.switchLayer(layer)
         case .language: host?.nextLanguage()
+        case .t9(let digit): host?.t9Key(digit)
+        case .t9Next: host?.t9Next()
         default: break
         }
     }
@@ -969,6 +974,7 @@ final class KeyView: UIView {
         action = false
         shiftOn = false
         label.isHidden = false
+        label.numberOfLines = 1
         icon.isHidden = true
         let letterFont = Theme.font(size: numberRow ? 19 : 23)
         let smallFont = Theme.font(size: 16)
@@ -1013,6 +1019,18 @@ final class KeyView: UIView {
             } else {
                 show(symbolNamed: "return")
             }
+        case .t9(let digit):
+            let letters = T9.letters[digit] ?? ""
+            title = digit == 1 ? "1 .,?!" : "\(digit) \(letters)"
+            let text = NSMutableAttributedString(string: "\(digit)", attributes: [.font: Theme.font(size: 20)])
+            text.append(NSAttributedString(string: "\n" + (digit == 1 ? ".,?!" : letters.uppercased()),
+                                           attributes: [.font: Theme.font(size: 11)]))
+            label.numberOfLines = 2
+            label.attributedText = text
+            accessibilityLabel = title
+        case .t9Next:
+            show(symbolNamed: "arrow.triangle.2.circlepath")
+            accessibilityLabel = "Next word"
         case .layer(let layer):
             switch layer {
             case .letters: title = "ABC"
@@ -1052,6 +1070,8 @@ final class KeyView: UIView {
             if let text = config.returnLabel { return (text.uppercased(), VFDFrame.highlight, 1) }
             return ("⏎", VFDFrame.highlight, 2)
         case .layer: return (title.uppercased(), VFDFrame.highlight, 1)
+        case .t9: return (title.uppercased(), VFDFrame.text, 1)
+        case .t9Next: return ("⟳", VFDFrame.highlight, 2)
         }
     }
 

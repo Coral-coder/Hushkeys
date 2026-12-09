@@ -4,12 +4,15 @@ import UIKit
 extension KeyboardModel: KeyGridHost {
     var gridConfig: KeyGridView.Config {
         KeyGridView.Config(
-            rows: Layouts.rows(layer: layer, keyboardType: keyboardType, showsGlobe: showsGlobe,
+            rows: layer == .letters && t9On && !isNumeric
+                ? Layouts.t9Rows(keyboardType: keyboardType, showsGlobe: showsGlobe, language: language,
+                                 languageKey: showsLanguageKey)
+                : Layouts.rows(layer: layer, keyboardType: keyboardType, showsGlobe: showsGlobe,
                                numberRow: showsNumberRow, language: language, languageKey: showsLanguageKey),
             shift: shift,
             returnLabel: returnLabel,
             returnIsAction: returnIsAction,
-            swipeEnabled: swipeEnabled && layer == .letters && language.allowsSwipe,
+            swipeEnabled: swipeEnabled && !t9On && layer == .letters && language.allowsSwipe,
             swipeSensitivity: swipeSensitivity,
             numberRowHeight: numberRowHeight,
             rowHeight: rowHeight,
@@ -277,6 +280,14 @@ extension KeyboardModel: KeyGridHost {
                 self.refresh()
                 return
             }
+            if self.t9Active {
+                self.t9Finish()
+                proxy.insertText(" ")
+                self.lastSpaceAt = Date()
+                self.lastSpaceWasAuto = false
+                self.refresh()
+                return
+            }
             let text = self.context
             // Two quick spaces after a word make a full stop.
             if self.doubleSpaceOn, let at = self.lastSpaceAt, Date().timeIntervalSince(at) < 0.9,
@@ -317,6 +328,7 @@ extension KeyboardModel: KeyGridHost {
                 self.refresh()
                 return
             }
+            self.t9Finish()
             self.markUndoPoint()
             self.commitWord(separator: "\n")
             self.lastSpaceAt = nil
@@ -338,6 +350,25 @@ extension KeyboardModel: KeyGridHost {
                 return
             }
             self.fragmentRun = []
+            // T9: backspace takes back the last key press, and the word follows.
+            if self.t9Active {
+                if !word, self.t9Digits.count > 1, self.t9Digits != "1" {
+                    self.t9Digits.removeLast()
+                    self.t9Choices = self.t9Words(self.t9Digits)
+                    self.t9Choice = 0
+                    self.t9Show(self.t9Choices.first ?? "")
+                    self.refresh()
+                    return
+                }
+                let shown = self.t9Shown.count
+                self.t9Reset()
+                if !word {
+                    for _ in 0..<shown { proxy.deleteBackward() }
+                    self.clearWordState()
+                    self.refresh()
+                    return
+                }
+            }
             // Backspace right after an autocorrect puts back what you typed, and remembers it.
             if !word, let fix = self.lastCorrection, self.context.hasSuffix(fix.replacement + fix.separator) {
                 for _ in 0..<(fix.replacement.count + fix.separator.count) { proxy.deleteBackward() }
@@ -424,6 +455,7 @@ extension KeyboardModel: KeyGridHost {
         lastSwipe = nil
         lastInsertWasSwipe = false
         swipeContextBefore = nil
+        t9Reset()
         lastSpaceWasAuto = false
     }
 
@@ -767,6 +799,13 @@ extension KeyboardModel: KeyGridHost {
             setSuggestions([])
             return
         }
+        if t9Active {
+            let current = t9Choices.indices.contains(t9Choice) ? t9Choices[t9Choice] : ""
+            var shown = Array(t9Choices.prefix(3))
+            if !current.isEmpty, !shown.contains(current) { shown[shown.count - 1] = current }
+            setSuggestions(shown.map { Suggestion(text: $0, kind: .t9, isDefault: $0 == current) })
+            return
+        }
         let text = context
         if lastInsertWasSwipe, let swipe = lastSwipe, text.hasSuffix(swipe.word) {
             let others = swipe.options.filter { $0 != swipe.word }
@@ -843,6 +882,134 @@ extension KeyboardModel: KeyGridHost {
         setSuggestions(shown)
     }
 
+    // MARK: T9
+
+    /// A word (or punctuation) is being put together from number keys.
+    var t9Active: Bool { !t9Digits.isEmpty }
+
+    func t9Key(_ digit: Int) {
+        afterListening { [weak self] in
+            guard let self, let proxy = self.proxy() else { return }
+            TypingStats.shared.keystroke(secure: self.statsOff)
+            self.heat("t9-\(digit)")
+            if digit == 1 {
+                // Punctuation: the word before is done; the circle key steps through the other marks.
+                self.t9Finish()
+                self.clearWordState()
+                let mark = T9.punctuation[0]
+                proxy.insertText(mark)
+                self.t9Digits = "1"
+                self.t9Shown = mark
+                self.t9Choices = T9.punctuation
+                self.t9Choice = 0
+                self.refresh()
+                return
+            }
+            if self.t9Digits == "1" { self.t9Finish() }
+            if self.t9Digits.isEmpty {
+                self.lastCorrection = nil
+                self.lastSwipe = nil
+                self.lastInsertWasSwipe = false
+                self.lastSpaceWasAuto = false
+                self.t9Caps = self.shift
+                self.t9Around = self.typingContext(skippingCurrent: false)
+            }
+            self.t9Digits.append(String(digit))
+            self.t9Choices = self.t9Words(self.t9Digits)
+            self.t9Choice = 0
+            self.t9Show(self.t9Choices.first ?? "")
+            if self.shift == .on { self.shift = .off; self.autoShifted = false }
+            self.refresh()
+        }
+    }
+
+    /// The circle key: the next word for the same keys (or the next punctuation mark).
+    func t9Next() {
+        afterListening { [weak self] in
+            guard let self, self.t9Active, self.t9Choices.count > 1 else { return }
+            self.t9Choice = (self.t9Choice + 1) % self.t9Choices.count
+            self.t9Show(self.t9Choices[self.t9Choice])
+            self.refresh()
+        }
+    }
+
+    /// Swaps what's shown for the word in progress.
+    private func t9Show(_ word: String) {
+        guard let proxy = proxy() else { return }
+        for _ in 0..<t9Shown.count { proxy.deleteBackward() }
+        if !word.isEmpty { proxy.insertText(word) }
+        t9Shown = word
+    }
+
+    /// The word is done as shown: remember it like a typed word.
+    private func t9Finish() {
+        guard t9Active else { return }
+        if t9Digits != "1", t9Shown.contains(where: \.isLetter) {
+            learn(t9Shown, t9Around ?? TypingContext())
+            TypingStats.shared.wordCommitted(t9Shown, secure: statsOff, swiped: false)
+        }
+        t9Reset()
+    }
+
+    func t9Reset() {
+        t9Digits = ""
+        t9Shown = ""
+        t9Choices = []
+        t9Choice = 0
+        t9Around = nil
+    }
+
+    /// Words for these keys, likeliest first for what you're writing, cased like the start of the word.
+    /// When no word is this short, the start of the likeliest longer one. The digits themselves come last.
+    private func t9Words(_ digits: String) -> [String] {
+        guard let lexicon = corrector.lexicon else { return [digits] }
+        let index = T9Index.shared
+        if !index.ready {
+            index.prepare(lexicon) { [weak self] in
+                guard let self, self.t9Active, self.t9Digits != "1" else { return }
+                self.t9Choices = self.t9Words(self.t9Digits)
+                self.t9Choice = 0
+                self.t9Show(self.t9Choices.first ?? "")
+                self.refresh()
+            }
+        }
+        let around = t9Around ?? TypingContext()
+        var seen = Set<String>()
+        var scored: [(String, Float)] = []
+        func add(_ word: String) {
+            let lower = word.lowercased()
+            guard seen.insert(lower).inserted else { return }
+            scored.append((word, corrector.score(lower, around)))
+        }
+        for id in index.exact(digits, limit: 40) { add(lexicon.words[Int(id)]) }
+        for (word, _) in corrector.learned.knownWords where T9.digits(for: word) == digits { add(word) }
+        scored.sort { $0.1 > $1.1 }
+        var words = scored.map(\.0)
+        if words.isEmpty {
+            for id in index.longer(digits, limit: 12) {
+                var stem = ""
+                var letters = 0
+                for ch in lexicon.words[Int(id)] where letters < digits.count {
+                    stem.append(ch)
+                    if ch != "'" && ch != "’" { letters += 1 }
+                }
+                if !words.contains(where: { $0.lowercased() == stem.lowercased() }) { words.append(stem) }
+                if words.count == 4 { break }
+            }
+        }
+        words = words.map(t9Cased)
+        words.append(digits)
+        return words
+    }
+
+    private func t9Cased(_ word: String) -> String {
+        switch t9Caps {
+        case .locked: return word.uppercased()
+        case .on: return word.prefix(1).uppercased() + word.dropFirst()
+        case .off: return word
+        }
+    }
+
     /// Replies for the bar when the message is empty and you copied something in the last five minutes.
     /// Asks Apple's on-device model once per copy; nil until the replies are ready (or when there are none).
     private func quickReplySlots() -> [Suggestion]? {
@@ -899,6 +1066,15 @@ extension KeyboardModel: KeyGridHost {
             case .reply:
                 proxy.insertText(suggestion.text)
                 self.clearWordState()
+            case .t9:
+                let around = self.t9Around ?? TypingContext()
+                let isWord = self.t9Digits != "1"
+                for _ in 0..<self.t9Shown.count { proxy.deleteBackward() }
+                proxy.insertText(suggestion.text + (isWord ? " " : ""))
+                if isWord { self.learn(suggestion.text, around) }
+                self.t9Reset()
+                self.clearWordState()
+                self.lastSpaceWasAuto = isWord
             case .swipe:
                 guard let swipe = self.lastSwipe, self.swipedWordIsBeforeCursor(swipe.word) else { return }
                 for _ in 0..<swipe.word.count { proxy.deleteBackward() }
