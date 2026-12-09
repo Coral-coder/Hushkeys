@@ -392,7 +392,7 @@ final class KeyboardModel: ObservableObject {
     @discardableResult
     func releaseCaches() -> Int {
         ThemeTexture.purge()
-        Caustics.purge()
+        if Theme.texture != .caustics { Caustics.purge() }
         if !t9On { T9Index.shared.release() }
         quickReplies = nil
         quickReplyAsked = nil
