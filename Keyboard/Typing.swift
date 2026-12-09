@@ -551,7 +551,7 @@ extension KeyboardModel: KeyGridHost {
         let asTyped = corrector.score(right.lowercased(), TypingContext(previous: left.lowercased(), previous2: before))
         let shifted = corrector.score(rest.lowercased(), TypingContext(previous: joined, previous2: before))
             + corrector.score(joined, TypingContext(previous: before)) - corrector.score(left.lowercased(), TypingContext(previous: before))
-        guard shifted - asTyped >= 2 else { return nil }
+        guard shifted - asTyped >= 3 else { return nil }
         return (corrector.matchCase(joined, like: left), rest)
     }
 
@@ -565,7 +565,8 @@ extension KeyboardModel: KeyGridHost {
             if CFAbsoluteTimeGetCurrent() > deadline { break }
             let pieces = Array(run.suffix(count)) + [word]
             let span = pieces.joined(separator: " ")
-            guard context.hasSuffix(span), pieces.contains(where: { !isWholeWord($0) }) else { continue }
+            // Only when a piece is no word at all: a rarer real word, a name or one of yours stays as typed.
+            guard context.hasSuffix(span), pieces.contains(where: { !isWholeWord($0) && !corrector.isKnown($0) }) else { continue }
             let joined = pieces.joined()
             guard joined.count >= 3, joined.count <= 24 else { continue }
             // The text before the pieces is what the joined word follows.

@@ -202,6 +202,8 @@ final class Corrector {
         guard word.count >= 2 else { return nil }
         if word.lowercased() == "i'm" || word.lowercased() == "im" { return matchCase("I'm", like: word) }
         if isKnown(word) { return nil }
+        // A capitalised word in the middle of a sentence is most likely a name: leave it as typed.
+        if context.previous != nil, let first = word.first, first.isUppercase { return nil }
         let options = ranked(for: word, context)
         guard let best = options.first, best.score >= Self.autocorrectFloor else { return nil }
         // A close call between two words is the context guessing, not a clear fix: leave the word for you

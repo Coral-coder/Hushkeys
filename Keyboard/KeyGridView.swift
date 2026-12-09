@@ -100,6 +100,7 @@ final class KeyGridView: UIView {
         var hold: DispatchWorkItem?
         var repeatTimer: Timer?
         var repeats = 0
+        let began = CACurrentMediaTime()
         init(start: CGPoint) { self.start = start; self.points = [start] }
     }
 
@@ -741,6 +742,14 @@ final class KeyGridView: UIView {
         for touch in set {
             guard let state = touches.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
             if state.mode == .globe { host?.globe(from: self, with: event) }
+            // A quick space tap low on the keyboard can be cancelled by iOS's own bottom-edge gestures.
+            // It was still a tap on space, so type the space instead of dropping it.
+            if state.mode == .tap, !state.committed, let k = state.key, keys.indices.contains(k),
+               keys[k].spec.kind == .space, CACurrentMediaTime() - state.began < 0.4 {
+                commit(state)
+                keys[k].view.setPressed(false)
+                continue
+            }
             end(state)
         }
         popup.isHidden = true
