@@ -64,8 +64,13 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    /// When this open began and whether the process had just started, for the slow-open note.
+    private var openBegan: CFTimeInterval = 0
+    private var opensSoFar = 0
+
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        openBegan = CACurrentMediaTime()
         model.showsGlobe = needsInputModeSwitchKey
         model.hasFullAccess = hasFullAccess
         if hasFullAccess { Prefs.noteKeyboardHasFullAccess() }
@@ -81,6 +86,11 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        opensSoFar += 1
+        let openMS = Int((CACurrentMediaTime() - openBegan) * 1000)
+        if openBegan > 0, openMS > 400 {
+            KeyboardHealth.appendNow("slow open: \(openMS) ms\(opensSoFar == 1 ? " (first open since it started)" : ""), \(model.healthDetail)")
+        }
         // Hushkeys has its own mic, so iOS leaves its dictation mic off the strip under the keyboard. It only
         // takes once the keyboard is connected to a text field, which is why it's set here.
         hasDictationKey = true
@@ -251,6 +261,7 @@ final class KeyboardModel: ObservableObject {
     /// Memory is running low: caches have been let go once, until memory comes back. The effects keep going.
     @Published var lowMemory = false
     var lastHealthNote: CFTimeInterval = 0
+    var lastSlowNote: CFTimeInterval = 0
     @Published var aimOverlay = Prefs.aimOverlay
     @Published var splitLandscape = Prefs.splitLandscape
     @Published var oneHanded = Prefs.oneHanded
@@ -386,7 +397,11 @@ final class KeyboardModel: ObservableObject {
     /// second model only joins when there's lots of room.
     static let blendMinimumMB = 90
     /// With less than this left when the keyboard closes, it starts fresh next time instead (see restartIfBloated).
-    static let restartBelowMB = 60
+    /// Kept low: a fresh start makes the next open slow (words, keys and theme are all set up again), so it's
+    /// only for when the keyboard really is about to run out.
+    static let restartBelowMB = 20
+    /// Below this much left on opening, the health notes say so.
+    static let heavyOpenMB = 60
 
     /// Lets go of what the keyboard can make again later: drawn textures, the keypad index when the keypad
     /// is off, quick replies, cached sticker and GIF pictures. Returns about how many MB iOS got back.
@@ -409,8 +424,14 @@ final class KeyboardModel: ObservableObject {
     /// Opening the keyboard again within that second cancels it.
     func restartIfBloated() {
         pendingRestart?.cancel()
+        quickReplies = nil
+        quickReplyAsked = nil
+        // Drawn textures and the photo stay: dropping them on every close made each open redraw them.
+        var left = MicTrace.availableMB()
+        guard left < Self.restartBelowMB else { return }
+        // Nearly out: give back what can be made again, and start fresh only if that wasn't enough.
         releaseCaches()
-        let left = MicTrace.availableMB()
+        left = MicTrace.availableMB()
         guard left < Self.restartBelowMB, mic == .idle, !listeningLocally, !startingLocally else { return }
         let used = MicTrace.footprintMB()
         let summary = MemoryReport.summary
@@ -430,7 +451,7 @@ final class KeyboardModel: ObservableObject {
     private var reportedStart = false
     private func noteMemoryOnOpen() {
         let left = MicTrace.availableMB()
-        guard !reportedStart || left < Self.restartBelowMB else { return }
+        guard !reportedStart || left < Self.heavyOpenMB else { return }
         let first = !reportedStart
         reportedStart = true
         let used = MicTrace.footprintMB()
@@ -588,7 +609,8 @@ final class KeyboardModel: ObservableObject {
             }
         }
         // Make room first, and never start the mic without enough memory to finish starting it.
-        let freed = releaseCaches()
+        // Caches are only dropped when room is short, so a roomy keyboard doesn't redraw its theme afterwards.
+        let freed = MicTrace.availableMB() < Self.blendMinimumMB ? releaseCaches() : 0
         let left = MicTrace.availableMB()
         if left < Self.micMinimumMB {
             KeyboardHealth.appendNow("mic not started, only \(left) MB left (gave back \(freed) MB): \(MemoryReport.summary)")

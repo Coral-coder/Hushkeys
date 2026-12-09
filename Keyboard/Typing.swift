@@ -777,7 +777,14 @@ extension KeyboardModel: KeyGridHost {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
             guard let self else { return }
             self.suggestionsQueued = false
+            let began = CACurrentMediaTime()
             self.refreshSuggestions()
+            let ms = Int((CACurrentMediaTime() - began) * 1000)
+            // A slow suggestion bar is what makes keys feel late; note it, at most twice a minute.
+            if ms > 60, began - self.lastSlowNote > 30 {
+                self.lastSlowNote = began
+                KeyboardHealth.appendNow("slow suggestions: \(ms) ms for \"\(self.currentWord.isEmpty ? "next word" : "a word being typed")\", \(self.healthDetail)")
+            }
         }
     }
 

@@ -151,7 +151,13 @@ final class LearnedStore {
 
     init() { reload() }
 
+    /// When the saved file was last written, so opening the keyboard reads it again only if it changed.
+    private var loadedDate: Date?
+
     func reload() {
+        let date = (try? FileManager.default.attributesOfItem(atPath: Prefs.learnedWordsURL.path))?[.modificationDate] as? Date
+        if let loadedDate, loadedDate == date { return }
+        loadedDate = date
         if let data = try? Data(contentsOf: Prefs.learnedWordsURL),
            let value = try? JSONDecoder().decode(Saved.self, from: data) {
             saved = value
@@ -244,6 +250,7 @@ final class LearnedStore {
     func save() {
         guard dirty, let data = try? JSONEncoder().encode(saved) else { return }
         try? data.write(to: Prefs.learnedWordsURL, options: .atomic)
+        loadedDate = (try? FileManager.default.attributesOfItem(atPath: Prefs.learnedWordsURL.path))?[.modificationDate] as? Date
         dirty = false
     }
 
