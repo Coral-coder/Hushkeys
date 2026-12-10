@@ -23,7 +23,8 @@ extension KeyboardModel: KeyGridHost {
             language: language,
             languageLabel: language.shortLabel,
             languageChoices: enabledLanguages.map(\.shortLabel),
-            spaceLabel: spaceFlash)
+            spaceLabel: spaceFlash,
+            diagnostics: diagnosticsOn)
     }
 
     /// The key rows for the current layer, built once per change of what they depend on.
@@ -758,6 +759,9 @@ extension KeyboardModel: KeyGridHost {
             let cased = self.swipeCase(best)
             self.swipeContextBefore = text
             proxy.insertText((needsSpace ? " " : "") + cased)
+            if self.diagnosticsOn {
+                self.diagnostic("swipe typed \(cased)", problem: false, tally: KeyGridView.tally, checkApp: true)
+            }
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
             self.lastCorrection = nil
             self.lastSpaceAt = nil

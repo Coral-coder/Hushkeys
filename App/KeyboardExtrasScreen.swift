@@ -6,6 +6,7 @@ struct KeyboardExtrasScreen: View {
     @State private var split = Prefs.splitLandscape
     @State private var oneHanded = Prefs.oneHanded
     @State private var clipboard = Prefs.clipboardTray
+    @State private var diagnostics = Prefs.touchDiagnostics
     @State private var tone = Prefs.toneCheck
     @State private var replies = Prefs.replySuggestions
     @State private var emoji = Prefs.emojiSuggestions
@@ -96,6 +97,13 @@ struct KeyboardExtrasScreen: View {
                 Text("Keyboard health")
             } footer: {
                 Text("iOS doesn't send a crash report when a keyboard closes by itself, so Hushkeys notes what it was doing and how much memory it had. Newest first. Stays on this iPhone.")
+            }
+
+            Section {
+                Toggle("Touch diagnostics above the keys", isOn: $diagnostics)
+                    .onChange(of: diagnostics) { _, on in Prefs.touchDiagnostics = on }
+            } footer: {
+                Text("A test mode. The strip above the keys shows what every press became, in place of suggestions: the key, how late it reached the keyboard (lag), how long your finger was down (held), where it landed from the key's middle (off, in keys across and rows down), and whether the app shows it. Red means it typed nothing, came late, or went somewhere you might not have meant. Takes effect the next time the keyboard comes up. Nothing about password fields is shown.")
             }
 
             Section {

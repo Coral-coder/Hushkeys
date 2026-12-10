@@ -13,6 +13,7 @@ final class KeyboardViewController: UIInputViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         model.proxy = { [weak self] in self?.typingProxy }
+        model.rawContext = { [weak self] in self?.textDocumentProxy.documentContextBeforeInput }
         model.advance = { [weak self] in self?.advanceToNextInputMode() }
         model.inputModeList = { [weak self] view, event in
             guard let self else { return }
@@ -274,6 +275,11 @@ final class KeyboardModel: ObservableObject {
     var lastHealthNote: CFTimeInterval = 0
     var lastSlowNote: CFTimeInterval = 0
     @Published var aimOverlay = Prefs.aimOverlay
+    /// Touch diagnostics: a live line about every press above the keys, in place of suggestions (see TouchDiagnostics.swift).
+    @Published var diagnosticsOn = Prefs.touchDiagnostics
+    let touchDiag = TouchDiagnostics()
+    /// The app's own text before the cursor, without the keyboard's look-ahead (for diagnostics).
+    var rawContext: () -> String? = { nil }
     @Published var splitLandscape = Prefs.splitLandscape
     @Published var oneHanded = Prefs.oneHanded
     @Published var size: KeyboardSize = .full { didSet { if size != oldValue { onResize?() } } }
@@ -468,6 +474,8 @@ final class KeyboardModel: ObservableObject {
         autocorrectPref = Prefs.autocorrect
         heatOverlay = Prefs.heatOverlay
         aimOverlay = Prefs.aimOverlay
+        diagnosticsOn = Prefs.touchDiagnostics
+        if diagnosticsOn { touchDiag.reset() }
         splitLandscape = Prefs.splitLandscape
         oneHanded = Prefs.oneHanded
         emojiOn = Prefs.emojiSuggestions

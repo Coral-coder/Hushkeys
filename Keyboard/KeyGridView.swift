@@ -32,6 +32,10 @@ protocol KeyGridHost: AnyObject {
     func pickLanguage(at index: Int)
     func t9Key(_ digit: Int)
     func t9Next()
+    /// Touch diagnostics (a switch in the app): one line about what a press became. `problem` marks a press
+    /// that typed nothing or something you may not have meant; `checkApp` asks for a look, a moment later,
+    /// at whether the app shows what was typed.
+    func diagnostic(_ line: String, problem: Bool, tally: KeyGridView.TapTally, checkApp: Bool)
 }
 
 /// The keys. Drawn and handled in UIKit so several fingers at once work like Apple's keyboard
@@ -72,6 +76,8 @@ final class KeyGridView: UIView {
         var languageChoices: [String] = []
         /// Shown on the space bar in place of "space" for a moment after a language switch.
         var spaceLabel: String?
+        /// Touch diagnostics: report what every press became, on the strip above the keys.
+        var diagnostics = false
     }
 
     private(set) var config = Config()
@@ -101,6 +107,8 @@ final class KeyGridView: UIView {
     struct TapTally {
         var down = 0, typed = 0, pressedOnDown = 0, swipes = 0, swipesNoWord = 0, spaceSlides = 0, accents = 0
         var iosCancelledKept = 0, iosCancelledLost = 0
+        /// Presses that reached the keys late (the phone was busy), and the longest wait, in milliseconds.
+        var slow = 0, maxLagMs = 0
 
         var summary: String? {
             guard down > 0 else { return nil }
@@ -108,6 +116,7 @@ final class KeyGridView: UIView {
             if swipes > 0 { parts.append("\(swipes) swipes (\(swipesNoWord) matched no word, typed the first key)") }
             if spaceSlides > 0 { parts.append("\(spaceSlides) space slides moved the cursor") }
             if accents > 0 { parts.append("\(accents) held for accents") }
+            if slow > 0 { parts.append("\(slow) reached the keys over 50 ms late (longest \(maxLagMs) ms)") }
             if iosCancelledKept + iosCancelledLost > 0 {
                 parts.append("iOS took back \(iosCancelledKept + iosCancelledLost) presses (\(iosCancelledKept) still typed, \(iosCancelledLost) lost)")
             }
@@ -127,6 +136,10 @@ final class KeyGridView: UIView {
         var repeatTimer: Timer?
         var repeats = 0
         let began = CACurrentMediaTime()
+        /// How long iOS took to hand this finger to the keys, in milliseconds (diagnostics).
+        var lagMs = 0
+        /// What happened on the way (diagnostics): slid from a neighbour, calibration moved it, and so on.
+        var notes: [String] = []
         init(start: CGPoint) { self.start = start; self.points = [start] }
     }
 
@@ -647,16 +660,38 @@ final class KeyGridView: UIView {
             for state in touches.values where state.mode == .tap && !state.committed {
                 guard let k = state.key else { continue }
                 let kind = keys[k].spec.kind
-                if kind.isCharacter || kind == .space || kind == .ret { commit(state) }
+                if kind.isCharacter || kind == .space || kind == .ret {
+                    if config.diagnostics { state.notes.append("next finger came down first") }
+                    commit(state)
+                }
             }
             let point = touch.location(in: self)
             let state = TouchState(start: point)
             touches[ObjectIdentifier(touch)] = state
             Self.tally.down += 1
-            guard let k = keyIndex(at: point) else { state.mode = .inert; continue }
+            // touch.timestamp is when the screen felt the finger, on the same clock as CACurrentMediaTime.
+            state.lagMs = max(0, Int((CACurrentMediaTime() - touch.timestamp) * 1000))
+            if state.lagMs > 50 { Self.tally.slow += 1 }
+            Self.tally.maxLagMs = max(Self.tally.maxLagMs, state.lagMs)
+            guard let k = keyIndex(at: point) else {
+                state.mode = .inert
+                diag("no keys laid out yet, press dropped", problem: true)
+                continue
+            }
             state.key = k
             let kind = keys[k].spec.kind
-            if kind == .delete || kind == .shift || kind == .globe { Self.tally.pressedOnDown += 1 }
+            if config.diagnostics {
+                if let under = keys.firstIndex(where: { $0.hit.contains(point) }) {
+                    if under != k { state.notes.append("calibration moved it from \(diagName(under))") }
+                } else {
+                    state.notes.append("landed outside the keys, nearest is \(diagName(k))")
+                }
+                if touches.count > 1 { state.notes.append("\(touches.count) fingers down") }
+            }
+            if kind == .delete || kind == .shift || kind == .globe {
+                Self.tally.pressedOnDown += 1
+                diag("\(diagName(k)) on touch  lag \(state.lagMs)ms" + diagNotes(state), problem: state.lagMs > 50)
+            }
             host?.keyDown(kind)
             keys[k].view.setPressed(true)
             countHeat(k)
@@ -720,6 +755,7 @@ final class KeyGridView: UIView {
                     // Sliding onto a neighbour types that one instead, like Apple's keyboard. A finger that
                     // rolls a few points as it lifts near a key's edge keeps the key it came down on.
                     keys[k].view.setPressed(false)
+                    if config.diagnostics { state.notes.append("slid off \(diagName(k))") }
                     state.key = now
                     keys[now].view.setPressed(true)
                     showPopup(for: now)
@@ -765,17 +801,22 @@ final class KeyGridView: UIView {
                 if isFlickedTap(state) {
                     // A quick, short slide is a tap that skidded: type the key it came down on.
                     state.mode = .tap
+                    if config.diagnostics { state.notes.append("skidded, read as a tap") }
                     commit(state)
                 } else {
                     Self.tally.swipes += 1
+                    let from = diagName(state.key)
+                    let span = Int(state.points.map { hypot($0.x - state.start.x, $0.y - state.start.y) }.max() ?? 0)
                     // A slide that matches no word types the key it came down on instead of nothing.
                     var fallback: (letter: String, near: [Character: Float])?
                     if let k = state.key, keys.indices.contains(k), case .letter(let l) = keys[k].spec.kind {
                         fallback = (l, lettersNear(state.start))
                     }
+                    diag("swipe from \(from), \(span)pt, \(Int((CACurrentMediaTime() - state.began) * 1000))ms", problem: false)
                     host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit)) { [weak self] in
                         guard let fallback else { return }
                         Self.tally.swipesNoWord += 1
+                        self?.diag("swipe from \(from) matched no word, typed \(from)", problem: true, checkApp: true)
                         self?.host?.typeLetter(fallback.letter, near: fallback.near)
                     }
                 }
@@ -783,13 +824,18 @@ final class KeyGridView: UIView {
                 if let k = state.key, keys.indices.contains(k), keys[k].spec.kind == .language {
                     if let index = alternates.selectedIndex { host?.pickLanguage(at: index) }
                 } else if let choice = alternates.selected {
+                    diag("held \(diagName(state.key)) for accents, typed \(choice)", problem: false, checkApp: true)
                     host?.typeText(choice)
+                } else {
+                    diag("held \(diagName(state.key)) for accents, lifted off the list: nothing typed", problem: true)
                 }
                 alternates.isHidden = true
             case .globe:
                 host?.globe(from: self, with: event)
             case .cursor:
                 UIView.animate(withDuration: 0.15) { self.keys.forEach { $0.view.alpha = 1 } }
+                diag("space became a cursor slide (\(Int(abs((touch.location(in: self).x) - state.start.x)))pt): no space typed",
+                     problem: true)
             case .delete, .inert:
                 break
             }
@@ -808,11 +854,15 @@ final class KeyGridView: UIView {
             if state.mode == .tap, !state.committed, let k = state.key, keys.indices.contains(k),
                keys[k].spec.kind == .space || keys[k].spec.kind == .ret || keys[k].spec.kind.isCharacter {
                 Self.tally.iosCancelledKept += 1
+                if config.diagnostics { state.notes.append("iOS took it back, typed anyway") }
                 commit(state)
                 keys[k].view.setPressed(false)
                 continue
             }
-            if state.mode != .inert, !state.committed { Self.tally.iosCancelledLost += 1 }
+            if state.mode != .inert, !state.committed {
+                Self.tally.iosCancelledLost += 1
+                diag("iOS took back \(diagName(state.key)) mid-\(state.mode): LOST", problem: true)
+            }
             end(state)
         }
         popup.isHidden = true
@@ -842,6 +892,8 @@ final class KeyGridView: UIView {
         keys[k].view.setPressed(false)
         popup.isHidden = true
         state.hold?.cancel()
+        let handled = CACurrentMediaTime()
+        defer { if config.diagnostics { diagCommit(state, k, handled) } }
         switch keys[k].spec.kind {
         case .letter(let l):
             host?.noteTap(tapOffsets(state.start))
@@ -854,6 +906,51 @@ final class KeyGridView: UIView {
         case .t9(let digit): host?.t9Key(digit)
         case .t9Next: host?.t9Next()
         default: break
+        }
+    }
+
+    // MARK: Diagnostics
+
+    private func diag(_ line: @autoclosure () -> String, problem: Bool, checkApp: Bool = false) {
+        guard config.diagnostics else { return }
+        host?.diagnostic(line(), problem: problem, tally: Self.tally, checkApp: checkApp)
+    }
+
+    private func diagNotes(_ state: TouchState) -> String {
+        state.notes.isEmpty ? "" : "  (" + state.notes.joined(separator: ", ") + ")"
+    }
+
+    /// One line for a press that typed: the key, how late it reached the keys, how long the finger was down,
+    /// where it landed from the key's middle (keys across, rows down) and how long typing it took.
+    private func diagCommit(_ state: TouchState, _ k: Int, _ handled: CFTimeInterval) {
+        let now = CACurrentMediaTime()
+        let v = keys[k].visual
+        let dx = (state.start.x - v.midX) / max(unit, 1)
+        let dy = (state.start.y - v.midY) / max(config.rowHeight, 1)
+        let held = Int((handled - state.began) * 1000) + state.lagMs
+        let took = Int((now - handled) * 1000)
+        var line = "\(diagName(k))  lag \(state.lagMs)ms  held \(held)ms  off \(String(format: "%+.2f,%+.2f", dx, dy))"
+        if took > 8 { line += "  took \(took)ms" }
+        let edge = abs(dx) > 0.42 || abs(dy) > 0.42
+        if edge { state.notes.append("near the edge") }
+        diag(line + diagNotes(state), problem: state.lagMs > 50 || took > 30 || state.notes.contains { $0.hasPrefix("calibration") || $0.hasPrefix("landed outside") || $0.hasPrefix("iOS") },
+             checkApp: true)
+    }
+
+    private func diagName(_ k: Int?) -> String {
+        guard let k, keys.indices.contains(k) else { return "nothing" }
+        switch keys[k].spec.kind {
+        case .letter(let l): return l
+        case .text(let t): return t
+        case .space: return "space"
+        case .ret: return "return"
+        case .delete: return "delete"
+        case .shift: return "shift"
+        case .globe: return "globe"
+        case .layer: return "layer key"
+        case .language: return "language key"
+        case .t9(let d): return "keypad \(d)"
+        case .t9Next: return "keypad next"
         }
     }
 

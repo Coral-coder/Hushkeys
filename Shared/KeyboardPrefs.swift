@@ -32,6 +32,12 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "rainPausesWhileTyping") }
     }
 
+    /// Touch diagnostics: a live line above the keys about what every press became. Off unless you turn it on.
+    static var touchDiagnostics: Bool {
+        get { defaults.object(forKey: "touchDiagnostics") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "touchDiagnostics") }
+    }
+
     static var heatOverlay: Bool {
         get { defaults.object(forKey: "heatOverlay") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "heatOverlay") }

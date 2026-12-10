@@ -80,6 +80,8 @@ struct KeyboardView: View {
                         .minimumScaleFactor(0.8)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 6)
+                } else if model.diagnosticsOn {
+                    DiagnosticsStrip(diag: model.touchDiag) { model.resetDiagnostics() }
                 } else if let flag = model.toneFlag, !model.panelOpen {
                     toneBar(flag)
                 } else {
