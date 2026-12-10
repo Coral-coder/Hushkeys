@@ -475,7 +475,10 @@ final class KeyboardModel: ObservableObject {
         heatOverlay = Prefs.heatOverlay
         aimOverlay = Prefs.aimOverlay
         diagnosticsOn = Prefs.touchDiagnostics
-        if diagnosticsOn { touchDiag.reset() }
+        if diagnosticsOn {
+            touchDiag.reset()
+            touchDiag.log("--- keyboard opened, build \(KeyboardHealth.build)")
+        }
         splitLandscape = Prefs.splitLandscape
         oneHanded = Prefs.oneHanded
         emojiOn = Prefs.emojiSuggestions
@@ -515,6 +518,10 @@ final class KeyboardModel: ObservableObject {
         rainHoldTask?.cancel()
         quickReplies = nil
         quickReplyAsked = nil
+        if diagnosticsOn {
+            touchDiag.log("--- keyboard closed: " + (KeyGridView.tally.summary ?? "no presses"))
+            touchDiag.flush()
+        }
         if let taps = KeyGridView.tally.summary {
             KeyGridView.tally = KeyGridView.TapTally()
             KeyboardHealth.queue.async { KeyboardHealth.appendNow(taps) }
