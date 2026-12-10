@@ -79,6 +79,12 @@ extension KeyboardModel {
         }
     }
 
+    /// A line in the touch log about what happened to a word (never in a password field).
+    func diagNote(_ text: String) {
+        guard diagnosticsOn, !secure else { return }
+        touchDiag.log("      " + text)
+    }
+
     func resetDiagnostics() {
         touchDiag.log("--- counts reset")
         KeyGridView.tally = KeyGridView.TapTally()

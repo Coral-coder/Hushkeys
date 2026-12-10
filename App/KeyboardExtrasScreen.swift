@@ -104,7 +104,7 @@ struct KeyboardExtrasScreen: View {
                     .onChange(of: diagnostics) { _, on in Prefs.touchDiagnostics = on }
                 NavigationLink("Touch log") { TouchLogScreen() }
             } footer: {
-                Text("A test mode. Every press is written to the touch log, and the strip above the keys shows it live in place of suggestions: the key, how late it reached the keyboard (lag), how long your finger was down (held), where it landed from the key's middle (off, in keys across and rows down), and whether the app shows it. Lines marked MISS? typed nothing, came late, or went somewhere you might not have meant. Takes effect the next time the keyboard comes up. The log keeps the keys you pressed, stays on this iPhone, and never includes password fields.")
+                Text("A test mode. Every press is written to the touch log, and the strip above the keys shows it live in place of suggestions: the key, how late it reached the keyboard (lag), how long your finger was down (held), where it landed from the key's middle (off, in keys across and rows down), and whether the app shows it. Lines marked MISS? typed nothing, came late, or went somewhere you might not have meant. Takes effect the next time the keyboard comes up. The log keeps the keys you pressed and the words autocorrect changed, stays on this iPhone, and never includes password fields.")
             }
 
             Section {

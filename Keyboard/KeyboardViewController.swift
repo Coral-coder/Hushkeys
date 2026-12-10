@@ -521,6 +521,8 @@ final class KeyboardModel: ObservableObject {
         quickReplies = nil
         quickReplyAsked = nil
         if diagnosticsOn {
+            // iOS or the app closed the keyboard while a word was half typed: the next letter may land nowhere.
+            if !secure, !currentWord.isEmpty { touchDiag.log("      closed in the middle of \"\(currentWord)\"") }
             touchDiag.log("--- keyboard closed: " + (KeyGridView.tally.summary ?? "no presses"))
             touchDiag.flush()
         }

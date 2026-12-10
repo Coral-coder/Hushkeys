@@ -392,6 +392,7 @@ extension KeyboardModel: KeyGridHost {
             if !word, let fix = self.lastCorrection, self.context.hasSuffix(fix.replacement + fix.separator) {
                 for _ in 0..<(fix.replacement.count + fix.separator.count) { proxy.deleteBackward() }
                 proxy.insertText(fix.original)
+                self.diagNote("backspace undid autocorrect: \"\(fix.replacement)\" back to \"\(fix.original)\"")
                 // A single word goes on the "leave it alone" list; a joined or split fix just goes back.
                 if !fix.original.contains(" ") { self.corrector.learned.approve(fix.original) }
                 self.lastCorrection = nil
@@ -558,6 +559,7 @@ extension KeyboardModel: KeyGridHost {
                 TouchCalibration.shared.learn(word: word, taps: Self.aims(word, spots))
             }
         }
+        if let fix = lastCorrection { diagNote("autocorrect changed \"\(fix.original)\" to \"\(fix.replacement)\"") }
         if !kept.isEmpty, learning {
             corrector.learned.note(kept, after: previous, before: around.previous2)
             corrector.topic.add(kept, lexicon: corrector.lexicon)

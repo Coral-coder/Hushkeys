@@ -1045,7 +1045,9 @@ final class KeyGridView: UIView {
         let took = Int((now - handled) * 1000)
         var line = "\(diagName(k))  lag \(state.lagMs)ms  held \(held)ms  off \(String(format: "%+.2f,%+.2f", dx, dy))"
         if took > 8 { line += "  took \(took)ms" }
-        let edge = abs(dx) > 0.42 || abs(dy) > 0.42
+        // Measured against this key's own size: the space bar is about five letters wide, so a tap one letter
+        // right of its centre is well inside it (build 42 to 45 measured every key against one letter).
+        let edge = abs(state.start.x - v.midX) > v.width * 0.42 || abs(state.start.y - v.midY) > v.height * 0.42
         if edge { state.notes.append("near the edge") }
         diag(line + diagNotes(state), problem: state.lagMs > 50 || took > 30 || state.notes.contains { $0.hasPrefix("calibration") || $0.hasPrefix("landed outside") || $0.hasPrefix("iOS") },
              checkApp: true)
