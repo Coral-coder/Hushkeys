@@ -17,7 +17,7 @@ enum SpeechEngineChoice: String, CaseIterable, Identifiable {
 /// Separate from Prefs (which keeps its UserDefaults private). The keys below are permanent: renaming one
 /// would lose the setting on the next update.
 enum SpeechModelPrefs {
-    private static var defaults: UserDefaults { UserDefaults(suiteName: Bridge.appGroup) ?? .standard }
+    private static let defaults: UserDefaults = UserDefaults(suiteName: Bridge.appGroup) ?? .standard
 
     private enum Key {
         static let engine = "speechModels.engine"

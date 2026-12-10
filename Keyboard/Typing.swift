@@ -4,11 +4,7 @@ import UIKit
 extension KeyboardModel: KeyGridHost {
     var gridConfig: KeyGridView.Config {
         KeyGridView.Config(
-            rows: layer == .letters && t9On && !isNumeric
-                ? Layouts.t9Rows(keyboardType: keyboardType, showsGlobe: showsGlobe, language: language,
-                                 languageKey: showsLanguageKey)
-                : Layouts.rows(layer: layer, keyboardType: keyboardType, showsGlobe: showsGlobe,
-                               numberRow: showsNumberRow, language: language, languageKey: showsLanguageKey),
+            rows: currentRows,
             shift: shift,
             returnLabel: returnLabel,
             returnIsAction: returnIsAction,
@@ -28,6 +24,21 @@ extension KeyboardModel: KeyGridHost {
             languageLabel: language.shortLabel,
             languageChoices: enabledLanguages.map(\.shortLabel),
             spaceLabel: spaceFlash)
+    }
+
+    /// The key rows for the current layer, built once per change of what they depend on.
+    private var currentRows: [RowSpec] {
+        let t9 = layer == .letters && t9On && !isNumeric
+        let key = ["\(layer)", "\(t9)", "\(keyboardType.rawValue)", "\(showsGlobe)", "\(showsNumberRow)",
+                   language.id, "\(showsLanguageKey)"]
+        if let cached = rowsCache, cached.key == key { return cached.rows }
+        let rows = t9
+            ? Layouts.t9Rows(keyboardType: keyboardType, showsGlobe: showsGlobe, language: language,
+                             languageKey: showsLanguageKey)
+            : Layouts.rows(layer: layer, keyboardType: keyboardType, showsGlobe: showsGlobe,
+                           numberRow: showsNumberRow, language: language, languageKey: showsLanguageKey)
+        rowsCache = (key, rows)
+        return rows
     }
 
     // MARK: Reading the text field
@@ -730,16 +741,17 @@ extension KeyboardModel: KeyGridHost {
 
     // MARK: Swipe
 
-    func swiped(_ path: [CGPoint], decoder: SwipeDecoder) {
+    func swiped(_ path: [CGPoint], decoder: SwipeDecoder, otherwise: @escaping () -> Void) {
         afterListening { [weak self] in
-            guard let self, let proxy = self.proxy(), let lexicon = self.corrector.lexicon else { return }
+            guard let self, let proxy = self.proxy() else { return }
+            guard let lexicon = self.corrector.lexicon else { otherwise(); return }
             // The words before decide close calls, like they do for predictions.
             let around = self.typingContext(skippingCurrent: false)
             let ctx = TypingContext(previous: around.previous, previous2: around.previous2)
             let corrector = self.corrector
             let words = decoder.decode(path, lexicon: lexicon, learned: corrector.learned.knownWords,
                                        contextScore: { corrector.score($0.lowercased(), ctx) })
-            guard let best = words.first else { return }
+            guard let best = words.first else { otherwise(); return }
             let text = self.context
             let previous = around.previous
             let needsSpace = !(text.isEmpty || text.last?.isWhitespace == true || "([{\"'“‘/@#".contains(text.last!))

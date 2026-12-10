@@ -8,7 +8,7 @@ import os
 /// written here (with how much memory it was using and how much it had left) is where it stopped. Nothing here
 /// leaves the phone.
 enum MicTrace {
-    private static var defaults: UserDefaults { UserDefaults(suiteName: Bridge.appGroup) ?? .standard }
+    private static let defaults: UserDefaults = UserDefaults(suiteName: Bridge.appGroup) ?? .standard
     private static let stepsKey = "micTraceSteps"
     private static let openKey = "micTraceOpen"
     private static let exceptionKey = "micTraceException"

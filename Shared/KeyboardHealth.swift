@@ -6,7 +6,10 @@ import Foundation
 /// it was doing every few seconds (memory used and left, theme, rain, heat map). If it went away without
 /// closing normally, the next time it opens it writes down the last note it had. Nothing here leaves the phone.
 enum KeyboardHealth {
-    private static var defaults: UserDefaults { UserDefaults(suiteName: Bridge.appGroup) ?? .standard }
+    /// Made once: a new UserDefaults for the App Group on every note was work on every few keystrokes.
+    private static let defaults: UserDefaults = UserDefaults(suiteName: Bridge.appGroup) ?? .standard
+    /// Notes from the keyboard are written here, so typing never waits on the log.
+    static let queue = DispatchQueue(label: "hushkeys.health", qos: .utility)
     private static let openKey = "keyboardHealthOpen"
     private static let lastKey = "keyboardHealthLast"
     private static let logKey = "keyboardHealthLog"

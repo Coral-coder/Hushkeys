@@ -23,6 +23,8 @@ enum Theme {
     nonisolated(unsafe) private(set) static var caustics = CausticsLook.standard
     /// Moving backgrounds switched on in the app (Reduce Motion and Low Power Mode are checked as they play).
     nonisolated(unsafe) private(set) static var animation = true
+    /// The custom theme's photo as last read, with its file's date, so an open doesn't read it again.
+    nonisolated(unsafe) private static var themePhoto: (date: Date, image: UIImage)?
 
     /// Reads the chosen theme again. Called each time the keyboard appears.
     /// Returns true if anything changed. Textures are drawn here once and kept until the theme changes;
@@ -53,9 +55,18 @@ enum Theme {
 
         let newPhoto: UIImage?
         if let newMedia {
-            newPhoto = UIImage(cgImage: newMedia.still)
+            newPhoto = newMedia === media && photo != nil ? photo : UIImage(cgImage: newMedia.still)
         } else if new.photo {
-            newPhoto = Self.keyboardPhoto(Prefs.themePhotoURL)
+            // Read again only when the app saved a new photo. Before build 40 the photo was read and the
+            // whole keyboard rebuilt on every open of a photo theme.
+            let url = Prefs.themePhotoURL
+            let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if let date, let kept = themePhoto, kept.date == date {
+                newPhoto = kept.image
+            } else {
+                newPhoto = Self.keyboardPhoto(url)
+                themePhoto = date.flatMap { d in newPhoto.map { (d, $0) } }
+            }
         } else if let newTexture {
             // Pool Light plays its ripples live; its still only needs to be small.
             let size = newTexture == .caustics ? CGSize(width: 110, height: 82) : ThemeTexture.keyboardSize
@@ -64,7 +75,7 @@ enum Theme {
             newPhoto = nil
         }
 
-        let changed = new != spec || (newPhoto == nil) != (photo == nil) || new.photo || newRain != rain
+        let changed = new != spec || newPhoto !== photo || newRain != rain
             || newGlass != glassOn || newMedia !== media || newTexture != texture || newAnimation != animation
             || (newMedia != nil && newDim != mediaDim) || (newTexture == .caustics && newLook != caustics)
         spec = new

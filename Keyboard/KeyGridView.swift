@@ -23,7 +23,8 @@ protocol KeyGridHost: AnyObject {
     func globe(from view: UIView, with event: UIEvent?)
     func moveCursor(by offset: Int)
     func cursorStep()
-    func swiped(_ path: [CGPoint], decoder: SwipeDecoder)
+    /// `otherwise` runs when the swipe matches no word, so the touch still types something.
+    func swiped(_ path: [CGPoint], decoder: SwipeDecoder, otherwise: @escaping () -> Void)
     /// The language key: a tap moves to the next language you turned on, a hold picks one from the list.
     func nextLanguage()
     /// A finger went down on a key (for the health notes).
@@ -211,7 +212,25 @@ final class KeyGridView: UIView {
     private func paintHeat(_ i: Int, on: Bool) {
         guard keys.indices.contains(i) else { return }
         guard on, let t = liveHeat[i], t > 0.02 else { keys[i].view.setHeat(nil); return }
-        keys[i].view.setHeat(heatColor(min(t, 1)))
+        keys[i].view.setHeat(heatShade(min(t, 1)))
+    }
+
+    /// The heat colours, worked out once per theme and light or dark (32 steps), so the 20-a-second fade only
+    /// looks one up. Before build 40 every warm key built three theme colours and blended them on every frame.
+    private var heatTable: (thermal: Bool, theme: Int, style: Int, colors: [CGColor])?
+    private static let heatSteps = 32
+
+    private func heatShade(_ t: CGFloat) -> CGColor {
+        let thermal = config.thermalColors, theme = config.themeVersion
+        let style = traitCollection.userInterfaceStyle.rawValue
+        if heatTable == nil || heatTable?.thermal != thermal || heatTable?.theme != theme || heatTable?.style != style {
+            heatTable = (thermal, theme, style, (0..<Self.heatSteps).map {
+                heatColor(CGFloat($0) / CGFloat(Self.heatSteps - 1)).cgColor
+            })
+        }
+        let colors = heatTable?.colors ?? []
+        guard !colors.isEmpty else { return heatColor(t).cgColor }
+        return colors[min(max(Int((t * CGFloat(Self.heatSteps - 1)).rounded()), 0), colors.count - 1)]
     }
 
     private func heatColor(_ t: CGFloat) -> UIColor {
@@ -525,41 +544,11 @@ final class KeyGridView: UIView {
         }
     }
 
-    /// Half a key's learned offset, never more than a sixth of a key, as points.
-    private func tunedShift(_ key: Placed) -> CGVector {
-        guard let name = Self.calibrationName(key.spec.kind) else { return .zero }
-        let aim: (dx: Double, dy: Double)
-        if case .letter = key.spec.kind, let c = name.first {
-            aim = TouchCalibration.shared.offset(for: c)
-        } else {
-            aim = TouchCalibration.shared.offset(named: name)
-        }
-        let cap = 1.0 / 6
-        return CGVector(dx: CGFloat(min(max(aim.dx / 2, -cap), cap)) * unit,
-                        dy: CGFloat(min(max(aim.dy / 2, -cap), cap)) * max(config.rowHeight, 1))
-    }
-
-    /// Calibration for the keys that aren't letters: each key's border follows where you really hit it.
-    /// A touch near the border between key `i` and a neighbour goes to the neighbour only when it's inside
-    /// the neighbour's tuned area and outside key `i`'s. Letter-to-letter borders are left to the letter logic.
-    private func tunedNeighbour(_ point: CGPoint, of i: Int) -> Int? {
-        guard Prefs.tuneAllKeys else { return nil }
-        let reach = max(unit, 1) / 6 + 1
-        let iIsLetter: Bool = { if case .letter = keys[i].spec.kind { return true }; return false }()
-        let own = tunedShift(keys[i])
-        if keys[i].hit.offsetBy(dx: own.dx, dy: own.dy).contains(point) { return nil }
-        for j in keys.indices where j != i && distance(point, keys[j].hit) < reach {
-            if iIsLetter, case .letter = keys[j].spec.kind { continue }
-            guard Self.calibrationName(keys[j].spec.kind) != nil else { continue }
-            let shift = tunedShift(keys[j])
-            if keys[j].hit.offsetBy(dx: shift.dx, dy: shift.dy).contains(point) { return j }
-        }
-        return nil
-    }
-
     private func keyIndex(at point: CGPoint) -> Int? {
         if let i = keys.firstIndex(where: { $0.hit.contains(point) }) {
-            if let j = tunedNeighbour(point, of: i) { return j }
+            // A touch inside a key's own area always goes to that key. Build 33 to 39 could hand it to a
+            // neighbouring space, shift, delete, return or 123 key (or from those to a letter) when the learned
+            // aim pointed that way. That redirect is gone; what was learned is kept and still shows as aim dots.
             // Touch calibration: if your taps usually land a little low or to one side, read this tap as if it
             // landed where you aimed. Only ever between letter keys, never onto space, shift or a digit.
             guard case .letter = keys[i].spec.kind else { return i }
@@ -755,7 +744,15 @@ final class KeyGridView: UIView {
                     state.mode = .tap
                     commit(state)
                 } else {
-                    host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit))
+                    // A slide that matches no word types the key it came down on instead of nothing.
+                    var fallback: (letter: String, near: [Character: Float])?
+                    if let k = state.key, keys.indices.contains(k), case .letter(let l) = keys[k].spec.kind {
+                        fallback = (l, lettersNear(state.start))
+                    }
+                    host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit)) { [weak self] in
+                        guard let fallback else { return }
+                        self?.host?.typeLetter(fallback.letter, near: fallback.near)
+                    }
                 }
             case .alternates:
                 if let k = state.key, keys.indices.contains(k), keys[k].spec.kind == .language {
@@ -978,9 +975,10 @@ final class KeyView: UIView {
         addSubview(icon)
     }
 
-    func setHeat(_ color: UIColor?) {
-        heatLayer.isHidden = color == nil
-        heatLayer.backgroundColor = color?.cgColor
+    func setHeat(_ color: CGColor?) {
+        let hidden = color == nil
+        if heatLayer.isHidden != hidden { heatLayer.isHidden = hidden }
+        if let color, heatLayer.backgroundColor !== color { heatLayer.backgroundColor = color }
     }
 
     func setAim(_ point: CGPoint?, color: UIColor = .white) {

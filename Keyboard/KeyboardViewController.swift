@@ -113,18 +113,23 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    /// iOS's warning is only noted, at most every 30 seconds and off the main thread. Build 35 to 39 also
+    /// dropped drawn themes and asked the heap to hand pages back here, on the main thread, on every warning:
+    /// that held up touches and made the theme redraw, so near the limit it ran again and again.
+    private var lastWarningNote: CFTimeInterval = 0
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
-        model.lowMemory = true
-        let freed = model.releaseCaches()
-        KeyboardHealth.appendNow("iOS warned it's short of memory (gave back \(freed) MB): \(MemoryReport.summary), \(model.healthDetail)")
+        let now = CACurrentMediaTime()
+        guard now - lastWarningNote > 30 else { return }
+        lastWarningNote = now
+        let detail = model.healthDetail
+        KeyboardHealth.queue.async { KeyboardHealth.appendNow("iOS warned it's short of memory, \(detail)") }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         model.keyboardWillDisappear()
         shake.stop()
-        model.restartIfBloated()
     }
 
     override func viewWillLayoutSubviews() {
@@ -238,6 +243,9 @@ final class KeyboardModel: ObservableObject {
 
     // Typing state (see Typing.swift).
     @Published var layer: KeyLayer = .letters
+    /// The key rows last built and what they were built from. SwiftUI asks for the grid's settings on every
+    /// change to the model (several times per keystroke); the rows are made again only when one of these changes.
+    var rowsCache: (key: [String], rows: [RowSpec])?
     @Published var shift: ShiftState = .off
     @Published var suggestions: [Suggestion] = []
     @Published var keyboardType: UIKeyboardType = .default {
@@ -263,7 +271,6 @@ final class KeyboardModel: ObservableObject {
     var rainPauses = Prefs.rainPausesWhileTyping
     var rainHoldTask: Task<Void, Never>?
     /// Memory is running low: caches have been let go once, until memory comes back. The effects keep going.
-    @Published var lowMemory = false
     var lastHealthNote: CFTimeInterval = 0
     var lastSlowNote: CFTimeInterval = 0
     @Published var aimOverlay = Prefs.aimOverlay
@@ -396,7 +403,6 @@ final class KeyboardModel: ObservableObject {
     // MARK: Showing and hiding
 
     /// Below this much memory left, the keyboard lets go of its caches. The rain and live heat always keep going.
-    static let lowMemoryMB = 18
     /// Below this much free memory a take ends early, keeping its words, instead of iOS closing the keyboard.
     static let stopListeningMB = 9
     /// The mic doesn't start with less than this left: starting it then is what closed the keyboard.
@@ -404,56 +410,8 @@ final class KeyboardModel: ObservableObject {
     /// Below this much left, the mic listens with one speech model instead of two. Typing comes first, so the
     /// second model only joins when there's lots of room.
     static let blendMinimumMB = 90
-    /// With less than this left when the keyboard closes, it starts fresh next time instead (see restartIfBloated).
-    /// Kept low: a fresh start makes the next open slow (words, keys and theme are all set up again), so it's
-    /// only for when the keyboard really is about to run out.
-    static let restartBelowMB = 20
     /// Below this much left on opening, the health notes say so.
     static let heavyOpenMB = 60
-
-    /// Lets go of what the keyboard can make again later: drawn textures, the keypad index when the keypad
-    /// is off, quick replies, cached sticker and GIF pictures. Returns about how many MB iOS got back.
-    @discardableResult
-    func releaseCaches() -> Int {
-        ThemeTexture.purge()
-        if Theme.texture != .caustics { Caustics.purge() }
-        if !t9On { T9Index.shared.release() }
-        quickReplies = nil
-        quickReplyAsked = nil
-        URLCache.shared.removeAllCachedResponses()
-        return MemoryReport.relieve()
-    }
-
-    private var pendingRestart: Task<Void, Never>?
-
-    /// A keyboard's process stays alive between uses and some of Apple's frameworks (the speech models' and the
-    /// web view's) keep memory after a take. When little is left as the keyboard closes, the process ends a
-    /// second later, after everything is saved, so the next open starts fresh with its full allowance.
-    /// Opening the keyboard again within that second cancels it.
-    func restartIfBloated() {
-        pendingRestart?.cancel()
-        quickReplies = nil
-        quickReplyAsked = nil
-        // Drawn textures and the photo stay: dropping them on every close made each open redraw them.
-        var left = MicTrace.availableMB()
-        guard left < Self.restartBelowMB else { return }
-        // Nearly out: give back what can be made again, and start fresh only if that wasn't enough.
-        releaseCaches()
-        left = MicTrace.availableMB()
-        guard left < Self.restartBelowMB, mic == .idle, !listeningLocally, !startingLocally else { return }
-        let used = MicTrace.footprintMB()
-        let summary = MemoryReport.summary
-        pendingRestart = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            guard let self, !Task.isCancelled, self.mic == .idle else { return }
-            self.corrector.learned.save()
-            TypingStats.shared.flush()
-            TouchCalibration.shared.flush()
-            ClipboardTray.shared.flush()
-            KeyboardHealth.appendNow("closed and starting fresh next time to give back memory (was using \(used) MB, \(left) MB left; \(summary))")
-            exit(0)
-        }
-    }
 
     /// Notes where memory stands once each time the keyboard's process starts, and whenever it opens heavy.
     private var reportedStart = false
@@ -463,7 +421,9 @@ final class KeyboardModel: ObservableObject {
         let first = !reportedStart
         reportedStart = true
         let used = MicTrace.footprintMB()
-        KeyboardHealth.appendNow("\(first ? "started" : "opened heavy"): using \(used) MB, \(left) MB left; \(MemoryReport.summary)")
+        KeyboardHealth.queue.async {
+            KeyboardHealth.appendNow("\(first ? "started" : "opened heavy"): using \(used) MB, \(left) MB left; \(MemoryReport.summary)")
+        }
     }
 
     /// What the health notes say about the keyboard's state, in a few words.
@@ -476,16 +436,9 @@ final class KeyboardModel: ObservableObject {
         let now = CACurrentMediaTime()
         if now - lastHealthNote > 2 {
             lastHealthNote = now
-            KeyboardHealth.note("typing (\(what)), \(healthDetail)")
-            // Running low: let go of whatever can be made again, once until memory comes back.
-            let free = MicTrace.availableMB()
-            if !lowMemory, free < Self.lowMemoryMB {
-                lowMemory = true
-                let freed = releaseCaches()
-                KeyboardHealth.appendNow("memory running low, gave back \(freed) MB: \(MemoryReport.summary), \(healthDetail)")
-            } else if lowMemory, free > Self.lowMemoryMB + 12 {
-                lowMemory = false
-            }
+            // Written off the main thread, so a finger going down never waits on the log.
+            let line = "typing (\(what)), \(healthDetail)"
+            KeyboardHealth.queue.async { KeyboardHealth.note(line) }
         }
         guard rainPauses, Theme.rain else { return }
         if !rainHeld { rainHeld = true }
@@ -498,9 +451,6 @@ final class KeyboardModel: ObservableObject {
     }
 
     func keyboardWillAppear() {
-        pendingRestart?.cancel()
-        pendingRestart = nil
-        lowMemory = false
         NotificationCenter.default.post(name: AnimatedBackground.keyboardAppeared, object: nil)
         rainHeld = false
         rainPauses = Prefs.rainPausesWhileTyping
@@ -555,6 +505,8 @@ final class KeyboardModel: ObservableObject {
 
     func keyboardWillDisappear() {
         rainHoldTask?.cancel()
+        quickReplies = nil
+        quickReplyAsked = nil
         KeyboardHealth.closed()
         Prefs.micWasOn = mic == .listening || mic == .waitingForApp
         // Tell the app to turn the mic off, unless the keyboard is going away because it just opened the app.
@@ -616,20 +568,18 @@ final class KeyboardModel: ObservableObject {
                 return
             }
         }
-        // Make room first, and never start the mic without enough memory to finish starting it.
-        // Caches are only dropped when room is short, so a roomy keyboard doesn't redraw its theme afterwards.
-        let freed = MicTrace.availableMB() < Self.blendMinimumMB ? releaseCaches() : 0
+        // Never start the mic without enough memory to finish starting it (starting it then closed the keyboard).
         let left = MicTrace.availableMB()
         if left < Self.micMinimumMB {
-            KeyboardHealth.appendNow("mic not started, only \(left) MB left (gave back \(freed) MB): \(MemoryReport.summary)")
+            KeyboardHealth.appendNow("mic not started, only \(left) MB left: \(MemoryReport.summary)")
             if !automatic {
-                showNotice("The keyboard is too full to start the mic safely. Close the keyboard and open it again, and it starts fresh.", seconds: 10)
+                showNotice("Not enough memory to start the mic safely right now. Typing still works.", seconds: 10)
             }
             return
         }
         MicTrace.begin()
         if !Self.patchedMethods.isEmpty { MicTrace.step("patched: " + Self.patchedMethods.joined(separator: ", ")) }
-        MicTrace.step("memory before the mic: \(left) MB left, gave back \(freed) MB; \(MemoryReport.summary)")
+        MicTrace.step("memory before the mic: \(left) MB left; \(MemoryReport.summary)")
         local.singleModel = left < Self.blendMinimumMB
         beginLive()
         local.onLiveText = { [weak self] text in self?.showLive(text) }
@@ -681,11 +631,6 @@ final class KeyboardModel: ObservableObject {
                 ticks += 1
                 let free = MicTrace.availableMB()
                 if ticks % 5 == 0 { MicTrace.step("listening") }
-                if free < Self.lowMemoryMB, !self.lowMemory {
-                    self.lowMemory = true
-                    let freed = self.releaseCaches()
-                    KeyboardHealth.appendNow("memory running low while listening, gave back \(freed) MB: \(MemoryReport.summary)")
-                }
                 if free < Self.stopListeningMB {
                     KeyboardHealth.appendNow("memory nearly gone while listening (\(free) MB left), finished the take early")
                     self.stopLocal()

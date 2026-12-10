@@ -43,30 +43,12 @@ struct KeyboardView: View {
         }
         .background {
             if Theme.hasBackground {
-                ZStack {
-                    // Nothing is drawn under the faded edges, so they melt into the glass panel iOS draws around
-                    // the keyboard, whatever colour the app tints it. (Build 31 and earlier painted a fixed dark
-                    // grey there in dark mode, which framed the keys in a dark box inside iOS's tinted panel.)
-                    // With glass keys the theme's colour is see-through, so it blends with the glass iOS draws
-                    // around the keyboard (the strip on top and the globe area below are Apple's, not ours).
-                    ZStack {
-                        ThemeBackground()
-                            .opacity(Theme.glass && Theme.photo == nil ? 0.5 : 1)
-                        // Matrix rain sits above the dimmed colour at its own strength. Halved with the
-                        // background (as before build 28) it was a fifth as bright and lost under the glass keys.
-                        if Theme.rain {
-                            DigitalRain(color: Color(uiColor: Theme.label), paused: model.rainHeld)
-                                .opacity(0.6)
-                        }
-                    }
-                    .mask {
-                            EdgeMask(fade: model.blendEdges,
-                                     vignette: model.vignette ? model.vignetteStrength : nil)
-                        }
-                }
-                // Top corners follow the curve of iOS's strip above the keys instead of sticking out past it.
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: EdgeMask.topCorner,
-                                                  topTrailingRadius: EdgeMask.topCorner, style: .continuous))
+                // Its own view with only the few values it uses, so the theme, the rain and the masks are left
+                // alone while you type. Inline here they were all worked out again on every keystroke.
+                KeyboardBackground(rainHeld: model.rainHeld, blendEdges: model.blendEdges,
+                                   vignette: model.vignette ? model.vignetteStrength : nil,
+                                   themeVersion: model.themeVersion)
+                    .equatable()
             }
         }
         .id(model.themeVersion)
@@ -338,6 +320,40 @@ struct KeyboardView: View {
         case .listening: return "Listening · tap to stop"
         case .transcribing: return "Typing it…"
         }
+    }
+}
+
+/// The theme behind the keys: its colour, picture or texture, the Matrix rain, and the faded edges.
+struct KeyboardBackground: View, Equatable {
+    var rainHeld: Bool
+    var blendEdges: Bool
+    var vignette: Double?
+    var themeVersion: Int
+
+    var body: some View {
+        ZStack {
+            // Nothing is drawn under the faded edges, so they melt into the glass panel iOS draws around
+            // the keyboard, whatever colour the app tints it. (Build 31 and earlier painted a fixed dark
+            // grey there in dark mode, which framed the keys in a dark box inside iOS's tinted panel.)
+            // With glass keys the theme's colour is see-through, so it blends with the glass iOS draws
+            // around the keyboard (the strip on top and the globe area below are Apple's, not ours).
+            ZStack {
+                ThemeBackground()
+                    .opacity(Theme.glass && Theme.photo == nil ? 0.5 : 1)
+                // Matrix rain sits above the dimmed colour at its own strength. Halved with the
+                // background (as before build 28) it was a fifth as bright and lost under the glass keys.
+                if Theme.rain {
+                    DigitalRain(color: Color(uiColor: Theme.label), paused: rainHeld)
+                        .opacity(0.6)
+                }
+            }
+            .mask {
+                EdgeMask(fade: blendEdges, vignette: vignette)
+            }
+        }
+        // Top corners follow the curve of iOS's strip above the keys instead of sticking out past it.
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: EdgeMask.topCorner,
+                                          topTrailingRadius: EdgeMask.topCorner, style: .continuous))
     }
 }
 

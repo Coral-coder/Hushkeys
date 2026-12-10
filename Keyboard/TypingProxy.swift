@@ -49,9 +49,11 @@ final class TypingProxy: NSObject, UITextDocumentProxy {
     /// The same text, allowing for the app showing a shorter stretch of it.
     private static func same(_ a: String, _ b: String) -> Bool {
         if a == b { return true }
-        let n = min(a.count, b.count)
+        // Compared as bytes: counting characters walks the whole text, and this runs for every pending
+        // state on every read, several times per keystroke.
+        let n = min(a.utf8.count, b.utf8.count)
         guard n >= 12 else { return false }
-        return a.suffix(n) == b.suffix(n)
+        return a.utf8.suffix(n).elementsEqual(b.utf8.suffix(n))
     }
 
     private func record(_ next: String) {

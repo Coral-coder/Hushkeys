@@ -20,7 +20,7 @@ enum Bridge {
 
     enum Phase: String { case idle, listening, transcribing }
 
-    private static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
+    private static let defaults: UserDefaults = UserDefaults(suiteName: appGroup) ?? .standard
 
     /// The app writes this every second while its listening session is alive.
     static var heartbeat: Date? {
