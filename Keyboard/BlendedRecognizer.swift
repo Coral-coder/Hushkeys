@@ -100,17 +100,25 @@ final class BlendedRecognizer {
     private func took(_ text: String, final: Bool, main: Bool) {
         if let first = onFirstWords, !text.isEmpty { onFirstWords = nil; first() }
         if main {
-            if final { mainFinal += text; mainHeard = "" } else { mainHeard = text }
+            if final { mainFinal = Self.append(text, to: mainFinal); mainHeard = "" } else { mainHeard = text }
         } else {
-            if final { otherFinal += text; otherHeard = "" } else { otherHeard = text }
+            if final { otherFinal = Self.append(text, to: otherFinal); otherHeard = "" } else { otherHeard = text }
         }
         onText?(live)
     }
 
     /// While you speak: the newer model's words, or the other's if it hasn't said anything yet.
     private var live: String {
-        let main = (mainFinal + mainHeard).trimmingCharacters(in: .whitespacesAndNewlines)
-        return main.isEmpty ? (otherFinal + otherHeard).trimmingCharacters(in: .whitespacesAndNewlines) : main
+        let main = Self.append(mainHeard, to: mainFinal).trimmingCharacters(in: .whitespacesAndNewlines)
+        return main.isEmpty ? Self.append(otherHeard, to: otherFinal).trimmingCharacters(in: .whitespacesAndNewlines) : main
+    }
+
+    /// Adds a finished or live stretch after the earlier ones with one space between, so sentences said after
+    /// a pause don't run into the one before.
+    private static func append(_ next: String, to text: String) -> String {
+        guard let end = text.last, let start = next.first, !end.isWhitespace, !start.isWhitespace,
+              !",.!?;:".contains(start) else { return text + next }
+        return text + " " + next
     }
 
     /// Called on the main thread with each chunk from the web view.
@@ -137,8 +145,8 @@ final class BlendedRecognizer {
         }
         await done.value
         limit.cancel()
-        let main = (mainFinal + mainHeard).trimmingCharacters(in: .whitespacesAndNewlines)
-        let other = (otherFinal + otherHeard).trimmingCharacters(in: .whitespacesAndNewlines)
+        let main = Self.append(mainHeard, to: mainFinal).trimmingCharacters(in: .whitespacesAndNewlines)
+        let other = Self.append(otherHeard, to: otherFinal).trimmingCharacters(in: .whitespacesAndNewlines)
         var text = main
         if hasOther, let score {
             text = VoiceBlend.merge(main: main, other: other, favoured: favoured, score: score)

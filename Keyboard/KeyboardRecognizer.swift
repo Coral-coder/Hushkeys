@@ -16,6 +16,8 @@ final class KeyboardRecognizer {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var latest = ""
+    /// Keeps what was said before a pause when Apple's recognizer starts its transcript over.
+    private var segments = SpeechSegments()
     private var finished: CheckedContinuation<Void, Never>?
 
     /// As the app last saw it; the keyboard doesn't ask iOS (see InKeyboardDictation.micGranted).
@@ -51,6 +53,7 @@ final class KeyboardRecognizer {
         let usesPersonal = personal != nil
         self.request = request
         latest = ""
+        segments = SpeechSegments()
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let done = error != nil || (result?.isFinal ?? false)
@@ -58,7 +61,10 @@ final class KeyboardRecognizer {
                 guard let self else { return }
                 // Nothing at all with the personal model: stop using it until the app builds a new one.
                 if error != nil, usesPersonal, self.latest.isEmpty, text == nil { PersonalSpeech.failed = true }
-                if let text { self.latest = text; self.onText?(text) }
+                if let text {
+                    self.latest = self.segments.take(text, now: ProcessInfo.processInfo.systemUptime)
+                    self.onText?(self.latest)
+                }
                 if done, let cont = self.finished { self.finished = nil; cont.resume() }
             }
         }

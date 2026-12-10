@@ -83,6 +83,8 @@ private final class RecognitionBox: @unchecked Sendable {
     private let lock = NSLock()
     private var continuation: CheckedContinuation<String, Never>?
     private var latest = ""
+    /// Keeps what was said before a pause when Apple's recognizer starts its transcript over.
+    private var segments = SpeechSegments()
     private var storedTask: SFSpeechRecognitionTask?
 
     var task: SFSpeechRecognitionTask? {
@@ -92,7 +94,7 @@ private final class RecognitionBox: @unchecked Sendable {
 
     func set(_ cont: CheckedContinuation<String, Never>) { lock.withLock { continuation = cont } }
 
-    func update(_ text: String) { lock.withLock { latest = text } }
+    func update(_ text: String) { lock.withLock { latest = segments.take(text, now: nil) } }
 
     func finish() {
         let (cont, text, task): (CheckedContinuation<String, Never>?, String, SFSpeechRecognitionTask?) = lock.withLock {
