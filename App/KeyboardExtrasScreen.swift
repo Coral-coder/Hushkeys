@@ -81,6 +81,8 @@ struct KeyboardExtrasScreen: View {
             }
 
             Section {
+                Text("App build \(KeyboardHealth.build), keyboard last ran build \(KeyboardHealth.keyboardBuild ?? "unknown")")
+                    .font(.footnote)
                 if health.isEmpty {
                     Text("Nothing yet. If the keyboard ever closes by itself, what it was doing shows here.")
                         .font(.footnote)

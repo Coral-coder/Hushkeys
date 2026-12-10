@@ -16,13 +16,20 @@ enum KeyboardHealth {
 
     /// The keyboard is on screen. If the last time ended without `closed()`, that's recorded first.
     static func opened(_ detail: String) {
+        defaults.set(build, forKey: keyboardBuildKey)
         if defaults.bool(forKey: openKey) {
             let last = defaults.string(forKey: lastKey) ?? "no note"
             append("Ended without warning. Last note: \(last)")
         }
         defaults.set(true, forKey: openKey)
-        note("opened, \(detail)")
+        note("opened, build \(build), \(detail)")
     }
+
+    private static let keyboardBuildKey = "keyboardHealthBuild"
+    /// This program's build number (the TestFlight number).
+    static var build: String { Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?" }
+    /// The build the keyboard was running when it last opened, for the app to show.
+    static var keyboardBuild: String? { defaults.string(forKey: keyboardBuildKey) }
 
     /// The latest state, overwritten each time. Cheap: one small write.
     static func note(_ what: String) {
@@ -36,7 +43,7 @@ enum KeyboardHealth {
     static func append(_ text: String) {
         var log = defaults.stringArray(forKey: logKey) ?? []
         log.append(text)
-        defaults.set(Array(log.suffix(12)), forKey: logKey)
+        defaults.set(Array(log.suffix(24)), forKey: logKey)
     }
 
     static func appendNow(_ what: String) { append(line(what)) }

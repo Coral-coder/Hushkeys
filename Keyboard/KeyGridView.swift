@@ -95,6 +95,27 @@ final class KeyGridView: UIView {
 
     private enum Mode { case tap, swipe, alternates, cursor, delete, globe, inert }
 
+    /// What became of every finger on the keys since the keyboard opened, written to the health log when it
+    /// closes. It shows whether a press you felt was missed reached the keys at all, and if it did, what it
+    /// turned into (a slide, an accent pick, a press iOS took back).
+    struct TapTally {
+        var down = 0, typed = 0, pressedOnDown = 0, swipes = 0, swipesNoWord = 0, spaceSlides = 0, accents = 0
+        var iosCancelledKept = 0, iosCancelledLost = 0
+
+        var summary: String? {
+            guard down > 0 else { return nil }
+            var parts = ["\(down) fingers down", "\(typed) typed on lift", "\(pressedOnDown) delete/shift/globe"]
+            if swipes > 0 { parts.append("\(swipes) swipes (\(swipesNoWord) matched no word, typed the first key)") }
+            if spaceSlides > 0 { parts.append("\(spaceSlides) space slides moved the cursor") }
+            if accents > 0 { parts.append("\(accents) held for accents") }
+            if iosCancelledKept + iosCancelledLost > 0 {
+                parts.append("iOS took back \(iosCancelledKept + iosCancelledLost) presses (\(iosCancelledKept) still typed, \(iosCancelledLost) lost)")
+            }
+            return "taps: " + parts.joined(separator: ", ")
+        }
+    }
+    static var tally = TapTally()
+
     private final class TouchState {
         var key: Int?
         var start: CGPoint
@@ -631,9 +652,11 @@ final class KeyGridView: UIView {
             let point = touch.location(in: self)
             let state = TouchState(start: point)
             touches[ObjectIdentifier(touch)] = state
+            Self.tally.down += 1
             guard let k = keyIndex(at: point) else { state.mode = .inert; continue }
             state.key = k
             let kind = keys[k].spec.kind
+            if kind == .delete || kind == .shift || kind == .globe { Self.tally.pressedOnDown += 1 }
             host?.keyDown(kind)
             keys[k].view.setPressed(true)
             countHeat(k)
@@ -744,6 +767,7 @@ final class KeyGridView: UIView {
                     state.mode = .tap
                     commit(state)
                 } else {
+                    Self.tally.swipes += 1
                     // A slide that matches no word types the key it came down on instead of nothing.
                     var fallback: (letter: String, near: [Character: Float])?
                     if let k = state.key, keys.indices.contains(k), case .letter(let l) = keys[k].spec.kind {
@@ -751,6 +775,7 @@ final class KeyGridView: UIView {
                     }
                     host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit)) { [weak self] in
                         guard let fallback else { return }
+                        Self.tally.swipesNoWord += 1
                         self?.host?.typeLetter(fallback.letter, near: fallback.near)
                     }
                 }
@@ -777,16 +802,17 @@ final class KeyGridView: UIView {
         for touch in set {
             guard let state = touches.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
             if state.mode == .globe { host?.globe(from: self, with: event) }
-            // A quick space tap low on the keyboard can be cancelled by iOS's own bottom-edge gestures.
-            // It was still a tap on space, so type the space instead of dropping it.
-            // The same for a quick letter tap that iOS cancelled as it took the touch for itself: typing fast,
-            // that letter would otherwise go missing.
+            // iOS takes a touch back for its own gestures (the bottom edge, the sides). A press on a letter,
+            // space or return that hadn't become a slide or an accent pick was still a press on that key, so it
+            // types. Builds 34 to 40 only kept ones shorter than 0.4 s, and never return.
             if state.mode == .tap, !state.committed, let k = state.key, keys.indices.contains(k),
-               keys[k].spec.kind == .space || keys[k].spec.kind.isCharacter, CACurrentMediaTime() - state.began < 0.4 {
+               keys[k].spec.kind == .space || keys[k].spec.kind == .ret || keys[k].spec.kind.isCharacter {
+                Self.tally.iosCancelledKept += 1
                 commit(state)
                 keys[k].view.setPressed(false)
                 continue
             }
+            if state.mode != .inert, !state.committed { Self.tally.iosCancelledLost += 1 }
             end(state)
         }
         popup.isHidden = true
@@ -812,6 +838,7 @@ final class KeyGridView: UIView {
     private func commit(_ state: TouchState) {
         state.committed = true
         guard let k = state.key else { return }
+        Self.tally.typed += 1
         keys[k].view.setPressed(false)
         popup.isHidden = true
         state.hold?.cancel()
@@ -886,6 +913,7 @@ final class KeyGridView: UIView {
         guard state.mode == .tap else { return }
         state.hold?.cancel()
         state.mode = .cursor
+        Self.tally.spaceSlides += 1
         state.cursorAnchor = state.start.x
         host?.cursorStep()
         // Trackpad: the keys go blank while you slide, like Apple's keyboard.
@@ -913,6 +941,7 @@ final class KeyGridView: UIView {
             : Layouts.alternates(for: keys[k].spec.kind, shifted: config.shift != .off, language: config.language)
         guard !options.isEmpty else { return }
         state.mode = .alternates
+        Self.tally.accents += 1
         popup.isHidden = true
         host?.cursorStep()
         let key = keys[k].visual

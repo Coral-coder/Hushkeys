@@ -507,6 +507,10 @@ final class KeyboardModel: ObservableObject {
         rainHoldTask?.cancel()
         quickReplies = nil
         quickReplyAsked = nil
+        if let taps = KeyGridView.tally.summary {
+            KeyGridView.tally = KeyGridView.TapTally()
+            KeyboardHealth.queue.async { KeyboardHealth.appendNow(taps) }
+        }
         KeyboardHealth.closed()
         Prefs.micWasOn = mic == .listening || mic == .waitingForApp
         // Tell the app to turn the mic off, unless the keyboard is going away because it just opened the app.
