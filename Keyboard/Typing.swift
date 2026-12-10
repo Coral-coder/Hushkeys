@@ -17,6 +17,7 @@ extension KeyboardModel: KeyGridHost {
             split: isLandscape && splitLandscape && !isNumeric && oneHanded == .off,
             heatOverlay: heatOverlay || Theme.thermal,
             aimOverlay: aimOverlay,
+            heatAtFinger: heatAtFinger,
             thermalColors: Theme.thermal,
             overlayStamp: overlayStamp,
             themeVersion: themeVersion,

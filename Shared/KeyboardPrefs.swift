@@ -44,6 +44,12 @@ extension Prefs {
     }
 
     /// A dot on each letter where you really hit it, moving as calibration learns.
+    /// The heat map glows where each finger landed instead of filling the whole key. Off unless you turn it on.
+    static var heatAtFinger: Bool {
+        get { defaults.object(forKey: "heatAtFinger") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "heatAtFinger") }
+    }
+
     static var aimOverlay: Bool {
         get { defaults.object(forKey: "aimOverlay") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "aimOverlay") }

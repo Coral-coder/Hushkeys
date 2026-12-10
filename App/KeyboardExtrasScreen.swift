@@ -140,10 +140,13 @@ struct KeyboardExtrasScreen: View {
 struct OverlayToggles: View {
     @State private var heat = Prefs.heatOverlay
     @State private var aim = Prefs.aimOverlay
+    @State private var atFinger = Prefs.heatAtFinger
 
     var body: some View {
         Toggle("Live heat map", isOn: $heat)
             .onChange(of: heat) { _, on in Prefs.heatOverlay = on }
+        Toggle("Heat where the finger lands", isOn: $atFinger)
+            .onChange(of: atFinger) { _, on in Prefs.heatAtFinger = on }
         Toggle("Live calibration dots", isOn: $aim)
             .onChange(of: aim) { _, on in Prefs.aimOverlay = on }
     }

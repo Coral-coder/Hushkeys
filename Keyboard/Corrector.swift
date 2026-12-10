@@ -201,11 +201,15 @@ final class Corrector {
         if word == "i" { return "I" }
         guard word.count >= 2 else { return nil }
         if word.lowercased() == "i'm" || word.lowercased() == "im" { return matchCase("I'm", like: word) }
-        if isKnown(word) { return nil }
         // A capitalised word in the middle of a sentence is most likely a name: leave it as typed.
         if context.previous != nil, let first = word.first, first.isUppercase { return nil }
+        if let fix = rareShortSlip(word, context) { return matchCase(fix, like: word) }
+        if isKnown(word) { return nil }
         let options = ranked(for: word, context)
-        guard let best = options.first, best.score >= Self.autocorrectFloor else { return nil }
+        // A long word with a letter or two missing is rarely anything but the word you meant, so it needs
+        // less to go on than a short one ("delibrately", "keybord", "diagnostc" were left alone before).
+        let floor: Float = word.count >= 7 ? 2.0 : (word.count >= 5 ? 2.5 : Self.autocorrectFloor)
+        guard let best = options.first, best.score >= floor else { return nil }
         // A close call between two words is the context guessing, not a clear fix: leave the word for you
         // to pick from the suggestions instead of swapping it on the space.
         if options.count > 1, best.score - options[1].score < Self.autocorrectMargin { return nil }
@@ -300,6 +304,30 @@ final class Corrector {
 
     private struct Candidate { let word: String; let score: Float }
 
+    /// The word list has short rare entries ("tb", "th", "ms", "wen") that are nearly always a slip. Such a word,
+    /// right where the bundled word pairs expect a common longer word ("in tb vicinity", "of th words"), is
+    /// fixed like a misspelling. Never a word you've typed yourself before or one of your contacts, never a
+    /// capitalised word, and only when the fix is far likelier there.
+    private func rareShortSlip(_ word: String, _ context: TypingContext) -> String? {
+        let lower = word.lowercased()
+        guard (2...3).contains(lower.count), let previous = context.previous?.lowercased(), let lexicon,
+              let index = lexicon.index(of: lower), lexicon.zipf[index] < 4.5,
+              !learned.knows(lower), !systemWords.contains(lower), !pairListed(previous, lower) else { return nil }
+        if let first = word.first, first.isUppercase { return nil }
+        let typed = score(lower, context)
+        guard let best = ranked(for: word, context).first(where: {
+            $0.word.filter { $0 != "'" }.count > lower.count && pairListed(previous, $0.word.lowercased())
+        }), best.score - typed >= 2.0 else { return nil }
+        return best.word
+    }
+
+    /// True when the bundled word pairs list `next` after `previous`.
+    private func pairListed(_ previous: String, _ next: String) -> Bool {
+        guard let lexicon, let bigrams = lexicon.bigrams, let first = lexicon.index(of: previous),
+              let second = lexicon.index(of: next) else { return false }
+        return bigrams.logProbability(of: second, after: first) != nil
+    }
+
     private var rankCache: (key: String, value: [Candidate])?
 
     private func ranked(for word: String, _ context: TypingContext) -> [Candidate] {
@@ -317,8 +345,14 @@ final class Corrector {
         let taps = context.taps?.count == lower.count ? context.taps : nil
         var best: [String: Float] = [:]
         func offer(_ candidate: String, penalty: Float) {
-            let key = candidate.lowercased()
-            guard key != lower, lexicon.contains(key) || learned.knows(key) else { return }
+            var key = candidate.lowercased()
+            guard key != lower else { return }
+            if !(lexicon.contains(key) || learned.knows(key)) {
+                // "isnt" from "isn" plus a missing t: the word is "isn't". Before build 44 a fix that needed its
+                // apostrophe put back was never offered.
+                guard let fixed = lexicon.withApostrophe(key)?.lowercased(), fixed != lower else { return }
+                key = fixed
+            }
             let shown = display(key)
             best[shown] = max(best[shown] ?? -.infinity, score(key, context) - penalty)
         }
@@ -354,12 +388,15 @@ final class Corrector {
         // Several slipped keys in one word, like "shiwubg" for "showing": every word of the same length,
         // costed by how far each tap was from that word's key compared with the key that was hit.
         if let taps { offerSpatial(letters, taps: taps, offer: offer) }
+        // One or two missing letters, alone or with a slipped key: "worin" for "working", "tb" for "the".
+        offerGapped(letters, taps: taps, offer: offer)
         // Missing letter.
         for i in 0...letters.count {
             for c in alphabet {
                 var copy = letters
                 copy.insert(c, at: i)
-                offer(String(copy), penalty: 1.4)
+                // A key that never registered is the commonest slip in fast typing, more than an extra letter.
+                offer(String(copy), penalty: 1.1)
             }
         }
         let range = NSRange(location: 0, length: (lower as NSString).length)
@@ -370,31 +407,41 @@ final class Corrector {
         return best.map { Candidate(word: $0.key, score: $0.value) }.sorted { $0.score > $1.score }
     }
 
-    /// Lexicon words by length, lowercase letters only, for the several-slips pass.
-    private var wordsByLength: [Int: [[Character]]]?
+    /// Lexicon words by length as lowercase ASCII bytes (a to z only, apostrophes taken out: "isn't" is
+    /// "isnt"), for the several-slips and missing-letter passes. One byte a letter instead of a Character
+    /// (16 bytes), and compared as bytes, so the passes over the list are cheap.
+    private var wordsByLength: [Int: [[UInt8]]]?
 
-    private func lexiconWords(ofLength n: Int) -> [[Character]] {
+    private func lexiconWords(ofLength n: Int) -> [[UInt8]] {
         if wordsByLength == nil, let lexicon {
-            var grouped: [Int: [[Character]]] = [:]
+            var grouped: [Int: [[UInt8]]] = [:]
             for word in lexicon.words {
-                let lower = Array(word.lowercased())
-                guard lower.count >= 2, lower.count <= 16, lower.allSatisfy({ $0 >= "a" && $0 <= "z" }) else { continue }
-                grouped[lower.count, default: []].append(lower)
+                let bare = word.lowercased().utf8.filter { $0 != 39 }
+                guard bare.count >= 2, bare.count <= 16, bare.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { continue }
+                grouped[bare.count, default: []].append(bare)
             }
             wordsByLength = grouped
         }
         return wordsByLength?[n] ?? []
     }
 
+    /// a to z as 0 to 25.
+    private static func slot(_ c: Character) -> Int? {
+        guard let a = c.asciiValue, a >= 97, a <= 122 else { return nil }
+        return Int(a) - 97
+    }
+
     private func offerSpatial(_ letters: [Character], taps: [[Character: Float]],
                               offer: (String, Float) -> Void) {
         guard letters.count >= 3 else { return }
+        let typed = letters.compactMap(Self.slot)
+        guard typed.count == letters.count else { return }
         // Cost of each tap reading as each letter: 0 for the key that was hit, more the further away.
-        let cost: [[Character: Float]] = letters.indices.map { i in
+        let cost: [[Float]] = letters.indices.map { i in
             let hit = taps[i][letters[i]] ?? 0
-            var row: [Character: Float] = [:]
-            for (c, d) in taps[i] { row[c] = max(0, 1.1 * (d * d - hit * hit)) }
-            row[letters[i]] = 0
+            var row = [Float](repeating: .infinity, count: 26)
+            for (c, d) in taps[i] { if let k = Self.slot(c) { row[k] = max(0, 1.1 * (d * d - hit * hit)) } }
+            row[typed[i]] = 0
             return row
         }
         let limit: Float = 4.0
@@ -402,14 +449,62 @@ final class Corrector {
             var total: Float = 0
             var changed = 0
             for i in word.indices {
-                guard let c = cost[i][word[i]] else { total = .infinity; break }
-                total += c
-                if word[i] != letters[i] { changed += 1 }
+                let w = Int(word[i]) - 97
+                total += cost[i][w]
+                if w != typed[i] { changed += 1 }
                 if total > limit { break }
             }
             // One slip is already covered above; this pass is for two or more.
             guard total <= limit, changed >= 2 else { continue }
-            offer(String(word), total + 0.2 * Float(changed))
+            offer(String(decoding: word, as: UTF8.self), total + 0.2 * Float(changed))
+        }
+    }
+
+    /// Words one or two letters longer than what was typed: letters your finger never registered, with up to
+    /// one more slipped key. Costed letter by letter (a missing letter 1.1, a slipped key by how near the
+    /// finger was, an extra letter 1.3) and only kept under 3, so a fix needs a clear match.
+    private func offerGapped(_ letters: [Character], taps: [[Character: Float]]?,
+                             offer: (String, Float) -> Void) {
+        let n = letters.count
+        guard n >= 2, n <= 14 else { return }
+        let typed = letters.compactMap(Self.slot)
+        guard typed.count == n else { return }
+        let missing: Float = 1.1, extra: Float = 1.3, limit: Float = 3.0, never: Float = 9
+        // What each typed letter costs read as each other letter.
+        var sub = [Float](repeating: never, count: n * 26)
+        for i in 0..<n {
+            sub[i * 26 + typed[i]] = 0
+            if let taps {
+                for (c, d) in taps[i] where c != letters[i] {
+                    if let k = Self.slot(c) { sub[i * 26 + k] = min(2.6, 0.3 + 1.1 * d * d) }
+                }
+            } else {
+                for c in Self.neighbours(letters[i]) { if let k = Self.slot(c) { sub[i * 26 + k] = 0.9 } }
+            }
+        }
+        var previous = [Float](repeating: 0, count: n + 1)
+        var current = previous
+        for m in (n + 1)...(n + 2) {
+            for word in lexiconWords(ofLength: m) {
+                // The first letter is nearly always there: start from words beginning near the first tap.
+                guard sub[Int(word[0]) - 97] <= 1.5 else { continue }
+                for i in 0...n { previous[i] = Float(i) * extra }
+                var within = true
+                for j in 0..<m {
+                    let w = Int(word[j]) - 97
+                    current[0] = previous[0] + missing
+                    var lowest = current[0]
+                    for i in 1...n {
+                        let v = min(previous[i - 1] + sub[(i - 1) * 26 + w], previous[i] + missing, current[i - 1] + extra)
+                        current[i] = v
+                        if v < lowest { lowest = v }
+                    }
+                    if lowest > limit { within = false; break }
+                    swap(&previous, &current)
+                }
+                guard within, previous[n] <= limit else { continue }
+                offer(String(decoding: word, as: UTF8.self), previous[n])
+            }
         }
     }
 

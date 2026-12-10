@@ -63,6 +63,8 @@ final class KeyGridView: UIView {
         /// Live overlays on the keys: how often each key is pressed, and where you really hit each letter.
         var heatOverlay = false
         var aimOverlay = false
+        /// The heat map glows where each finger actually landed, instead of filling the whole key.
+        var heatAtFinger = false
         /// Ironbow colours (the Thermal theme) instead of colours from the theme.
         var thermalColors = false
         /// Bumped when the keyboard comes up, so the overlays re-read the saved counts.
@@ -187,7 +189,7 @@ final class KeyGridView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { stopHeatLink(); liveHeat.removeAll() }
+        if window == nil { stopHeatLink(); liveHeat.removeAll(); clearSpots() }
         guard window != nil, Theme.vfd else { return }
         // The screen's scale is known now, so the dot grid can be drawn at the right size.
         refreshColors()
@@ -198,6 +200,7 @@ final class KeyGridView: UIView {
         guard new != config else { return }
         let rebuild = new.rows != config.rows
         let overlaysChanged = new.heatOverlay != config.heatOverlay || new.aimOverlay != config.aimOverlay
+            || new.heatAtFinger != config.heatAtFinger
             || new.thermalColors != config.thermalColors || new.overlayStamp != config.overlayStamp
         config = new
         // Fingers already down when the layout changes (letters back after a space on the symbols page,
@@ -234,6 +237,8 @@ final class KeyGridView: UIView {
         let heatOn = config.heatOverlay && !Theme.vfd
         let aimOn = config.aimOverlay && !Theme.vfd
         if !heatOn { liveHeat.removeAll(); stopHeatLink() }
+        if !heatOn || !config.heatAtFinger { clearSpots() }
+        if config.heatAtFinger { liveHeat.removeAll() }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (i, key) in keys.enumerated() {
@@ -245,7 +250,7 @@ final class KeyGridView: UIView {
 
     private func paintHeat(_ i: Int, on: Bool) {
         guard keys.indices.contains(i) else { return }
-        guard on, let t = liveHeat[i], t > 0.02 else { keys[i].view.setHeat(nil); return }
+        guard on, !config.heatAtFinger, let t = liveHeat[i], t > 0.02 else { keys[i].view.setHeat(nil); return }
         keys[i].view.setHeat(heatShade(min(t, 1)))
     }
 
@@ -331,7 +336,116 @@ final class KeyGridView: UIView {
             }
         }
         CATransaction.commit()
-        if liveHeat.isEmpty { stopHeatLink() }
+        if spotsWarm { fadeSpots(keep: Float(keep)) }
+        if liveHeat.isEmpty && !spotsWarm { stopHeatLink() }
+    }
+
+    // MARK: Heat where the finger lands
+
+    /// A coarse grid over the keys (one cell every 6 points) that each touch warms in a soft round spot where
+    /// the finger landed. Drawn as one small picture scaled up smoothly, so a touch costs one stamp and each fade
+    /// step one pass over about 1,500 cells, and nothing runs once it has cooled.
+    private let spotLayer = CALayer()
+    private var spots: [Float] = []
+    private var spotCols = 0, spotRows = 0
+    private var spotsWarm = false
+    private static let spotCell: CGFloat = 6
+    private var spotPalette: (thermal: Bool, theme: Int, style: Int, rgba: [(UInt8, UInt8, UInt8, UInt8)])?
+
+    private func stampSpot(at p: CGPoint) {
+        guard config.heatOverlay, !Theme.vfd else { return }
+        let cols = Int((bounds.width / Self.spotCell).rounded(.up)), rows = Int((bounds.height / Self.spotCell).rounded(.up))
+        guard cols > 0, rows > 0 else { return }
+        if cols != spotCols || rows != spotRows {
+            spotCols = cols
+            spotRows = rows
+            spots = [Float](repeating: 0, count: cols * rows)
+        }
+        let r = max(unit * 0.42, 10) / Self.spotCell
+        let cx = p.x / Self.spotCell, cy = p.y / Self.spotCell
+        let x0 = max(0, Int(cx - r)), x1 = min(cols - 1, Int(cx + r))
+        let y0 = max(0, Int(cy - r)), y1 = min(rows - 1, Int(cy + r))
+        guard x0 <= x1, y0 <= y1 else { return }
+        for y in y0...y1 {
+            for x in x0...x1 {
+                let dx = (CGFloat(x) + 0.5 - cx) / r, dy = (CGFloat(y) + 0.5 - cy) / r
+                let d2 = dx * dx + dy * dy
+                guard d2 < 1 else { continue }
+                let i = y * cols + x
+                spots[i] = min(1.4, spots[i] + Float(0.6 * (1 - d2)))
+            }
+        }
+        spotsWarm = true
+        drawSpots()
+        startHeatLink()
+    }
+
+    private func fadeSpots(keep: Float) {
+        var warm = false
+        for i in spots.indices where spots[i] > 0 {
+            let next = spots[i] * keep
+            if next < 0.02 { spots[i] = 0 } else { spots[i] = next; warm = true }
+        }
+        spotsWarm = warm
+        drawSpots()
+    }
+
+    private func clearSpots() {
+        spots = []
+        spotCols = 0
+        spotRows = 0
+        spotsWarm = false
+        spotLayer.contents = nil
+        spotLayer.isHidden = true
+    }
+
+    private func drawSpots() {
+        let cols = spotCols, rows = spotRows
+        guard spotsWarm, cols > 0, rows > 0,
+              let ctx = CGContext(data: nil, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: cols * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let buffer = ctx.data?.bindMemory(to: UInt8.self, capacity: cols * rows * 4) else {
+            spotLayer.contents = nil
+            spotLayer.isHidden = true
+            return
+        }
+        let palette = spotColors()
+        let top = palette.count - 1
+        for i in 0..<(cols * rows) {
+            let t = spots[i]
+            let c = t > 0.02 ? palette[min(top, Int(min(t, 1) * Float(top)))] : (0, 0, 0, 0)
+            buffer[i * 4] = c.0
+            buffer[i * 4 + 1] = c.1
+            buffer[i * 4 + 2] = c.2
+            buffer[i * 4 + 3] = c.3
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if spotLayer.superlayer == nil {
+            spotLayer.magnificationFilter = .linear
+        }
+        // Over the keys (they are added under the popup), under the key popup and accent list.
+        if spotLayer.superlayer !== layer { layer.insertSublayer(spotLayer, below: popup.layer) }
+        if spotLayer.frame != bounds { spotLayer.frame = bounds }
+        spotLayer.contents = ctx.makeImage()
+        spotLayer.isHidden = false
+        CATransaction.commit()
+    }
+
+    /// The heat colours as premultiplied bytes, worked out once per theme and light or dark.
+    private func spotColors() -> [(UInt8, UInt8, UInt8, UInt8)] {
+        let thermal = config.thermalColors, theme = config.themeVersion
+        let style = traitCollection.userInterfaceStyle.rawValue
+        if let p = spotPalette, p.thermal == thermal, p.theme == theme, p.style == style { return p.rgba }
+        let rgba: [(UInt8, UInt8, UInt8, UInt8)] = (0..<Self.heatSteps).map { step in
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            heatColor(CGFloat(step) / CGFloat(Self.heatSteps - 1)).getRed(&r, green: &g, blue: &b, alpha: &a)
+            func byte(_ v: CGFloat) -> UInt8 { UInt8(max(0, min(255, (v * 255).rounded()))) }
+            return (byte(r * a), byte(g * a), byte(b * a), byte(a))
+        }
+        spotPalette = (thermal, theme, style, rgba)
+        return rgba
     }
 
     private func placeAim(_ key: Placed, on: Bool) {
@@ -694,7 +808,7 @@ final class KeyGridView: UIView {
             }
             host?.keyDown(kind)
             keys[k].view.setPressed(true)
-            countHeat(k)
+            if config.heatAtFinger { stampSpot(at: point) } else { countHeat(k) }
             if let name = Self.calibrationName(kind) {
                 let v = keys[k].visual
                 host?.noteKeyTap(name, dx: Double((point.x - v.midX) / max(unit, 1)),

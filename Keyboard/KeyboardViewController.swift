@@ -275,6 +275,7 @@ final class KeyboardModel: ObservableObject {
     var lastHealthNote: CFTimeInterval = 0
     var lastSlowNote: CFTimeInterval = 0
     @Published var aimOverlay = Prefs.aimOverlay
+    @Published var heatAtFinger = Prefs.heatAtFinger
     /// Touch diagnostics: a live line about every press above the keys, in place of suggestions (see TouchDiagnostics.swift).
     @Published var diagnosticsOn = Prefs.touchDiagnostics
     let touchDiag = TouchDiagnostics()
@@ -474,6 +475,7 @@ final class KeyboardModel: ObservableObject {
         autocorrectPref = Prefs.autocorrect
         heatOverlay = Prefs.heatOverlay
         aimOverlay = Prefs.aimOverlay
+        heatAtFinger = Prefs.heatAtFinger
         diagnosticsOn = Prefs.touchDiagnostics
         if diagnosticsOn {
             touchDiag.reset()
