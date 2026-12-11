@@ -189,6 +189,7 @@ final class Corrector {
 
     /// The fix autocorrect would make on the next space or punctuation, or nil to leave the word alone.
     func autocorrection(for word: String, _ context: TypingContext = TypingContext()) -> String? {
+        lastFixFromTouches = false
         guard word.count >= 1 else { return nil }
         if let phrase = replacement(for: word) { return phrase }
         if !isEnglish {
@@ -204,7 +205,11 @@ final class Corrector {
         // A capitalised word in the middle of a sentence is most likely a name: leave it as typed.
         if context.previous != nil, let first = word.first, first.isUppercase { return nil }
         if let fix = rareShortSlip(word, context) { return matchCase(fix, like: word) }
-        if isKnown(word) { return nil }
+        if isKnown(word) {
+            guard let fix = touchFix(word, context) else { return nil }
+            lastFixFromTouches = true
+            return matchCase(fix, like: word)
+        }
         let options = ranked(for: word, context)
         // A long word with a letter or two missing is rarely anything but the word you meant, so it needs
         // less to go on than a short one ("delibrately", "keybord", "diagnostc" were left alone before).
@@ -319,6 +324,62 @@ final class Corrector {
             $0.word.filter { $0 != "'" }.count > lower.count && pairListed(previous, $0.word.lowercased())
         }), best.score - typed >= 2.0 else { return nil }
         return best.word
+    }
+
+    /// When the last `autocorrection` came from `touchFix` (a real word read again from the touches).
+    private(set) var lastFixFromTouches = false
+
+    /// A real word whose taps say you meant a far likelier one: each changed letter's tap landed off its key's
+    /// middle and within about three quarters of a key of the other letter's middle (where you really hit that
+    /// key, from calibration), and the other word is at least a hundred times likelier here ("if" tapped on
+    /// i's right edge before "the" reads "of"). One or two letters, same length only. Never a word you've
+    /// typed after the same word before, one of your contacts, or a capitalised word mid-sentence.
+    private func touchFix(_ word: String, _ context: TypingContext) -> String? {
+        guard context.readTouches, isEnglish, let lexicon, let taps = context.taps, taps.count == word.count,
+              (2...12).contains(word.count) else { return nil }
+        let lower = word.lowercased()
+        guard lexicon.contains(lower), !systemWords.contains(lower) else { return nil }
+        if learned.pair(context.previous?.lowercased() ?? LearnedStore.start, lower).count > 0 { return nil }
+        let letters = Array(lower)
+        let typed = letters.compactMap(Self.slot)
+        guard typed.count == letters.count else { return nil }
+        // Per letter: how far the tap was from the key it typed, and the letters it was close enough to be.
+        var reach: [[Float]] = []
+        var anyOff = false
+        for i in letters.indices {
+            let hit = taps[i][letters[i]] ?? 0
+            var row = [Float](repeating: .infinity, count: 26)
+            if hit >= 0.3 {
+                anyOff = true
+                for (c, d) in taps[i] where c != letters[i] && d <= 0.75 {
+                    if let k = Self.slot(c) { row[k] = 0.3 + 1.1 * max(0, d * d - hit * hit) }
+                }
+            }
+            row[typed[i]] = 0
+            reach.append(row)
+        }
+        guard anyOff else { return nil }
+        let own = score(lower, context)
+        var found: [(word: String, score: Float)] = []
+        for candidate in lexiconWords(ofLength: letters.count) {
+            var cost: Float = 0
+            var changed = 0
+            for i in candidate.indices {
+                let w = Int(candidate[i]) - 97
+                cost += reach[i][w]
+                if w != typed[i] { changed += 1 }
+                if cost == .infinity || changed > 2 { break }
+            }
+            guard cost < .infinity, (1...2).contains(changed) else { continue }
+            var key = String(decoding: candidate, as: UTF8.self)
+            if !lexicon.contains(key) { guard let fixed = lexicon.withApostrophe(key)?.lowercased() else { continue }; key = fixed }
+            let value = score(key, context) - cost
+            if value >= own + 2.0, value >= Self.autocorrectFloor { found.append((key, value)) }
+        }
+        found.sort { $0.score > $1.score }
+        guard let best = found.first else { return nil }
+        if found.count > 1, best.score - found[1].score < Self.autocorrectMargin { return nil }
+        return display(best.word)
     }
 
     /// True when the bundled word pairs list `next` after `previous`.
@@ -546,6 +607,8 @@ struct TypingContext {
     /// For each letter of the word being typed: nearby letter keys and how far the tap was from each
     /// key's centre, in key widths.
     var taps: [[Character: Float]]?
+    /// Also read real words again from where the fingers landed (`Corrector.touchFix`).
+    var readTouches = false
 }
 
 /// The words in the text you're writing (and the last few hundred you typed this session), kept in memory

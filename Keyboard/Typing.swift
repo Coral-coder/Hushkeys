@@ -68,7 +68,8 @@ extension KeyboardModel: KeyGridHost {
         let before = wordsBefore(skippingCurrent: skippingCurrent)
         let word = currentWord
         let taps = skippingCurrent && wordTaps?.count == word.count && !word.isEmpty ? wordTaps : nil
-        return TypingContext(previous: before.last, previous2: before.count == 2 ? before.first : nil, taps: taps)
+        return TypingContext(previous: before.last, previous2: before.count == 2 ? before.first : nil, taps: taps,
+                             readTouches: likelyKeys)
     }
 
     /// Reads the text around the cursor so suggestions lean towards what you're writing about.
@@ -87,6 +88,20 @@ extension KeyboardModel: KeyGridHost {
     private var statsOff: Bool { !learning }
 
     func noteTap(_ offsets: [Character: CGVector]) { pendingTapOffsets = offsets }
+
+    /// How likely each letter is to come next in the word being typed, from the words that start that way and
+    /// how common they are. Worked out once per word so far (a few hundred words after two letters), so a tap
+    /// on a key's edge asks for nothing new. Nil in passwords, links, number fields and other languages.
+    func letterOdds() -> [Float]? {
+        guard likelyKeys, learning, layer == .letters, !t9On, corrector.isEnglish,
+              let lexicon = corrector.lexicon else { return nil }
+        // Right after a swiped word, the next tap starts a new word.
+        let word = lastInsertWasSwipe ? "" : currentWord.replacingOccurrences(of: "’", with: "'").lowercased()
+        if let cached = letterOddsCache, cached.word == word { return cached.odds }
+        let odds = word.count > 24 ? nil : lexicon.nextLetterOdds(after: word)
+        letterOddsCache = (word, odds)
+        return odds
+    }
 
     /// Calibration for keys other than letters. Each press waits for the next one: if the next press is delete
     /// and this one typed something (a digit, a symbol, space or return), it was a slip and isn't learned.
@@ -489,6 +504,7 @@ extension KeyboardModel: KeyGridHost {
         let around = typingContext()
         let previous = around.previous
         var kept = word
+        var fromTouches = false
         lastCorrection = nil
         // The last word's fix stood (you didn't backspace it), so its taps can teach calibration now.
         if let pending = pendingCalibration {
@@ -533,6 +549,7 @@ extension KeyboardModel: KeyGridHost {
             TypingStats.shared.autocorrected(secure: statsOff)
         } else if !word.isEmpty, autocorrectOn, let fix = corrector.autocorrection(for: word, around), fix != word,
                   !splitBeats(fix) {
+            fromTouches = corrector.lastFixFromTouches
             for _ in 0..<word.count { proxy.deleteBackward() }
             proxy.insertText(fix + separator)
             lastCorrection = (word, fix, separator)
@@ -559,7 +576,10 @@ extension KeyboardModel: KeyGridHost {
                 TouchCalibration.shared.learn(word: word, taps: Self.aims(word, spots))
             }
         }
-        if let fix = lastCorrection { diagNote("autocorrect changed \"\(fix.original)\" to \"\(fix.replacement)\"") }
+        if let fix = lastCorrection {
+            let why = fromTouches ? "where your fingers landed" : "autocorrect"
+            diagNote("\(why) changed \"\(fix.original)\" to \"\(fix.replacement)\"")
+        }
         if !kept.isEmpty, learning {
             corrector.learned.note(kept, after: previous, before: around.previous2)
             corrector.topic.add(kept, lexicon: corrector.lexicon)

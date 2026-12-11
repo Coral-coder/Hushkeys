@@ -36,6 +36,9 @@ protocol KeyGridHost: AnyObject {
     /// that typed nothing or something you may not have meant; `checkApp` asks for a look, a moment later,
     /// at whether the app shows what was typed.
     func diagnostic(_ line: String, problem: Bool, tally: KeyGridView.TapTally, checkApp: Bool)
+    /// How likely each letter a to z is to come next in the word being typed (log10 odds), or nil when no
+    /// guess applies (switched off, not English, a password, or no word starts this way).
+    func letterOdds() -> [Float]?
 }
 
 /// The keys. Drawn and handled in UIKit so several fingers at once work like Apple's keyboard
@@ -704,13 +707,54 @@ final class KeyGridView: UIView {
             // the key it's on unless your aim is clearly off.
             let full = TouchCalibration.shared.overallOffset()
             let aim = (dx: min(max(full.dx / 2, -1.0 / 6), 1.0 / 6), dy: min(max(full.dy / 2, -1.0 / 6), 1.0 / 6))
-            guard aim.dx != 0 || aim.dy != 0 else { return i }
+            guard aim.dx != 0 || aim.dy != 0 else { return likelier(than: i, at: point) }
             let moved = CGPoint(x: point.x - CGFloat(aim.dx) * unit, y: point.y - CGFloat(aim.dy) * max(config.rowHeight, 1))
-            if let j = keys.firstIndex(where: { $0.hit.contains(moved) }), case .letter = keys[j].spec.kind { return j }
-            return i
+            if let j = keys.firstIndex(where: { $0.hit.contains(moved) }), case .letter = keys[j].spec.kind {
+                return likelier(than: j, at: point)
+            }
+            return likelier(than: i, at: point)
         }
         // Below the last row or past an edge: the nearest key.
         return keys.indices.min { distance(point, keys[$0].hit) < distance(point, keys[$1].hit) }
+    }
+
+    /// When `keyIndex` last handed a tap from the letter under it to a likelier neighbour: that letter (diagnostics).
+    private var likelyMovedFrom: Int?
+
+    /// Likely letters reach past their edges. A tap on the outer edge of letter key `k` goes to the neighbouring
+    /// letter instead when the words that start with what you've typed so far make that letter far likelier
+    /// next ("qi" with the finger on i's left edge: u). The middle of every key always types that key: a
+    /// neighbour reaches at most about a fifth of a key past its edge, short of the middle 60%. Letters only,
+    /// never space, shift, delete or a digit. The letter shown can still be wrong; the whole word is read again
+    /// from where every finger landed when you press space.
+    private func likelier(than k: Int, at point: CGPoint) -> Int {
+        guard case .letter(let l) = keys[k].spec.kind, let own = Self.letterSlot(l) else { return k }
+        let v = keys[k].visual
+        if abs(point.x - v.midX) <= v.width * 0.3, abs(point.y - v.midY) <= v.height * 0.3 { return k }
+        guard let odds = host?.letterOdds(), odds.count == 26 else { return k }
+        let mine = odds[own]
+        var best = k
+        var bestOdds = mine
+        for j in keys.indices where j != k {
+            guard case .letter(let m) = keys[j].spec.kind, let slot = Self.letterSlot(m) else { continue }
+            // How many times likelier, in powers of ten: twice as likely is 0.3, thirty times 1.5.
+            let lead = odds[slot] - mine
+            guard lead > 0.3, odds[slot] > bestOdds else { continue }
+            let reach = CGFloat(min(1, lead / 1.5))
+            let w = keys[j].visual
+            guard w.insetBy(dx: -unit * 0.22 * reach, dy: -w.height * 0.3 * reach).contains(point) else { continue }
+            best = j
+            bestOdds = odds[slot]
+        }
+        if best != k { likelyMovedFrom = k }
+        return best
+    }
+
+    /// a to z as 0 to 25, for a letter key's label.
+    nonisolated static func letterSlot(_ label: String) -> Int? {
+        guard label.unicodeScalars.count == 1, let a = label.lowercased().unicodeScalars.first?.value,
+              a >= 97, a <= 122 else { return nil }
+        return Int(a) - 97
     }
 
     private func distance(_ p: CGPoint, _ r: CGRect) -> CGFloat {
@@ -787,6 +831,7 @@ final class KeyGridView: UIView {
             state.lagMs = max(0, Int((CACurrentMediaTime() - touch.timestamp) * 1000))
             if state.lagMs > 50 { Self.tally.slow += 1 }
             Self.tally.maxLagMs = max(Self.tally.maxLagMs, state.lagMs)
+            likelyMovedFrom = nil
             guard let k = keyIndex(at: point) else {
                 state.mode = .inert
                 diag("no keys laid out yet, press dropped", problem: true)
@@ -795,7 +840,9 @@ final class KeyGridView: UIView {
             state.key = k
             let kind = keys[k].spec.kind
             if config.diagnostics {
-                if let under = keys.firstIndex(where: { $0.hit.contains(point) }) {
+                if let from = likelyMovedFrom {
+                    state.notes.append("likelier next letter than \(diagName(from))")
+                } else if let under = keys.firstIndex(where: { $0.hit.contains(point) }) {
                     if under != k { state.notes.append("calibration moved it from \(diagName(under))") }
                 } else {
                     state.notes.append("landed outside the keys, nearest is \(diagName(k))")

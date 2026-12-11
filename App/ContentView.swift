@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var swipeSensitivity = Prefs.swipeSensitivity
     @State private var t9Keypad = Prefs.t9Keypad
     @State private var autocorrect = Prefs.autocorrect
+    @State private var likelyKeys = Prefs.likelyKeys
     @State private var autoCapitalize = Prefs.autoCapitalize
     @State private var smartPredictions = Prefs.smartPredictions
     @State private var doubleSpace = Prefs.doubleSpacePeriod
@@ -129,6 +130,13 @@ struct ContentView: View {
                     }
                     Toggle("Autocorrect", isOn: $autocorrect)
                         .onChange(of: autocorrect) { _, on in Prefs.autocorrect = on }
+                    Toggle("Read words from where fingers land", isOn: $likelyKeys)
+                        .onChange(of: likelyKeys) { _, on in Prefs.likelyKeys = on }
+                    if likelyKeys {
+                        Text("The letter likeliest to come next reaches a little past its edge, never into another key's middle. When you press space, the word is read from where each finger landed and fixed if a far likelier word fits. The touch log shows every change.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
                     Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)
                         .onChange(of: smartPredictions) { _, on in Prefs.smartPredictions = on }
                     Toggle("Auto-capitalization", isOn: $autoCapitalize)

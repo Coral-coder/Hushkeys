@@ -50,6 +50,14 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "heatAtFinger") }
     }
 
+    /// The letters likeliest to come next in the word reach a little past their edges (never into another key's
+    /// middle), and the whole word is read from where your fingers landed when you press space. On unless
+    /// you turn it off.
+    static var likelyKeys: Bool {
+        get { defaults.object(forKey: "likelyKeys") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "likelyKeys") }
+    }
+
     static var aimOverlay: Bool {
         get { defaults.object(forKey: "aimOverlay") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "aimOverlay") }

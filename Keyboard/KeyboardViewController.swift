@@ -276,6 +276,10 @@ final class KeyboardModel: ObservableObject {
     var lastSlowNote: CFTimeInterval = 0
     @Published var aimOverlay = Prefs.aimOverlay
     @Published var heatAtFinger = Prefs.heatAtFinger
+    /// Likely next letters reach past their edges, and words are read from where the fingers landed.
+    var likelyKeys = Prefs.likelyKeys
+    /// The next-letter odds for the word being typed, worked out once per word so far (see `letterOdds`).
+    var letterOddsCache: (word: String, odds: [Float]?)?
     /// Touch diagnostics: a live line about every press above the keys, in place of suggestions (see TouchDiagnostics.swift).
     @Published var diagnosticsOn = Prefs.touchDiagnostics
     let touchDiag = TouchDiagnostics()
@@ -476,6 +480,8 @@ final class KeyboardModel: ObservableObject {
         heatOverlay = Prefs.heatOverlay
         aimOverlay = Prefs.aimOverlay
         heatAtFinger = Prefs.heatAtFinger
+        likelyKeys = Prefs.likelyKeys
+        letterOddsCache = nil
         diagnosticsOn = Prefs.touchDiagnostics
         if diagnosticsOn {
             touchDiag.reset()

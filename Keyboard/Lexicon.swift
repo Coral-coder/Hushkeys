@@ -16,6 +16,8 @@ final class Lexicon: @unchecked Sendable {
     private let byEnds: [Int: [Int32]]
     /// Which words tend to follow which. Set once, by load().
     private(set) var bigrams: Bigrams?
+    /// How common each first letter is across the list (log10 of summed word use, a to z), worked out once.
+    private let firstLetterOdds: [Float]
 
     static func load() -> Lexicon? {
         guard let url = Bundle.main.url(forResource: "words_en", withExtension: "txt"),
@@ -42,8 +44,10 @@ final class Lexicon: @unchecked Sendable {
         byLower.reserveCapacity(words.count)
         var sorted: [(String, Int)] = []
         sorted.reserveCapacity(words.count)
+        var first = [Float](repeating: 0, count: 26)
         for (index, word) in words.enumerated() {
             let lower = word.lowercased()
+            if let b = lower.utf8.first, b >= 97, b <= 122 { first[Int(b) - 97] += pow(10, zipf[index]) }
             if byLower[lower] == nil { byLower[lower] = index }
             sorted.append((lower, index))
             if lower.contains("'") {
@@ -59,6 +63,35 @@ final class Lexicon: @unchecked Sendable {
         self.indexByBare = byBare
         self.sortedLower = sorted
         self.byEnds = byEnds
+        self.firstLetterOdds = first.map { log10(max($0, 1)) }
+    }
+
+    /// How likely each letter a to z is to come next after `prefix` (lowercase), as log10 of the summed use of
+    /// the words that continue that way, or nil when no word in the list starts with `prefix`. For growing the
+    /// likely keys' touch areas a little. A binary search, then one pass over the words with that prefix
+    /// (after one letter a few thousand, after two or three a few hundred), reading bytes, nothing stored.
+    func nextLetterOdds(after prefix: String) -> [Float]? {
+        if prefix.isEmpty { return firstLetterOdds }
+        let n = prefix.utf8.count
+        var low = 0, high = sortedLower.count
+        while low < high {
+            let mid = (low + high) / 2
+            if sortedLower[mid].0 < prefix { low = mid + 1 } else { high = mid }
+        }
+        var weight = [Float](repeating: 0, count: 26)
+        var found = false
+        var i = low
+        while i < sortedLower.count, i - low < 20_000 {
+            let entry = sortedLower[i]
+            guard entry.0.hasPrefix(prefix) else { break }
+            let bytes = entry.0.utf8
+            if bytes.count > n {
+                let b = bytes[bytes.index(bytes.startIndex, offsetBy: n)]
+                if b >= 97, b <= 122 { weight[Int(b) - 97] += pow(10, zipf[entry.1]); found = true }
+            }
+            i += 1
+        }
+        return found ? weight.map { log10(max($0, 1)) } : nil
     }
 
     static func endsKey(_ lower: String) -> Int? {
