@@ -1,0 +1,25 @@
+name: TestFlight crash reports
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/crashes.yml, .github/scripts/crashes.py]
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch crash reports
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/key.p8"
+          chmod 600 "$RUNNER_TEMP/asc/key.p8"
+          ASC_KEY_PATH="$RUNNER_TEMP/asc/key.p8" python3 .github/scripts/crashes.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: crashes
+          path: crashes
+          if-no-files-found: ignore

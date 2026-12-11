@@ -14,11 +14,13 @@ enum Bridge {
         case text = "com.lightwave.hush.text"     // app -> keyboard: transcript is ready
         case state = "com.lightwave.hush.state"   // app -> keyboard: listening/working changed
         case partial = "com.lightwave.hush.partial" // app -> keyboard: live words so far
+        case keyboardHidden = "com.lightwave.hush.keyboard-hidden" // keyboard -> app: turn the mic off soon
+        case keyboardShown = "com.lightwave.hush.keyboard-shown"   // keyboard -> app: keep the mic on
     }
 
     enum Phase: String { case idle, listening, transcribing }
 
-    private static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
+    private static let defaults: UserDefaults = UserDefaults(suiteName: appGroup) ?? .standard
 
     /// The app writes this every second while its listening session is alive.
     static var heartbeat: Date? {
@@ -26,21 +28,22 @@ enum Bridge {
         set { defaults.set(newValue, forKey: "heartbeat") }
     }
 
-    /// True when the app is alive in the background with the mic open, so the keyboard needn't open it.
+    /// True when the app is alive in the background and can take a dictation, so the keyboard needn't open it.
     static var sessionAlive: Bool {
         guard let beat = heartbeat else { return false }
         return Date().timeIntervalSince(beat) < 3
     }
 
+    /// Set by the app when iOS wouldn't let it open the mic from the background, so the keyboard should
+    /// hop through the app instead.
+    static var hopNeededAt: Date? {
+        get { defaults.object(forKey: "hopNeededAt") as? Date }
+        set { defaults.set(newValue, forKey: "hopNeededAt") }
+    }
+
     static var phase: Phase {
         get { Phase(rawValue: defaults.string(forKey: "phase") ?? "") ?? .idle }
         set { defaults.set(newValue.rawValue, forKey: "phase") }
-    }
-
-    /// Start listening as soon as the keyboard opens (on unless turned off in the Hushkeys app).
-    static var autoListen: Bool {
-        get { defaults.object(forKey: "autoListen") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "autoListen") }
     }
 
     /// Words heard so far in the app's take, for the keyboard to type live.
@@ -63,6 +66,18 @@ enum Bridge {
               id != defaults.string(forKey: "consumedID"),
               let text = defaults.string(forKey: "transcript") else { return nil }
         defaults.set(id, forKey: "consumedID")
+        return text
+    }
+
+    /// Why the app couldn't write the take with the model you picked, for the keyboard to show once.
+    static func publishProblem(_ text: String) {
+        defaults.set(text, forKey: "problem")
+        post(.text)
+    }
+
+    static func takeProblem() -> String? {
+        guard let text = defaults.string(forKey: "problem") else { return nil }
+        defaults.removeObject(forKey: "problem")
         return text
     }
 
