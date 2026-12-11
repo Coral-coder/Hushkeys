@@ -765,25 +765,70 @@ extension KeyboardModel: KeyGridHost {
 
     // MARK: Swipe
 
-    func swiped(_ path: [CGPoint], decoder: SwipeDecoder, otherwise: @escaping () -> Void) {
+    func swiped(_ path: [CGPoint], decoder: SwipeDecoder, openStart: Bool, openEnd: Bool,
+                otherwise: @escaping () -> Void) {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
             guard let lexicon = self.corrector.lexicon else { otherwise(); return }
+            // A word in a sentence swiped without lifting: the word before came from the same swipe and is
+            // still the last thing typed.
+            let earlier = openStart ? self.sentenceSwipe : nil
+            self.sentenceSwipe = nil
+            let follows = earlier.map { self.context.hasSuffix($0.word) } ?? false
             // The words before decide close calls, like they do for predictions.
             let around = self.typingContext(skippingCurrent: false)
             let ctx = TypingContext(previous: around.previous, previous2: around.previous2)
             let corrector = self.corrector
-            let words = decoder.decode(path, lexicon: lexicon, learned: corrector.learned.knownWords,
-                                       contextScore: { corrector.score($0.lowercased(), ctx) })
-            guard let best = words.first else { otherwise(); return }
+            let score: (String) -> Float = { corrector.score($0.lowercased(), ctx) }
+            let learned = corrector.learned.knownWords
+            let scored = openStart || openEnd
+                ? decoder.rankedSegment(path, openStart: openStart, openEnd: openEnd, lexicon: lexicon,
+                                        learned: learned, contextScore: score)
+                : decoder.ranked(path, lexicon: lexicon, learned: learned, contextScore: score)
+            guard let top = scored.first else {
+                // The word before stays as it was; learn it now, since nothing will come to settle it.
+                if let earlier, follows, self.learning { self.corrector.learned.note(earlier.word, after: earlier.after, before: earlier.before) }
+                otherwise()
+                return
+            }
+            var best = top.word
+            var words = scored.map(\.word)
+            // The sentence has to make sense: with this word known, check whether another reading of the word
+            // before fits better, judging both words together (how each matched the swipe, and how likely each
+            // is after the word before it). Four readings of each, so it costs at most sixteen lookups.
+            if let earlier, follows {
+                var settled = earlier.word
+                if earlier.options.count > 1 || scored.count > 1 {
+                    var lowest = CGFloat.infinity
+                    for option in earlier.options.prefix(4) {
+                        let after = TypingContext(previous: option.word.lowercased(), previous2: earlier.after)
+                        for candidate in scored.prefix(4) {
+                            let joint = option.cost + candidate.shape
+                                - SwipeDecoder.frequencyWeight * CGFloat(corrector.score(candidate.word.lowercased(), after))
+                            if joint < lowest { lowest = joint; settled = option.word; best = candidate.word }
+                        }
+                    }
+                }
+                let shown = corrector.matchCase(settled, like: earlier.word)
+                if shown != earlier.word {
+                    for _ in 0..<earlier.word.count { proxy.deleteBackward() }
+                    proxy.insertText(shown)
+                    if self.diagnosticsOn {
+                        self.diagNote("sentence swipe changed \"\(earlier.word)\" to \"\(shown)\" to fit the next word")
+                    }
+                }
+                if self.learning { self.corrector.learned.note(settled, after: earlier.after, before: earlier.before) }
+                if best != top.word { words = [best] + words.filter { $0 != best } }
+            }
             let text = self.context
-            let previous = around.previous
+            let previous = self.wordsBefore(skippingCurrent: false).last
             let needsSpace = !(text.isEmpty || text.last?.isWhitespace == true || "([{\"'“‘/@#".contains(text.last!))
             let cased = self.swipeCase(best)
             self.swipeContextBefore = text
             proxy.insertText((needsSpace ? " " : "") + cased)
             if self.diagnosticsOn {
-                self.diagnostic("swipe typed \(cased)", problem: false, tally: KeyGridView.tally, checkApp: true)
+                self.diagnostic((openStart || openEnd ? "sentence swipe typed " : "swipe typed ") + cased,
+                                problem: false, tally: KeyGridView.tally, checkApp: true)
             }
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
             self.lastCorrection = nil
@@ -795,11 +840,24 @@ extension KeyboardModel: KeyGridHost {
             self.wordTapOffsets = nil
             self.fragmentRun = []
             TypingStats.shared.wordCommitted(best, secure: self.statsOff, swiped: true)
-            if self.learning {
-                self.corrector.learned.note(best, after: previous, before: around.previous2)
-                self.corrector.topic.add(best, lexicon: lexicon)
+            let before = around.previous2
+            if openEnd {
+                // More of the sentence is coming: this word may still change, so it's learned once it settles.
+                self.sentenceSwipe = (word: cased, options: Array(scored.prefix(4)), after: previous, before: before)
+            } else if self.learning {
+                self.corrector.learned.note(best, after: previous, before: before)
             }
+            if self.learning { self.corrector.topic.add(best, lexicon: lexicon) }
             self.refresh()
+        }
+    }
+
+    /// A sentence swipe ended with the finger lifted on the space bar: its last word is settled, so learn it.
+    func swipeSentenceEnded() {
+        guard let pending = sentenceSwipe else { return }
+        sentenceSwipe = nil
+        if learning, context.hasSuffix(pending.word) {
+            corrector.learned.note(pending.word, after: pending.after, before: pending.before)
         }
     }
 

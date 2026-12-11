@@ -24,7 +24,12 @@ protocol KeyGridHost: AnyObject {
     func moveCursor(by offset: Int)
     func cursorStep()
     /// `otherwise` runs when the swipe matches no word, so the touch still types something.
-    func swiped(_ path: [CGPoint], decoder: SwipeDecoder, otherwise: @escaping () -> Void)
+    /// `openStart` / `openEnd`: this word of a sentence swiped without lifting came up out of / went on into the
+    /// space bar.
+    func swiped(_ path: [CGPoint], decoder: SwipeDecoder, openStart: Bool, openEnd: Bool,
+                otherwise: @escaping () -> Void)
+    /// A sentence swipe ended with the finger lifted on the space bar.
+    func swipeSentenceEnded()
     /// The language key: a tap moves to the next language you turned on, a hold picks one from the list.
     func nextLanguage()
     /// A finger went down on a key (for the health notes).
@@ -145,6 +150,12 @@ final class KeyGridView: UIView {
         var lagMs = 0
         /// What happened on the way (diagnostics): slid from a neighbour, calibration moved it, and so on.
         var notes: [String] = []
+        /// A sentence swiped without lifting: where the word being swiped starts in `points`, whether it came up
+        /// out of the space bar, whether the finger is on the space bar now, and how many words it has typed.
+        var segmentStart = 0
+        var segmentOpenStart = false
+        var onSpace = false
+        var sentenceWords = 0
         init(start: CGPoint) { self.start = start; self.points = [start] }
     }
 
@@ -930,6 +941,7 @@ final class KeyGridView: UIView {
                 if let last = state.points.last, hypot(point.x - last.x, point.y - last.y) > 2 {
                     state.points.append(point)
                     trail.add(point)
+                    sentenceStep(state, at: point)
                 }
             case .alternates:
                 if alternates.select(atX: convert(point, to: alternates).x) { host?.cursorStep() }
@@ -959,7 +971,15 @@ final class KeyGridView: UIView {
                 if !state.committed { commit(state) }
             case .swipe:
                 trail.end()
-                if isFlickedTap(state) {
+                if state.sentenceWords > 0 {
+                    // The end of a sentence swiped without lifting: the last word, unless the finger was lifted
+                    // on the space bar, where the words so far are all there is.
+                    if state.onSpace {
+                        host?.swipeSentenceEnded()
+                    } else {
+                        swipeWord(state, Array(state.points[min(state.segmentStart, state.points.count - 1)...]), openEnd: false)
+                    }
+                } else if isFlickedTap(state) {
                     // A quick, short slide is a tap that skidded: type the key it came down on.
                     state.mode = .tap
                     if config.diagnostics { state.notes.append("skidded, read as a tap") }
@@ -974,7 +994,8 @@ final class KeyGridView: UIView {
                         fallback = (l, lettersNear(state.start))
                     }
                     diag("swipe from \(from), \(span)pt, \(Int((CACurrentMediaTime() - state.began) * 1000))ms", problem: false)
-                    host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit)) { [weak self] in
+                    host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit),
+                                 openStart: false, openEnd: false) { [weak self] in
                         guard let fallback else { return }
                         Self.tally.swipesNoWord += 1
                         self?.diag("swipe from \(from) matched no word, typed \(from)", problem: true, checkApp: true)
@@ -1167,6 +1188,42 @@ final class KeyGridView: UIView {
         bringSubviewToFront(trail)
         trail.begin(at: state.start)
         trail.add(point)
+    }
+
+    /// Sentence swipe: going down into the space bar ends the word swiped so far (it's typed right then), and
+    /// coming back up out of it starts the next one, all without lifting. The finger has to go a quarter of
+    /// the way into the space bar, so a swipe along the bottom letter row that dips a little stays one word.
+    private func sentenceStep(_ state: TouchState, at point: CGPoint) {
+        guard let s = keys.firstIndex(where: { $0.spec.kind == .space }) else { return }
+        let bar = keys[s].visual
+        if !state.onSpace {
+            guard bar.contains(point), point.y > bar.minY + bar.height * 0.25 else { return }
+            state.onSpace = true
+            let end = state.points.count - 1
+            let start = min(state.segmentStart, end)
+            // The word so far, up to the last point before the finger reached the bar.
+            var cut = end
+            while cut > start, bar.contains(state.points[cut]) { cut -= 1 }
+            swipeWord(state, Array(state.points[start...cut]), openEnd: true)
+        } else if point.y < bar.minY {
+            // Back up on the letters: the next word starts here.
+            state.onSpace = false
+            state.segmentStart = state.points.count - 1
+            state.segmentOpenStart = true
+        }
+    }
+
+    /// Types one word of a sentence swipe.
+    private func swipeWord(_ state: TouchState, _ path: [CGPoint], openEnd: Bool) {
+        state.sentenceWords += 1
+        Self.tally.swipes += 1
+        let number = state.sentenceWords
+        diag("sentence swipe word \(number), \(path.count) points", problem: false)
+        host?.swiped(path, decoder: SwipeDecoder(keys: letterCentres, unit: unit),
+                     openStart: state.segmentOpenStart, openEnd: openEnd) { [weak self] in
+            Self.tally.swipesNoWord += 1
+            self?.diag("sentence swipe word \(number) matched no word, nothing typed", problem: true)
+        }
     }
 
     private func enterCursorMode(_ state: TouchState) {

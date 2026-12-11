@@ -26,7 +26,7 @@ struct SwipeDecoder {
     private static let denseSamples = 120
     /// How forgiving the shape match is. Wider lets frequency and context settle more of the close calls.
     private static let sigma: CGFloat = 0.40
-    private static let frequencyWeight: CGFloat = 0.55
+    static let frequencyWeight: CGFloat = 0.55
     /// Extra weight on where the swipe starts and ends; those are the most deliberate points.
     private static let endWeight: CGFloat = 0.6
     /// How close, in key widths, the swipe has to come to each middle key of a word, in order.
@@ -43,13 +43,27 @@ struct SwipeDecoder {
         var cost: CGFloat
     }
 
+    /// A word for a swipe with what it cost: `shape` is how far the swipe is from the word's path, `cost` that
+    /// less how likely the word is (lower is better).
+    struct Scored {
+        let word: String
+        let shape: CGFloat
+        let cost: CGFloat
+    }
+
     /// Words for a swipe, best first.
+    func decode(_ path: [CGPoint], lexicon: Lexicon, learned: [(String, Float)], limit: Int = 4,
+                contextScore: ((String) -> Float)? = nil) -> [String] {
+        ranked(path, lexicon: lexicon, learned: learned, limit: limit, contextScore: contextScore).map(\.word)
+    }
+
+    /// Words for a swipe, best first, with their costs.
     /// - Parameter contextScore: Optional likelihood of a lowercase word at this point in the sentence, on the
     ///   Zipf scale (7 is "the"-common, 3 is rare), already including how common the word is. When given, it
     ///   replaces plain word frequency for a shortlist of about 32 words. Called synchronously on the caller's
     ///   thread, once per distinct word.
-    func decode(_ path: [CGPoint], lexicon: Lexicon, learned: [(String, Float)], limit: Int = 4,
-                contextScore: ((String) -> Float)? = nil) -> [String] {
+    func ranked(_ path: [CGPoint], lexicon: Lexicon, learned: [(String, Float)], limit: Int = 4,
+                contextScore: ((String) -> Float)? = nil) -> [Scored] {
         guard path.count >= 2, unit > 0, limit > 0 else { return [] }
 
         // Key centres by letter number (a = 0), so the hot loop never touches the dictionary.
@@ -184,12 +198,12 @@ struct SwipeDecoder {
 
         /// The first `limit` words, skipping any that only differ in capitals from one already taken
         /// (a learned word can also be in the word list).
-        func best(_ list: [Candidate]) -> [String] {
-            var result: [String] = []
+        func best(_ list: [Candidate]) -> [Scored] {
+            var result: [Scored] = []
             var seen = Set<String>()
             for c in list {
                 let w = word(c)
-                if seen.insert(w.lowercased()).inserted { result.append(w) }
+                if seen.insert(w.lowercased()).inserted { result.append(Scored(word: w, shape: c.shape, cost: c.cost)) }
                 if result.count == limit { break }
             }
             return result
@@ -222,6 +236,82 @@ struct SwipeDecoder {
         }
         shortlist.sort { $0.cost < $1.cost }
         return best(shortlist)
+    }
+
+    /// One word of a sentence swiped without lifting the finger, passing through the space bar between words.
+    /// `openEnd`: the swipe went on down into the space bar, so its last stretch may be the finger heading
+    /// there over other keys rather than the word's last letter. `openStart`: it came up out of the space bar,
+    /// so its first stretch may be the finger heading to the word's first letter. Where the word really ends
+    /// (or starts) is found by trying a few places along that stretch (the turn where it heads for the space
+    /// bar, partway along, and the space bar's edge) and keeping the reading that fits best. A swipe that
+    /// barely moves between the two turns is a one-letter word: the key at the turn.
+    func rankedSegment(_ path: [CGPoint], openStart: Bool, openEnd: Bool, lexicon: Lexicon,
+                       learned: [(String, Float)], limit: Int = 4,
+                       contextScore: ((String) -> Float)? = nil) -> [Scored] {
+        guard let first = path.first, unit > 0 else { return [] }
+        let starts = openStart ? Self.cuts(path, fromStart: true, unit: unit) : [0]
+        let ends = openEnd ? Self.cuts(path, fromStart: false, unit: unit) : [path.count - 1]
+        let innerStart = starts.max() ?? 0, innerEnd = ends.min() ?? path.count - 1
+        let core = innerEnd > innerStart ? Array(path[innerStart...innerEnd]) : [path[min(innerStart, path.count - 1)]]
+        if path.count < 2 || Self.length(core) < unit * 0.6 {
+            let turn = openStart ? path[min(innerStart, path.count - 1)] : first
+            guard let letter = nearestLetters(to: turn).first else { return [] }
+            let word = letter == "i" ? "I" : String(letter)
+            return [Scored(word: word, shape: 0, cost: 0)]
+        }
+        var best: [Scored] = []
+        var bestCost = CGFloat.infinity
+        for s in starts {
+            for e in ends where e > s {
+                let found = ranked(Array(path[s...e]), lexicon: lexicon, learned: learned, limit: limit,
+                                   contextScore: contextScore)
+                if let top = found.first, top.cost < bestCost {
+                    best = found
+                    bestCost = top.cost
+                }
+            }
+        }
+        return best
+    }
+
+    /// Where to try ending (or starting) a word whose swipe runs on into (or comes up out of) the space bar:
+    /// the turn where the finger starts heading straight down to it (or stops coming up from it), one point
+    /// about a key along that stretch, and the swipe's own end (or start). At most three, as point numbers.
+    static func cuts(_ path: [CGPoint], fromStart: Bool, unit: CGFloat) -> [Int] {
+        let n = path.count
+        guard n >= 2 else { return [0] }
+        // Walk the stretch that moves mostly down toward the space bar (screen y grows downwards).
+        func heading(_ a: CGPoint, _ b: CGPoint) -> Bool {
+            let dy = b.y - a.y, dx = abs(b.x - a.x)
+            return dy > 0 && dy >= dx * 0.5
+        }
+        var indices: [Int] = []
+        if fromStart {
+            var i = 0
+            while i + 1 < n, heading(path[i + 1], path[i]) { i += 1 }
+            indices = [0]
+            var walked: CGFloat = 0
+            var j = 0
+            while j < i {
+                walked += hypot(path[j + 1].x - path[j].x, path[j + 1].y - path[j].y)
+                j += 1
+                if walked >= unit * 0.9 { indices.append(j); break }
+            }
+            indices.append(i)
+        } else {
+            var i = n - 1
+            while i > 0, heading(path[i - 1], path[i]) { i -= 1 }
+            indices = [n - 1]
+            var walked: CGFloat = 0
+            var j = n - 1
+            while j > i {
+                walked += hypot(path[j].x - path[j - 1].x, path[j].y - path[j - 1].y)
+                j -= 1
+                if walked >= unit * 0.9 { indices.append(j); break }
+            }
+            indices.append(i)
+        }
+        return Array(Set(indices)).sorted()
     }
 
     /// The letter keys under or near a point: always the nearest, plus any within one key width (up to three).

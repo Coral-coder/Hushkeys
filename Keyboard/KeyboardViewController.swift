@@ -334,6 +334,9 @@ final class KeyboardModel: ObservableObject {
     var doubleSpaceOn = true
     var lastCorrection: (original: String, replacement: String, separator: String)?
     var lastSwipe: (word: String, options: [String])?
+    /// The last word of a sentence still being swiped without lifting: as typed, its readings with their costs,
+    /// and the two words before it. The next word can still change it (see `swiped`).
+    var sentenceSwipe: (word: String, options: [SwipeDecoder.Scored], after: String?, before: String?)?
     var lastInsertWasSwipe = false
     /// The text before the cursor just before the last swipe went in, for apps that report the new text late.
     var swipeContextBefore: String?
