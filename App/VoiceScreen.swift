@@ -31,27 +31,8 @@ struct VoiceScreen: View {
     var body: some View {
         List {
             Section {
-                Toggle("Blend two speech models", isOn: $blend)
-                    .onChange(of: blend) { _, on in
-                        Prefs.blendSpeechModels = on
-                        if on { Prefs.blendStoodDown = false; Prefs.blendStarting = false }
-                    }
-                if Prefs.blendStoodDown {
-                    Text("This turned itself off because the keyboard closed while starting it. Turn it on to try again.")
-                        .font(.footnote).foregroundStyle(.orange)
-                }
-                if NewerSpeechModel.isSupported {
-                    if newerInstalled {
-                        LabeledContent("Apple's newer model", value: "Installed")
-                    } else {
-                        Button(installing ? "Getting Apple's newer model…" : "Get Apple's newer speech model") {
-                            Task { await installNewer() }
-                        }
-                        .disabled(installing)
-                    }
-                } else {
-                    LabeledContent("Apple's newer model", value: "Not on this iPhone")
-                }
+                Text("Dictation uses only the model you pick in Speech models. Nothing is blended.")
+                    .font(.footnote).foregroundStyle(.secondary)
                 Toggle("Tune for my accent", isOn: $accent)
                     .onChange(of: accent) { _, on in Prefs.accentHint = on }
                 Toggle("Learn from what I type", isOn: $personal)

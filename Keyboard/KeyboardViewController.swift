@@ -233,6 +233,8 @@ final class KeyboardModel: ObservableObject {
     /// What the take had said when you last typed while it listened. Those words stay where they are; only
     /// what's said after them goes in, at the cursor.
     private var liveBase = ""
+    /// How many of the take's words (after `liveBase`) are typed or on their way.
+    private var shownWords = 0
     /// Live words wait until a moment after your last key, so they never land in the middle of what you type.
     private var liveHoldUntil: CFTimeInterval = 0
     private var heldLive: String?
@@ -542,8 +544,16 @@ final class KeyboardModel: ObservableObject {
         }
         // Never opens the app: the keyboard records by itself.
         guard wanted, hasFullAccess, mic == .idle, !secure else { return }
-        if InKeyboardDictation.micGranted { startLocal(automatic: true) } else if Bridge.sessionAlive { startThroughApp() }
+        if Self.pickRunsInKeyboard, InKeyboardDictation.micGranted {
+            startLocal(automatic: true)
+        } else if Bridge.sessionAlive {
+            startThroughApp()
+        }
     }
+
+    /// Dictation uses only the model picked on the Speech models screen. Apple's recognizer runs right in the
+    /// keyboard; Parakeet and downloaded models run only in the Hushkeys app.
+    static var pickRunsInKeyboard: Bool { SpeechModelPrefs.engine == .apple }
 
     func keyboardWillDisappear() {
         rainHoldTask?.cancel()
@@ -579,6 +589,15 @@ final class KeyboardModel: ObservableObject {
         case .idle, .waitingForApp:
             if !hasFullAccess {
                 showNotice("Turn on Allow Full Access for Hushkeys in Settings.")
+            } else if !Self.pickRunsInKeyboard {
+                // Your model runs in the Hushkeys app. Never opens the app from here.
+                if Bridge.sessionAlive {
+                    startThroughApp()
+                } else {
+                    let name = SpeechModelPrefs.engine == .parakeet ? "Parakeet" : "Your downloaded model"
+                    showNotice("\(name) runs in the Hushkeys app. Start it with the Action Button or Control Center, "
+                               + "or pick Apple in Speech models to dictate right here.", seconds: 12)
+                }
             } else if InKeyboardDictation.micGranted {
                 startLocal(automatic: false)
             } else if Bridge.sessionAlive {
@@ -627,6 +646,7 @@ final class KeyboardModel: ObservableObject {
         typingTarget = ""
         liveLost = false
         liveBase = ""
+        shownWords = 0
     }
 
     /// The app cleared the field (the message was sent): dictation stops, its words still on the way are
@@ -656,6 +676,7 @@ final class KeyboardModel: ObservableObject {
         typingTarget = ""
         liveLost = false
         liveBase = ""
+        shownWords = 0
         sentenceSwipe = nil
         letterOddsCache = nil
         quickReplies = nil
@@ -888,10 +909,12 @@ final class KeyboardModel: ObservableObject {
     /// Live words from the app's take.
     func partialArrived() {
         guard mic == .listening, !listeningLocally, !dropAppTranscript else { return }
-        showLive(Bridge.partial)
+        // The app sends finished sentences (one model, typed after each pause), so every word goes in.
+        showLive(Bridge.partial, final: true)
     }
 
     func insertPendingTranscript() {
+        if let problem = Bridge.takeProblem() { showNotice(problem, seconds: 12) }
         guard let text = Bridge.takeTranscript() else { return }
         // Sent or called off while the app was still finishing: those words belonged to the old message.
         if dropAppTranscript { dropAppTranscript = false; return }
@@ -910,6 +933,7 @@ final class KeyboardModel: ObservableObject {
         previouslyShown = ""
         liveLost = false
         liveBase = ""
+        shownWords = 0
     }
 
     /// The part of the take said after the words already left where you typed.
@@ -979,13 +1003,17 @@ final class KeyboardModel: ObservableObject {
 
     /// Makes the take's words in the field read `text`, typing them out a letter at a time.
     /// Only the part that changed is deleted and retyped.
-    private func showLive(_ text: String) {
+    private func showLive(_ text: String, final: Bool = false) {
         if CACurrentMediaTime() < liveHoldUntil { heldLive = text; return }
         guard !liveLost, let proxy = proxy() else { return }
-        let words = afterBase(text)
+        // Words go in once and stay: nothing already typed is deleted and retyped. The newest word of a live
+        // result can still change, so it waits until the next word (or the end of the take) follows it.
+        var words = afterBase(text).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        if !final, !words.isEmpty { words.removeLast() }
+        guard words.count > shownWords else { return }
         if shown.isEmpty && typingTarget.isEmpty {
             // Words resuming after you typed: what you typed is its own now.
-            if !liveBase.isEmpty, !words.isEmpty { clearWordState() }
+            if !liveBase.isEmpty { clearWordState() }
             let before = proxy.documentContextBeforeInput ?? ""
             spacer = (before.isEmpty || before.last?.isWhitespace == true) ? "" : " "
         } else if !shown.isEmpty && !cursorIsAfterLiveWords(proxy) {
@@ -994,7 +1022,9 @@ final class KeyboardModel: ObservableObject {
             typingTask = nil
             return
         }
-        typingTarget = words.isEmpty ? "" : spacer + words
+        let add = words[shownWords...].joined(separator: " ")
+        typingTarget = typingTarget.isEmpty ? spacer + add : typingTarget + " " + add
+        shownWords = words.count
         startTyping()
     }
 
@@ -1061,30 +1091,23 @@ final class KeyboardModel: ObservableObject {
     }
 
     /// Deletes the take's live words, a letter at a time like they came in.
+    /// Ends the take's live words without typing more. Words already typed stay, since nothing deletes them.
     private func clearLive() {
-        let wrapUp: () -> Void = { [weak self] in
-            guard let self else { return }
-            self.shown = ""
-            self.previouslyShown = ""
-            self.typingTarget = ""
-            self.liveLost = false
-            self.refresh()
-        }
-        // Words the cursor has moved away from are left alone.
-        guard !liveLost else { wrapUp(); return }
-        afterTyping = wrapUp
-        showLive("")
-        if liveLost || typingTask == nil {
-            afterTyping = nil
-            wrapUp()
-        }
+        flushTyping()
+        shown = ""
+        previouslyShown = ""
+        typingTarget = ""
+        liveLost = false
+        liveBase = ""
+        shownWords = 0
+        shownWords = 0
+        refresh()
     }
 
     /// The take is over: type out the final transcript in place of the live words.
     private func finishLive(_ text: String) {
         if CACurrentMediaTime() < liveHoldUntil { heldFinish = text; return }
         if !text.isEmpty { TypingStats.shared.dictated(text, secure: secure) }
-        let rest = afterBase(text)
         let wrapUp: () -> Void = { [weak self] in
             guard let self else { return }
             self.shown = ""
@@ -1092,29 +1115,25 @@ final class KeyboardModel: ObservableObject {
             self.typingTarget = ""
             self.liveLost = false
             self.liveBase = ""
+            self.shownWords = 0
             self.refresh()
         }
+        // The cursor moved away: the words not typed yet go in at the cursor, the rest stay where they are.
         let lostTail = { [weak self] in
             guard let self else { return }
-            let typed = self.shown.trimmingCharacters(in: .whitespaces)
-            self.insert(rest.hasPrefix(typed) ? String(rest.dropFirst(typed.count)).trimmingCharacters(in: .whitespaces) : "")
+            let words = self.afterBase(text).split(whereSeparator: { $0.isWhitespace })
+            self.insert(words.dropFirst(self.shownWords).joined(separator: " "))
             wrapUp()
         }
+        if liveLost { lostTail(); return }
+        afterTyping = wrapUp
+        showLive(text, final: true)
         if liveLost {
+            afterTyping = nil
             lostTail()
-        } else if rest.isEmpty {
-            if typingTask == nil { wrapUp() } else { afterTyping = wrapUp }
-        } else {
-            afterTyping = wrapUp
-            showLive(text)
-            if liveLost {
-                // The cursor moved away while finishing; add only what's new at the cursor.
-                afterTyping = nil
-                lostTail()
-            } else if typingTask == nil {
-                afterTyping = nil
-                wrapUp()
-            }
+        } else if typingTask == nil {
+            afterTyping = nil
+            wrapUp()
         }
     }
 
@@ -1137,6 +1156,7 @@ final class KeyboardModel: ObservableObject {
             shown = ""
             previouslyShown = ""
             typingTarget = ""
+            shownWords = 0
         }
         // Words that arrive while you type wait (as heard) until a moment after your last key.
         liveLost = false

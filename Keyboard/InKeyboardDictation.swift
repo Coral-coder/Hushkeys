@@ -42,25 +42,7 @@ final class InKeyboardDictation {
         guard Self.micGranted else { throw Failure.noMicPermission }
         guard let host else { throw Failure.noHostView }
         usingBlend = false
-        if Prefs.blendStarting {
-            // The last blended take never heard a word: the keyboard closed while it started. Step aside.
-            Prefs.blendStarting = false
-            Prefs.blendStoodDown = true
-            KeyboardHealth.appendNow("Blended dictation turned itself off: the keyboard closed while it was starting")
-        }
-        if Prefs.blendSpeechModels, !Prefs.blendStoodDown {
-            MicTrace.step(singleModel ? "starting the newer speech model alone (memory is tight)" : "starting the blended speech models")
-            Prefs.blendStarting = true
-            blended.onText = { [weak self] text in self?.onLiveText?(text) }
-            blended.onFirstWords = { Prefs.blendStarting = false }
-            do {
-                try await blended.start(single: singleModel)
-                usingBlend = true
-            } catch {
-                Prefs.blendStarting = false
-                MicTrace.step("blended speech unavailable (\(error)), using Apple's dictation model")
-            }
-        }
+        // Only the model you picked: Apple's recognizer alone. The blend of two models is no longer used.
         if !usingBlend {
             MicTrace.step("starting speech recognition")
             words.onText = { [weak self] text in self?.onLiveText?(text) }

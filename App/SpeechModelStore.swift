@@ -45,7 +45,7 @@ final class SpeechModelStore: ObservableObject {
         engine = SpeechModelPrefs.engine
         selectedModelID = SpeechModelPrefs.downloadedModelID
         let resolved = SpeechModelFiles.resolve()
-        fallbackNote = resolved.note ?? SpeechModelPrefs.fallbackNote
+        fallbackNote = resolved.note.map(Transcriber.strict) ?? SpeechModelPrefs.fallbackNote
     }
 
     // MARK: Picking an engine

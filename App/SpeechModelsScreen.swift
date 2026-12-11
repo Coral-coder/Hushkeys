@@ -37,11 +37,14 @@ struct SpeechModelsScreen: View {
                     }
                 }
             } header: {
-                Text("Dictation in the app")
+                Text("Dictation model")
             } footer: {
-                Text("The keyboard mic uses Apple's on-device speech; the models here are used when dictating "
-                     + "through the Hushkeys app. Live words while you talk still come from Parakeet's streaming "
-                     + "model in English; the engine picked here writes the final text.")
+                Text("Dictation uses only the model you pick here, in the keyboard and in the app. Nothing else "
+                     + "runs beside it, and if it can't run, nothing stands in: you'll see why. "
+                     + "Apple runs right in the keyboard and types words as you speak. "
+                     + "Parakeet and downloaded models run only in the Hushkeys app, so the keyboard mic needs "
+                     + "Hushkeys started from the Action Button or Control Center, and your words come in a sentence "
+                     + "at a time, after each pause. Words are typed once and never deleted and retyped.")
             }
 
             if let download = store.download {

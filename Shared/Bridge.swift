@@ -69,6 +69,18 @@ enum Bridge {
         return text
     }
 
+    /// Why the app couldn't write the take with the model you picked, for the keyboard to show once.
+    static func publishProblem(_ text: String) {
+        defaults.set(text, forKey: "problem")
+        post(.text)
+    }
+
+    static func takeProblem() -> String? {
+        guard let text = defaults.string(forKey: "problem") else { return nil }
+        defaults.removeObject(forKey: "problem")
+        return text
+    }
+
     // MARK: Darwin notifications
 
     static func post(_ signal: Signal) {

@@ -81,7 +81,7 @@ final class DictationSession: ObservableObject {
     func prepareModel() async {
         do { try await transcriber.prepare(); modelReady = true }
         catch { errorText = "Couldn't load the speech model: \(error.localizedDescription)"; return }
-        await prepareLiveModel()
+        // Only your pick runs: no second model for live words.
         if Prefs.onlyMyVoice { try? await VoiceFilter.shared.prepare() }
     }
 
@@ -373,51 +373,87 @@ final class DictationSession: ObservableObject {
     }
 
     private func startLive() {
-        guard let format = inputFormat else { return }
         Bridge.publishPartial("")
-        usingParakeetLive = parakeetLiveReady
-        if usingParakeetLive {
-            // One task feeds the model, so chunks arrive in order and never overlap.
-            let (stream, feed) = AsyncStream<[Float]>.makeStream()
-            streamFeed = feed
-            capture.onChunk = { feed.yield($0) }
-            streamTask = Task { [parakeetLive] in
-                await parakeetLive.start()
-                for await chunk in stream { await parakeetLive.feed(chunk) }
+        // One model, your pick: no live model runs beside it. With "Only my voice" off, the take is written a
+        // sentence at a time, after each pause, by that same model.
+        sentenceCut = 0
+        sentenceText = ""
+        sentenceStop = false
+        guard !Prefs.onlyMyVoice else { return }
+        sentenceTask = Task { [weak self] in await self?.writeSentences() }
+    }
+
+    /// Text of the take written so far, sentence by sentence, and where in the audio it ends.
+    private var sentenceText = ""
+    private var sentenceCut = 0
+    private var sentenceStop = false
+    private var sentenceTask: Task<Void, Never>?
+    private var sentenceProblem: String?
+
+    /// While a take runs: when you pause after speaking, the words since the last pause are written by your
+    /// model and sent to the keyboard, which types them once (nothing is rewritten later).
+    private func writeSentences() async {
+        let rate = 16_000
+        let frame = rate / 10                       // 100 ms
+        while !sentenceStop, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !sentenceStop, phase == .listening else { continue }
+            let audio = capture.snapshot(from: sentenceCut)
+            guard audio.count >= rate else { continue }   // at least a second since the last cut
+            guard let end = Self.pauseEnd(audio, frame: frame, quietFrames: 7) else { continue }
+            let piece = Array(audio[..<end])
+            do {
+                let text = try await transcriber.transcribe(piece)
+                if sentenceStop { return }
+                sentenceCut += end
+                if !text.isEmpty {
+                    sentenceText = Self.join(sentenceText, text)
+                    Bridge.publishPartial(sentenceText)
+                }
+            } catch {
+                sentenceProblem = error.localizedDescription
+                return
             }
-            return
         }
-        live.onText = { text in Bridge.publishPartial(text) }
-        liveStart = Task { [live, liveSlot] in
-            // No live words if Apple's speech model isn't installed; Parakeet still types it all at the end.
-            if let feeder = try? await live.start(inputFormat: format) { liveSlot.set(feeder) }
+    }
+
+    /// Where a pause after speech starts settling: the end of the speech plus a short tail, or nil when
+    /// there's no speech yet or you're still talking. Quiet is judged against this stretch's own levels.
+    nonisolated static func pauseEnd(_ audio: [Float], frame: Int, quietFrames: Int) -> Int? {
+        let count = audio.count / frame
+        guard count > quietFrames + 2 else { return nil }
+        var levels = [Float](repeating: 0, count: count)
+        audio.withUnsafeBufferPointer { p in
+            for f in 0..<count {
+                var sum: Float = 0
+                for i in (f * frame)..<((f + 1) * frame) { sum += p[i] * p[i] }
+                levels[f] = (sum / Float(frame)).squareRoot()
+            }
         }
+        let floor = max(levels.min() ?? 0, 0.0005)
+        let loud = max(floor * 4, 0.004)
+        let quiet = max(floor * 2.5, 0.003)
+        guard levels.dropLast(quietFrames).contains(where: { $0 > loud }) else { return nil }
+        guard levels.suffix(quietFrames).allSatisfy({ $0 < quiet }) else { return nil }
+        // Cut in the middle of the pause, so the next stretch starts in quiet too.
+        return (count - quietFrames / 2) * frame
+    }
+
+    nonisolated static func join(_ text: String, _ next: String) -> String {
+        let next = next.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return next }
+        guard !next.isEmpty else { return text }
+        return text + " " + next
     }
 
     /// Returns the live transcript of the take, a fallback if the full Parakeet model gives nothing.
     @discardableResult
     private func stopLive(cancel: Bool) async -> String {
-        if usingParakeetLive {
-            usingParakeetLive = false
-            capture.onChunk = nil
-            streamFeed?.finish()
-            streamFeed = nil
-            let feeding = streamTask
-            streamTask = nil
-            if cancel {
-                feeding?.cancel()
-                await feeding?.value
-                await parakeetLive.cancel()
-                return ""
-            }
-            await feeding?.value
-            return await parakeetLive.finish()
-        }
-        await liveStart?.value
-        liveStart = nil
-        liveSlot.set(nil)
-        if cancel { await live.cancel(); return "" }
-        return await live.finish()
+        sentenceStop = true
+        if cancel { sentenceTask?.cancel() }
+        await sentenceTask?.value
+        sentenceTask = nil
+        return ""
     }
 
     private func finishTake() async {
@@ -440,21 +476,32 @@ final class DictationSession: ObservableObject {
             }
         }
 
+        _ = liveText
         var text = ""
-        if !nobody {
+        var problem = sentenceProblem
+        sentenceProblem = nil
+        if !nobody, problem == nil {
+            // Sentence by sentence: only the stretch after the last pause is left to write.
+            let rest = filtered ? heard : Array(heard.dropFirst(min(sentenceCut, heard.count)))
+            let earlier = filtered ? "" : sentenceText
             do {
-                text = try await transcriber.transcribe(heard)
+                let tail = rest.count >= 16_000 / 4 ? try await transcriber.transcribe(rest) : ""
+                text = Self.join(earlier, tail)
             } catch {
-                errorText = "Transcription failed: \(error.localizedDescription)"
+                problem = error.localizedDescription
+                text = earlier
             }
-            // The live words heard everyone, so they only stand in when nothing was cut out.
-            if text.isEmpty && !filtered { text = liveText }
+        } else if !nobody {
+            text = sentenceText
+        }
+        if let problem {
+            errorText = problem
+            Bridge.publishProblem(problem)
         }
         lastText = text
         if !text.isEmpty {
             Bridge.publish(text)
         } else if nobody {
-            // An empty transcript tells the keyboard to take back the live words it typed.
             Bridge.publish("")
         }
         setPhase(.idle)
@@ -518,6 +565,11 @@ final class SampleCapture: @unchecked Sendable {
     }
 
     func start() { lock.withLock { samples.removeAll(keepingCapacity: true); recording = true } }
+
+    /// The take's audio from `start` on, so far.
+    func snapshot(from start: Int) -> [Float] {
+        lock.withLock { start < samples.count ? Array(samples[start...]) : [] }
+    }
 
     @discardableResult
     func stop() -> [Float] {
