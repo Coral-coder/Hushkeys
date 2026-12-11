@@ -230,6 +230,24 @@ final class KeyboardModel: ObservableObject {
     /// Set when the cursor isn't right after the live words any more (you tapped elsewhere in the text):
     /// live typing stops and only the words after the ones already typed go in at the end.
     private var liveLost = false
+    /// What the take had said when you last typed while it listened. Those words stay where they are; only
+    /// what's said after them goes in, at the cursor.
+    private var liveBase = ""
+    /// Live words wait until a moment after your last key, so they never land in the middle of what you type.
+    private var liveHoldUntil: CFTimeInterval = 0
+    private var heldLive: String?
+    private var heldFinish: String?
+    private var holdTask: Task<Void, Never>?
+    /// Bumped whenever a take is cut off (a second mic tap, or the message was sent), so the old take's
+    /// last steps don't type anything.
+    private var takeID = 0
+    /// When you tapped the mic to stop a take the Hushkeys app is listening to, so the app's late "still
+    /// listening" doesn't turn the mic back on.
+    private var appStopAskedAt: CFTimeInterval = 0
+    /// The message was sent while the app was listening: whatever it sends back is dropped.
+    private var dropAppTranscript = false
+    /// The field had text the last time we looked, so it emptying means the app cleared it.
+    var fieldHadText = false
 
     /// Keyboard mode (keys showing) or dictation mode (the voice strip). Remembered between opens.
     @Published var expanded = Prefs.lastExpanded { didSet { onResize?() } }
@@ -466,6 +484,8 @@ final class KeyboardModel: ObservableObject {
 
     func keyboardWillAppear() {
         NotificationCenter.default.post(name: AnimatedBackground.keyboardAppeared, object: nil)
+        _ = (proxy() as? TypingProxy)?.takeWrote()
+        fieldHadText = proxy()?.hasText ?? false
         rainHeld = false
         rainPauses = Prefs.rainPausesWhileTyping
         KeyboardHealth.opened(healthDetail)
@@ -567,12 +587,81 @@ final class KeyboardModel: ObservableObject {
                 showNotice("Open Hushkeys once to allow the microphone.")
             }
         case .listening:
-            if startingLocally { return }
-            if listeningLocally { stopLocal() } else { Bridge.post(.stop); mic = .transcribing }
+            if startingLocally {
+                // Still opening the mic: a tap calls it off.
+                cutTakeShort(note: "mic tapped while starting")
+            } else if listeningLocally {
+                stopLocal()
+            } else {
+                Bridge.post(.stop)
+                appStopAskedAt = CACurrentMediaTime()
+                mic = .transcribing
+            }
         case .transcribing:
-            break
+            // Already stopping: a second tap ends it now. Words already in the field stay.
+            cutTakeShort(note: "mic tapped again while finishing")
         }
         refresh()
+    }
+
+    /// Ends the take at once, keeping every word it has heard so far and typing no more after that.
+    private func cutTakeShort(note: String) {
+        takeID += 1
+        memoryWatch?.cancel()
+        releaseHeldNow()
+        flushTyping()
+        if listeningLocally || startingLocally {
+            listeningLocally = false
+            startingLocally = false
+            MicTrace.end(note)
+            Task { await local.cancel() }
+        } else if mic == .listening || mic == .transcribing {
+            Bridge.post(.cancel)
+            dropAppTranscript = true
+        }
+        mic = .idle
+        level = 0
+        endHold()
+        shown = ""
+        previouslyShown = ""
+        typingTarget = ""
+        liveLost = false
+        liveBase = ""
+    }
+
+    /// The app cleared the field (the message was sent): dictation stops, its words still on the way are
+    /// dropped, and nothing of this message carries into the next one. Learned words, heat and calibration stay.
+    func messageSent() {
+        let wasDictating = mic != .idle
+        takeID += 1
+        memoryWatch?.cancel()
+        typingTask?.cancel()
+        typingTask = nil
+        afterTyping = nil
+        if listeningLocally || startingLocally {
+            listeningLocally = false
+            startingLocally = false
+            MicTrace.end("message sent")
+            Task { await local.cancel() }
+        } else if mic == .listening || mic == .transcribing {
+            Bridge.post(.cancel)
+            dropAppTranscript = true
+        }
+        _ = Bridge.takeTranscript()
+        if mic != .waitingForApp { mic = .idle }
+        level = 0
+        endHold()
+        shown = ""
+        previouslyShown = ""
+        typingTarget = ""
+        liveLost = false
+        liveBase = ""
+        sentenceSwipe = nil
+        letterOddsCache = nil
+        quickReplies = nil
+        clearWordState()
+        dropComposition()
+        if wasDictating, diagnosticsOn { touchDiag.log("--- message sent: dictation stopped and cleared") }
     }
 
     /// UIKit calls iOS refuses inside a keyboard, replaced in this process with ones that do nothing.
@@ -614,7 +703,13 @@ final class KeyboardModel: ObservableObject {
         MicTrace.step("memory before the mic: \(left) MB left; \(MemoryReport.summary)")
         local.singleModel = left < Self.blendMinimumMB
         beginLive()
-        local.onLiveText = { [weak self] text in self?.showLive(text) }
+        takeID += 1
+        let take = takeID
+        // A take that was called off (a tap, or the message was sent) types nothing more.
+        local.onLiveText = { [weak self] text in
+            guard let self, self.takeID == take else { return }
+            self.showLive(text)
+        }
         local.score = { [weak self] word, previous in
             self?.corrector.score(word, TypingContext(previous: previous)) ?? 0
         }
@@ -622,15 +717,19 @@ final class KeyboardModel: ObservableObject {
         mic = .listening
         listeningLocally = true
         startingLocally = true
+        dropAppTranscript = false
         Task {
             do {
                 try await local.start()
+                guard take == takeID else { return }
                 startingLocally = false
                 // Still open: if the keyboard dies while listening, the next tap says so.
                 MicTrace.step("listening")
                 Prefs.clearKeyboardMicProblem()
                 watchMemoryWhileListening()
             } catch {
+                // Called off by a tap or a sent message: not a problem, and nothing else to start.
+                guard take == takeID else { return }
                 startingLocally = false
                 MicTrace.end("didn't start: \(Self.describe(error))")
                 Prefs.noteKeyboardMicProblem(Self.describe(error))
@@ -718,8 +817,10 @@ final class KeyboardModel: ObservableObject {
         memoryWatch?.cancel()
         mic = .transcribing
         MicTrace.step("stopping")
+        let take = takeID
         Task {
             let text = await local.stop()
+            guard take == takeID else { return }
             MicTrace.end("stopped")
             listeningLocally = false
             level = 0
@@ -731,6 +832,8 @@ final class KeyboardModel: ObservableObject {
     }
 
     private func startThroughApp() {
+        dropAppTranscript = false
+        appStopAskedAt = 0
         if Bridge.sessionAlive {
             beginLive()
             Bridge.post(.start)
@@ -743,6 +846,7 @@ final class KeyboardModel: ObservableObject {
 
     /// The keyboard is going away. Live words already typed stay where they are.
     func stopIfListening() {
+        takeID += 1
         memoryWatch?.cancel()
         if listeningLocally {
             listeningLocally = false
@@ -772,20 +876,25 @@ final class KeyboardModel: ObservableObject {
         switch Bridge.phase {
         case .idle: mic = .idle
         case .listening:
+            // You just tapped stop and the app hasn't caught up yet.
+            if mic == .transcribing, CACurrentMediaTime() - appStopAskedAt < 3 { return }
+            if mic == .idle, dropAppTranscript { return }
             if mic != .listening { beginLive() }
             mic = .listening
-        case .transcribing: mic = .transcribing
+        case .transcribing: if mic != .idle { mic = .transcribing }
         }
     }
 
     /// Live words from the app's take.
     func partialArrived() {
-        guard mic == .listening, !listeningLocally else { return }
+        guard mic == .listening, !listeningLocally, !dropAppTranscript else { return }
         showLive(Bridge.partial)
     }
 
     func insertPendingTranscript() {
         guard let text = Bridge.takeTranscript() else { return }
+        // Sent or called off while the app was still finishing: those words belonged to the old message.
+        if dropAppTranscript { dropAppTranscript = false; return }
         // Empty means the app heard only other people, so their live words come back out.
         if text.isEmpty { clearLive() } else { finishLive(text) }
         mic = .idle
@@ -794,10 +903,70 @@ final class KeyboardModel: ObservableObject {
     // MARK: Live text in the field
 
     private func beginLive() {
+        releaseHeldNow()
         flushTyping()
+        endHold()
         shown = ""
         previouslyShown = ""
         liveLost = false
+        liveBase = ""
+    }
+
+    /// The part of the take said after the words already left where you typed.
+    private func afterBase(_ text: String) -> String {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !liveBase.isEmpty else { return words }
+        if words.hasPrefix(liveBase) {
+            return String(words.dropFirst(liveBase.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        // The recognizer reworded what came before: skip as many words as were already left behind.
+        let skip = liveBase.split(whereSeparator: { $0.isWhitespace }).count
+        return words.split(whereSeparator: { $0.isWhitespace }).dropFirst(skip).joined(separator: " ")
+    }
+
+    /// Holds live words until a moment after your last key.
+    private func holdLive() {
+        liveHoldUntil = CACurrentMediaTime() + Self.liveHoldSeconds
+        guard holdTask == nil else { return }
+        holdTask = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled {
+                let wait = self.liveHoldUntil - CACurrentMediaTime()
+                if wait <= 0 { break }
+                try? await Task.sleep(for: .milliseconds(Int(wait * 1000) + 10))
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.holdTask = nil
+            self.releaseHeld()
+        }
+    }
+
+    private static let liveHoldSeconds: CFTimeInterval = 0.9
+
+    private func releaseHeld() {
+        if let text = heldFinish {
+            heldFinish = nil
+            heldLive = nil
+            finishLive(text)
+        } else if let text = heldLive {
+            heldLive = nil
+            showLive(text)
+        }
+    }
+
+    /// Puts words held back while you typed in now (a new take, or the take was ended).
+    private func releaseHeldNow() {
+        holdTask?.cancel()
+        holdTask = nil
+        liveHoldUntil = 0
+        releaseHeld()
+    }
+
+    private func endHold() {
+        holdTask?.cancel()
+        holdTask = nil
+        liveHoldUntil = 0
+        heldLive = nil
+        heldFinish = nil
     }
 
     // MARK: Typing the words out
@@ -811,9 +980,12 @@ final class KeyboardModel: ObservableObject {
     /// Makes the take's words in the field read `text`, typing them out a letter at a time.
     /// Only the part that changed is deleted and retyped.
     private func showLive(_ text: String) {
+        if CACurrentMediaTime() < liveHoldUntil { heldLive = text; return }
         guard !liveLost, let proxy = proxy() else { return }
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = afterBase(text)
         if shown.isEmpty && typingTarget.isEmpty {
+            // Words resuming after you typed: what you typed is its own now.
+            if !liveBase.isEmpty, !words.isEmpty { clearWordState() }
             let before = proxy.documentContextBeforeInput ?? ""
             spacer = (before.isEmpty || before.last?.isWhitespace == true) ? "" : " "
         } else if !shown.isEmpty && !cursorIsAfterLiveWords(proxy) {
@@ -910,24 +1082,27 @@ final class KeyboardModel: ObservableObject {
 
     /// The take is over: type out the final transcript in place of the live words.
     private func finishLive(_ text: String) {
+        if CACurrentMediaTime() < liveHoldUntil { heldFinish = text; return }
         if !text.isEmpty { TypingStats.shared.dictated(text, secure: secure) }
+        let rest = afterBase(text)
         let wrapUp: () -> Void = { [weak self] in
             guard let self else { return }
             self.shown = ""
             self.previouslyShown = ""
             self.typingTarget = ""
             self.liveLost = false
+            self.liveBase = ""
             self.refresh()
         }
         let lostTail = { [weak self] in
             guard let self else { return }
             let typed = self.shown.trimmingCharacters(in: .whitespaces)
-            self.insert(text.hasPrefix(typed) ? String(text.dropFirst(typed.count)).trimmingCharacters(in: .whitespaces) : "")
+            self.insert(rest.hasPrefix(typed) ? String(rest.dropFirst(typed.count)).trimmingCharacters(in: .whitespaces) : "")
             wrapUp()
         }
         if liveLost {
             lostTail()
-        } else if text.isEmpty {
+        } else if rest.isEmpty {
             if typingTask == nil { wrapUp() } else { afterTyping = wrapUp }
         } else {
             afterTyping = wrapUp
@@ -951,17 +1126,21 @@ final class KeyboardModel: ObservableObject {
         proxy.insertText((needsSpace ? " " : "") + text)
     }
 
-    /// Touching a key while listening ends the take first, so the live words stay put.
+    /// Typing while the mic listens: the take keeps going. The words it has typed so far stay where they are,
+    /// your key goes in, and what you say next comes in at the cursor a moment after your last key.
     func afterListening(_ action: @escaping () -> Void) {
         flushTyping()
-        guard mic == .listening else { action(); return }
-        if listeningLocally {
-            stopLocal(then: action)
-        } else {
-            Bridge.post(.cancel)
-            mic = .idle
-            beginLive()
-            action()
+        guard mic == .listening || mic == .transcribing else { action(); return }
+        if !shown.isEmpty {
+            // The words typed so far stay where they are, as typed.
+            liveBase = (liveBase + " " + shown).trimmingCharacters(in: .whitespacesAndNewlines)
+            shown = ""
+            previouslyShown = ""
+            typingTarget = ""
         }
+        // Words that arrive while you type wait (as heard) until a moment after your last key.
+        liveLost = false
+        holdLive()
+        action()
     }
 }

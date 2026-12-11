@@ -156,8 +156,20 @@ extension KeyboardModel: KeyGridHost {
     }
 
     func textDidChange() {
-        // The app emptied the field (a message sent): nothing is being composed any more.
-        if proxy()?.hasText == false { dropComposition() }
+        // The app emptied the field (a message sent): dictation stops, and nothing of it carries over.
+        // An empty field right after our own delete (you backspaced it all) isn't a send.
+        let typing = proxy() as? TypingProxy
+        let wrote = typing?.takeWrote() ?? false
+        if let proxy = proxy() {
+            if !proxy.hasText {
+                let ours = (typing?.lastEditLeftEmpty ?? false) && (typing?.sinceLastEdit ?? 99) < 1.5
+                if (fieldHadText || wrote) && !ours { messageSent() }
+                dropComposition()
+                fieldHadText = false
+            } else {
+                fieldHadText = true
+            }
+        }
         readTraits()
         // Many apps report a change after every key: the topic (read from the whole message) only needs a
         // fresh look now and then, not between each pair of fast keys.

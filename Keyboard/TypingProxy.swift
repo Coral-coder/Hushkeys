@@ -16,6 +16,11 @@ final class TypingProxy: NSObject, UITextDocumentProxy {
     /// that the app hasn't shown yet. Empty when the app is up to date.
     private var states: [String] = []
     private var lastEdit: CFTimeInterval = 0
+    /// Our own last edit left the field empty (backspacing everything, or live dictation rewriting its words),
+    /// so an empty field right after it isn't the app clearing it.
+    private(set) var lastEditLeftEmpty = false
+    /// Something was typed into the field since `takeWrote()` last asked.
+    private var wrote = false
     /// An app that never catches up within this long is trusted again, so nothing old lingers.
     private static let patience: CFTimeInterval = 2.5
 
@@ -27,6 +32,15 @@ final class TypingProxy: NSObject, UITextDocumentProxy {
 
     /// Forget what's pending and go by the app's own text.
     func forget() { states = [] }
+
+    /// Seconds since this keyboard last typed or deleted anything.
+    var sinceLastEdit: CFTimeInterval { CACurrentMediaTime() - lastEdit }
+
+    /// Whether anything was typed into the field since the last ask, and starts counting again.
+    func takeWrote() -> Bool {
+        defer { wrote = false }
+        return wrote
+    }
 
     // MARK: Text before the cursor
 
@@ -61,6 +75,7 @@ final class TypingProxy: NSObject, UITextDocumentProxy {
         states.append(next)
         if states.count > 60 { states.removeFirst(states.count - 60) }
         lastEdit = CACurrentMediaTime()
+        lastEditLeftEmpty = next.isEmpty && (base.documentContextAfterInput ?? "").isEmpty
     }
 
     // MARK: Editing
@@ -69,6 +84,7 @@ final class TypingProxy: NSObject, UITextDocumentProxy {
         let before = documentContextBeforeInput ?? ""
         base.insertText(text)
         record(before + text)
+        if !text.isEmpty { wrote = true }
     }
 
     func deleteBackward() {
