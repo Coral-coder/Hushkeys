@@ -76,7 +76,7 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         openBegan = CACurrentMediaTime()
         typingProxy.forget()
-        model.showsGlobe = needsInputModeSwitchKey
+        model.showsGlobe = readNeedsGlobe()
         model.hasFullAccess = hasFullAccess
         if hasFullAccess { Prefs.noteKeyboardHasFullAccess() }
         model.isLandscape = traitCollection.verticalSizeClass == .compact
@@ -145,7 +145,23 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applyAppearance() {
-        view.overrideUserInterfaceStyle = textDocumentProxy.keyboardAppearance == .dark ? .dark : .unspecified
+        var dark = false
+        if let exception = HKCatchException({ dark = self.textDocumentProxy.keyboardAppearance == .dark }) {
+            KeyboardHealth.appendNow("iOS failed to say the field's appearance: \(exception.name.rawValue) \(exception.reason ?? "")")
+        }
+        view.overrideUserInterfaceStyle = dark ? .dark : .unspecified
+    }
+
+    /// Whether iOS wants a globe key. On Dec 12 iOS threw inside this question (an object it keeps for the
+    /// text field was gone) and the exception took the keyboard down as it opened. Now the exception is
+    /// caught, noted in the health log, and the globe key is shown so you can always switch keyboards.
+    private func readNeedsGlobe() -> Bool {
+        var needs = true
+        if let exception = HKCatchException({ needs = self.needsInputModeSwitchKey }) {
+            KeyboardHealth.appendNow("iOS failed to say whether to show the globe key: \(exception.name.rawValue) \(exception.reason ?? ""); showing it")
+            needs = true
+        }
+        return needs
     }
 
     /// The app this keyboard is typing into. Private and empty since iOS 26.4; the app has its own way then.
@@ -590,14 +606,9 @@ final class KeyboardModel: ObservableObject {
             if !hasFullAccess {
                 showNotice("Turn on Allow Full Access for Hushkeys in Settings.")
             } else if !Self.pickRunsInKeyboard {
-                // Your model runs in the Hushkeys app. Never opens the app from here.
-                if Bridge.sessionAlive {
-                    startThroughApp()
-                } else {
-                    let name = SpeechModelPrefs.engine == .parakeet ? "Parakeet" : "Your downloaded model"
-                    showNotice("\(name) runs in the Hushkeys app. Start it with the Action Button or Control Center, "
-                               + "or pick Apple in Speech models to dictate right here.", seconds: 12)
-                }
+                // Your model runs in the Hushkeys app. With no session alive, the tap starts one: the app opens,
+                // starts listening with your model and jumps back here. After that, taps work right here.
+                startThroughApp()
             } else if InKeyboardDictation.micGranted {
                 startLocal(automatic: false)
             } else if Bridge.sessionAlive {
