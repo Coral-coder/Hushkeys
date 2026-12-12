@@ -102,7 +102,7 @@ final class KeyboardViewController: UIInputViewController {
         // iOS holds touches near the screen edges for its own gestures; keys there should react at once.
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         model.keyboardAppeared()
-        if Prefs.shakeToUndo { shake.start { [weak self] in self?.model.undoLast() } }
+        if Prefs.shakeToUndo { shake.start { [weak self] in self?.model.undoLast(byShake: true) } }
         model.edgeToEdge = Prefs.edgeToEdge
         model.blendEdges = Prefs.blendEdges
         model.vignette = Prefs.vignette
@@ -653,6 +653,8 @@ final class KeyboardModel: ObservableObject {
     /// dropped, and nothing of this message carries into the next one. Learned words, heat and calibration stay.
     func messageSent() {
         let wasDictating = mic != .idle
+        // Nothing from the sent message can be undone back into the field.
+        undoPoints = []
         takeID += 1
         memoryWatch?.cancel()
         typingTask?.cancel()
