@@ -164,8 +164,6 @@ extension KeyboardModel: KeyGridHost {
             if !proxy.hasText {
                 let ours = (typing?.lastEditLeftEmpty ?? false) && (typing?.sinceLastEdit ?? 99) < 1.5
                 if (fieldHadText || wrote) && !ours { messageSent() }
-                // Emptied by the app, sent or not: the old undo steps belong to text that's gone.
-                if !ours { undoPoints = [] }
                 dropComposition()
                 fieldHadText = false
             } else {
