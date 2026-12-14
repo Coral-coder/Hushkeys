@@ -282,6 +282,8 @@ final class DictationSession: ObservableObject {
     /// (which closes and reopens the keyboard) doesn't turn it off.
     static let keyboardGrace: TimeInterval = 10
     private var pendingEnd: Task<Void, Never>?
+    /// When the current take began; its transcript is dropped if the keyboard called it off after this.
+    private var takeStartedAt: Date?
 
     /// The keyboard closed: turn the mic off shortly, unless it comes back. Ignored while this app is on
     /// screen, because opening the app is itself what closed the keyboard.
@@ -360,6 +362,7 @@ final class DictationSession: ObservableObject {
             return
         }
         lastActivity = Date()
+        takeStartedAt = Date()
         // Live first, so the streaming model hears the take from its first buffer.
         startLive()
         capture.start()
@@ -452,10 +455,10 @@ final class DictationSession: ObservableObject {
         }
         lastText = text
         if !text.isEmpty {
-            Bridge.publish(text)
+            Bridge.publish(text, takeStarted: takeStartedAt)
         } else if nobody {
-            // An empty transcript tells the keyboard to take back the live words it typed.
-            Bridge.publish("")
+            // An empty transcript tells the keyboard the take heard only other people.
+            Bridge.publish("", takeStarted: takeStartedAt)
         }
         setPhase(.idle)
     }

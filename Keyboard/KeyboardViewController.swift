@@ -102,7 +102,7 @@ final class KeyboardViewController: UIInputViewController {
         // iOS holds touches near the screen edges for its own gestures; keys there should react at once.
         view.window?.gestureRecognizers?.forEach { $0.delaysTouchesBegan = false }
         model.keyboardAppeared()
-        if Prefs.shakeToUndo { shake.start { [weak self] in self?.model.undoLast() } }
+        if Prefs.shakeToUndo { shake.start { [weak self] in self?.model.undoLast(byShake: true) } }
         model.edgeToEdge = Prefs.edgeToEdge
         model.blendEdges = Prefs.blendEdges
         model.vignette = Prefs.vignette
@@ -621,6 +621,7 @@ final class KeyboardModel: ObservableObject {
             MicTrace.end(note)
             Task { await local.cancel() }
         } else if mic == .listening || mic == .transcribing {
+            Bridge.cancelledAt = Date()
             Bridge.post(.cancel)
             dropAppTranscript = true
         }
@@ -638,6 +639,11 @@ final class KeyboardModel: ObservableObject {
     /// dropped, and nothing of this message carries into the next one. Learned words, heat and calibration stay.
     func messageSent() {
         let wasDictating = mic != .idle
+        // Nothing from the sent message can be undone back into the field.
+        undoPoints = []
+        // A take the Hushkeys app is still finishing belongs to the sent message, even if the keyboard is
+        // closed and opened again before it's done.
+        Bridge.cancelledAt = Date()
         takeID += 1
         memoryWatch?.cancel()
         typingTask?.cancel()
@@ -649,6 +655,7 @@ final class KeyboardModel: ObservableObject {
             MicTrace.end("message sent")
             Task { await local.cancel() }
         } else if mic == .listening || mic == .transcribing {
+            Bridge.cancelledAt = Date()
             Bridge.post(.cancel)
             dropAppTranscript = true
         }

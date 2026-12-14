@@ -54,9 +54,12 @@ enum Bridge {
         post(.partial)
     }
 
-    /// The newest transcript, with an id so the keyboard inserts each one once.
-    static func publish(_ text: String) {
+    /// The newest transcript, with an id so the keyboard inserts each one once. `takeStarted`: when the take
+    /// began, so a take the keyboard called off (a message sent) is never typed later.
+    static func publish(_ text: String, takeStarted: Date? = nil) {
+        if let takeStarted, let cancelled = cancelledAt, takeStarted <= cancelled { return }
         defaults.set(text, forKey: "transcript")
+        defaults.set(takeStarted ?? Date(), forKey: "transcriptTakeStarted")
         defaults.set(UUID().uuidString, forKey: "transcriptID")
         post(.text)
     }
@@ -66,7 +69,17 @@ enum Bridge {
               id != defaults.string(forKey: "consumedID"),
               let text = defaults.string(forKey: "transcript") else { return nil }
         defaults.set(id, forKey: "consumedID")
+        // From a take that started before the keyboard called it off (the message was sent): never typed.
+        if let started = defaults.object(forKey: "transcriptTakeStarted") as? Date, let cancelled = cancelledAt,
+           started <= cancelled { return nil }
         return text
+    }
+
+    /// When the keyboard last called off the app's take (a message sent, or the take cancelled). Kept in the
+    /// App Group, so it holds even when the keyboard is closed and opened again before the app finishes.
+    static var cancelledAt: Date? {
+        get { defaults.object(forKey: "cancelledAt") as? Date }
+        set { defaults.set(newValue, forKey: "cancelledAt") }
     }
 
     // MARK: Darwin notifications

@@ -56,9 +56,17 @@ extension KeyboardModel {
 
     /// Puts the text before the cursor back the way it was at the last undo point: deletes what changed
     /// since then and types back what was there.
-    func undoLast() {
+    func undoLast(byShake: Bool = false) {
         guard let proxy = proxy() else { return }
         let now = proxy.documentContextBeforeInput ?? ""
+        // An empty field that the app emptied (a message sent, a field cleared) has nothing to undo:
+        // typing the old text back would bring back a message that's already gone.
+        let ownEmpty = ((proxy as? TypingProxy)?.lastEditLeftEmpty ?? false)
+        if !proxy.hasText, !ownEmpty {
+            undoPoints = []
+            if diagnosticsOn, learning { touchDiag.log("      undo ignored (\(byShake ? "shake" : "button")): the app emptied the field") }
+            return
+        }
         while let last = undoPoints.last, last == now { undoPoints.removeLast() }
         guard let target = undoPoints.popLast() else { return }
         let shared = zip(now, target).prefix(while: { $0 == $1 }).count
@@ -68,6 +76,7 @@ extension KeyboardModel {
         for _ in 0..<remove { proxy.deleteBackward() }
         let back = String(target.dropFirst(shared))
         if !back.isEmpty { proxy.insertText(back) }
+        if diagnosticsOn, learning { touchDiag.log("      undo (\(byShake ? "shake" : "button")): removed \(remove) letters, typed back \(back.count)") }
         lastCorrection = nil
         lastSwipe = nil
         lastInsertWasSwipe = false
