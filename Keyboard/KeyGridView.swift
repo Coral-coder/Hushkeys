@@ -1,0 +1,1651 @@
+import UIKit
+
+/// What the key grid asks of the keyboard.
+@MainActor
+protocol KeyGridHost: AnyObject {
+    var shift: ShiftState { get }
+    func keyDown(_ kind: KeyKind)
+    /// `near`: letter keys close to where the finger landed, with the distance from each key's centre
+    /// in key widths, for autocorrect.
+    func typeLetter(_ letter: String, near: [Character: Float])
+    /// Where the finger landed for the letter about to be typed, from the middle of each nearby letter key,
+    /// in key units (x in key widths, y in rows). Sent just before `typeLetter`, for touch calibration.
+    func noteTap(_ offsets: [Character: CGVector])
+    /// Every key press, by calibration name, with where it landed from the key's middle (x in letter-key
+    /// widths, y in rows). Letters only use this to settle the press before; other keys learn from it.
+    func noteKeyTap(_ name: String, dx: Double, dy: Double, isLetter: Bool)
+    func typeText(_ text: String)
+    func deleteBackward(word: Bool)
+    func typeSpace()
+    func typeReturn()
+    func shiftTapped(double: Bool)
+    func switchLayer(_ layer: KeyLayer)
+    func globe(from view: UIView, with event: UIEvent?)
+    func moveCursor(by offset: Int)
+    func cursorStep()
+    /// `otherwise` runs when the swipe matches no word, so the touch still types something.
+    /// `openStart` / `openEnd`: this word of a sentence swiped without lifting came up out of / went on into the
+    /// space bar.
+    func swiped(_ path: [CGPoint], decoder: SwipeDecoder, openStart: Bool, openEnd: Bool,
+                otherwise: @escaping () -> Void)
+    /// A sentence swipe ended with the finger lifted on the space bar.
+    func swipeSentenceEnded()
+    /// The language key: a tap moves to the next language you turned on, a hold picks one from the list.
+    func nextLanguage()
+    /// A finger went down on a key (for the health notes).
+    func keyTouched(_ what: String)
+    func pickLanguage(at index: Int)
+    func t9Key(_ digit: Int)
+    func t9Next()
+    /// Touch diagnostics (a switch in the app): one line about what a press became. `problem` marks a press
+    /// that typed nothing or something you may not have meant; `checkApp` asks for a look, a moment later,
+    /// at whether the app shows what was typed.
+    func diagnostic(_ line: String, problem: Bool, tally: KeyGridView.TapTally, checkApp: Bool)
+    /// How likely each letter a to z is to come next in the word being typed (log10 odds), or nil when no
+    /// guess applies (switched off, not English, a password, or no word starts this way).
+    func letterOdds() -> [Float]?
+}
+
+/// The keys. Drawn and handled in UIKit so several fingers at once work like Apple's keyboard
+/// (a second key press commits the first), and so swipes, long presses and the space-bar trackpad
+/// all come from the same touches.
+final class KeyGridView: UIView {
+    weak var host: KeyGridHost?
+
+    struct Config: Equatable {
+        var rows: [RowSpec] = []
+        var shift: ShiftState = .off
+        var returnLabel: String?
+        var returnIsAction = false
+        var swipeEnabled = true
+        /// 0 to 1: how short a slide may start a swipe word.
+        var swipeSensitivity = 0.35
+        var numberRowHeight: CGFloat = 44
+        var rowHeight: CGFloat = 52
+        /// Taken off the bottom row's height: less empty space under the keys, same key size.
+        var bottomTrim: CGFloat = 0
+        /// Added to the bottom row only: a taller space bar row that reaches lower, under the thumbs.
+        var bottomRowExtra: CGFloat = 0
+        /// Landscape split: the keys part in the middle, half under each thumb.
+        var split = false
+        /// Live overlays on the keys: how often each key is pressed, and where you really hit each letter.
+        var heatOverlay = false
+        var aimOverlay = false
+        /// The heat map glows where each finger actually landed, instead of filling the whole key.
+        var heatAtFinger = false
+        /// Ironbow colours (the Thermal theme) instead of colours from the theme.
+        var thermalColors = false
+        /// Bumped when the keyboard comes up, so the overlays re-read the saved counts.
+        var overlayStamp = 0
+        /// Bumped when the theme changes, so the keys repaint.
+        var themeVersion = 0
+        /// The typing language: what shift types and the long-press choices.
+        var language: KeyboardLanguage = KeyboardLanguages.english
+        /// The language key's label, and the labels its long press offers (the languages you turned on).
+        var languageLabel = ""
+        var languageChoices: [String] = []
+        /// Shown on the space bar in place of "space" for a moment after a language switch.
+        var spaceLabel: String?
+        /// Touch diagnostics: report what every press became, on the strip above the keys.
+        var diagnostics = false
+    }
+
+    private(set) var config = Config()
+
+    private struct Placed {
+        let spec: KeySpec
+        let row: Int
+        var visual: CGRect = .zero
+        var hit: CGRect = .zero
+        let view: KeyView
+        /// The key's Liquid Glass, drawn in `glassContainer` behind the key's label.
+        let glass: UIVisualEffectView
+    }
+
+    private var keys: [Placed] = []
+    /// Renders all the keys' glass together, the way iOS 26 groups glass controls.
+    private let glassContainer = UIVisualEffectView(effect: UIGlassContainerEffect())
+    private let popup = KeyPopupView()
+    private let alternates = AlternatesView()
+    private let trail = SwipeTrailView()
+
+    private enum Mode { case tap, swipe, alternates, cursor, delete, globe, inert }
+
+    /// What became of every finger on the keys since the keyboard opened, written to the health log when it
+    /// closes. It shows whether a press you felt was missed reached the keys at all, and if it did, what it
+    /// turned into (a slide, an accent pick, a press iOS took back).
+    struct TapTally {
+        var down = 0, typed = 0, pressedOnDown = 0, swipes = 0, swipesNoWord = 0, spaceSlides = 0, accents = 0
+        var iosCancelledKept = 0, iosCancelledLost = 0
+        /// Presses that reached the keys late (the phone was busy), and the longest wait, in milliseconds.
+        var slow = 0, maxLagMs = 0
+
+        var summary: String? {
+            guard down > 0 else { return nil }
+            var parts = ["\(down) fingers down", "\(typed) typed on lift", "\(pressedOnDown) delete/shift/globe"]
+            if swipes > 0 { parts.append("\(swipes) swipes (\(swipesNoWord) matched no word, typed the first key)") }
+            if spaceSlides > 0 { parts.append("\(spaceSlides) space slides moved the cursor") }
+            if accents > 0 { parts.append("\(accents) held for accents") }
+            if slow > 0 { parts.append("\(slow) reached the keys over 50 ms late (longest \(maxLagMs) ms)") }
+            if iosCancelledKept + iosCancelledLost > 0 {
+                parts.append("iOS took back \(iosCancelledKept + iosCancelledLost) presses (\(iosCancelledKept) still typed, \(iosCancelledLost) lost)")
+            }
+            return "taps: " + parts.joined(separator: ", ")
+        }
+    }
+    static var tally = TapTally()
+
+    private final class TouchState {
+        var key: Int?
+        var start: CGPoint
+        var points: [CGPoint]
+        var mode: Mode = .tap
+        var committed = false
+        var cursorAnchor: CGFloat = 0
+        var hold: DispatchWorkItem?
+        var repeatTimer: Timer?
+        var repeats = 0
+        let began = CACurrentMediaTime()
+        /// How long iOS took to hand this finger to the keys, in milliseconds (diagnostics).
+        var lagMs = 0
+        /// What happened on the way (diagnostics): slid from a neighbour, calibration moved it, and so on.
+        var notes: [String] = []
+        /// A sentence swiped without lifting: where the word being swiped starts in `points`, whether it came up
+        /// out of the space bar, whether the finger is on the space bar now, and how many words it has typed.
+        var segmentStart = 0
+        var segmentOpenStart = false
+        var onSpace = false
+        var sentenceWords = 0
+        init(start: CGPoint) { self.start = start; self.points = [start] }
+    }
+
+    private var touches: [ObjectIdentifier: TouchState] = [:]
+    private var lastShiftTap: Date?
+
+    /// What the key frames were last worked out for. A key press moves the popup, which makes UIKit lay this
+    /// view out again; with nothing else changed, that's skipped so a tap costs no relayout.
+    private struct LayoutKey: Equatable {
+        var size: CGSize
+        var rows: [RowSpec]
+        var numberRowHeight: CGFloat
+        var rowHeight: CGFloat
+        var bottomTrim: CGFloat
+        var bottomRowExtra: CGFloat
+        var split: Bool
+    }
+    private var laidOut: LayoutKey?
+    /// The glass tint and corner each key was last given, so glass is only re-set when it really changes.
+    /// Re-setting a glass effect makes it fade back in, which looked like keys vanishing.
+    private var glassTints: [UIColor?] = []
+    private var glassRadius: Double = -1
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isMultipleTouchEnabled = true
+        clipsToBounds = false
+        backgroundColor = .clear
+        trail.isUserInteractionEnabled = false
+        addSubview(trail)
+        glassContainer.isUserInteractionEnabled = false
+        // Keys sit 6 points apart: with no merge distance, neighbouring keys' glass never melts together.
+        let containerEffect = UIGlassContainerEffect()
+        containerEffect.spacing = 0
+        glassContainer.effect = containerEffect
+        addSubview(glassContainer)
+        popup.isHidden = true
+        alternates.isHidden = true
+        addSubview(popup)
+        addSubview(alternates)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: KeyGridView, _) in view.refreshColors() }
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil { stopHeatLink(); liveHeat.removeAll(); clearSpots() }
+        guard window != nil, Theme.vfd else { return }
+        // The screen's scale is known now, so the dot grid can be drawn at the right size.
+        refreshColors()
+        keys.forEach { $0.view.setNeedsLayout() }
+    }
+
+    func apply(_ new: Config) {
+        guard new != config else { return }
+        let rebuild = new.rows != config.rows
+        let overlaysChanged = new.heatOverlay != config.heatOverlay || new.aimOverlay != config.aimOverlay
+            || new.heatAtFinger != config.heatAtFinger
+            || new.thermalColors != config.thermalColors || new.overlayStamp != config.overlayStamp
+        config = new
+        // Fingers already down when the layout changes (letters back after a space on the symbols page,
+        // typed fast) still type: they're read again on the new keys instead of being dropped.
+        var held: [TouchState] = []
+        if rebuild {
+            held = touches.values.filter { $0.mode == .tap && !$0.committed }
+            rebuildKeys(keeping: held)
+        }
+        refreshLabels()
+        if overlaysChanged || rebuild { refreshOverlays(reload: overlaysChanged) }
+        setNeedsLayout()
+        if !held.isEmpty {
+            layoutIfNeeded()
+            for state in held {
+                state.key = keyIndex(at: state.start)
+                if let k = state.key { keys[k].view.setPressed(true) }
+            }
+        }
+    }
+
+    // MARK: Live overlays
+
+    /// Live heat: each touch warms the key you hit (and a little of the keys around it), and the warmth fades
+    /// away over a few seconds. Kept per key position, only for keys that are warm, and repainted by a display
+    /// link that runs only while something is still warm, so an idle keyboard does no work.
+    private var liveHeat: [Int: CGFloat] = [:]
+    private var heatLink: CADisplayLink?
+    private var lastHeatTick: CFTimeInterval = 0
+    /// Seconds for the heat to fall to about a third.
+    private static let heatFade: Double = 2.2
+
+    private func refreshOverlays(reload: Bool) {
+        let heatOn = config.heatOverlay && !Theme.vfd
+        let aimOn = config.aimOverlay && !Theme.vfd
+        if !heatOn { liveHeat.removeAll(); stopHeatLink() }
+        if !heatOn || !config.heatAtFinger { clearSpots() }
+        if config.heatAtFinger { liveHeat.removeAll() }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, key) in keys.enumerated() {
+            paintHeat(i, on: heatOn)
+            placeAim(key, on: aimOn)
+        }
+        CATransaction.commit()
+    }
+
+    private func paintHeat(_ i: Int, on: Bool) {
+        guard keys.indices.contains(i) else { return }
+        guard on, !config.heatAtFinger, let t = liveHeat[i], t > 0.02 else { keys[i].view.setHeat(nil); return }
+        keys[i].view.setHeat(heatShade(min(t, 1)))
+    }
+
+    /// The heat colours, worked out once per theme and light or dark (32 steps), so the 20-a-second fade only
+    /// looks one up. Before build 40 every warm key built three theme colours and blended them on every frame.
+    private var heatTable: (thermal: Bool, theme: Int, style: Int, colors: [CGColor])?
+    private static let heatSteps = 32
+
+    private func heatShade(_ t: CGFloat) -> CGColor {
+        let thermal = config.thermalColors, theme = config.themeVersion
+        let style = traitCollection.userInterfaceStyle.rawValue
+        if heatTable == nil || heatTable?.thermal != thermal || heatTable?.theme != theme || heatTable?.style != style {
+            heatTable = (thermal, theme, style, (0..<Self.heatSteps).map {
+                heatColor(CGFloat($0) / CGFloat(Self.heatSteps - 1)).cgColor
+            })
+        }
+        let colors = heatTable?.colors ?? []
+        guard !colors.isEmpty else { return heatColor(t).cgColor }
+        return colors[min(max(Int((t * CGFloat(Self.heatSteps - 1)).rounded()), 0), colors.count - 1)]
+    }
+
+    private func heatColor(_ t: CGFloat) -> UIColor {
+        if config.thermalColors { return HeatColors.ironbow(t).withAlphaComponent(0.2 + 0.7 * t) }
+        // From the theme: its trail colour when cool, its highlight colour, then its alarm red when hot.
+        let cool = Theme.swipeTrail.resolvedColor(with: traitCollection).withAlphaComponent(1)
+        let warm = Theme.action.resolvedColor(with: traitCollection)
+        let hot = Theme.listening.resolvedColor(with: traitCollection)
+        let color = t < 0.5 ? HeatColors.mix(cool, warm, t * 2) : HeatColors.mix(warm, hot, (t - 0.5) * 2)
+        return color.withAlphaComponent(0.15 + 0.6 * t)
+    }
+
+    /// A touch on key `k`: warm it at once, warm its neighbours a little, and start the fade.
+    private func countHeat(_ k: Int) {
+        guard config.heatOverlay, !Theme.vfd, keys.indices.contains(k) else { return }
+        let centre = CGPoint(x: keys[k].visual.midX, y: keys[k].visual.midY)
+        let reach = max(unit, 1) * 1.6
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for i in keys.indices {
+            let add: CGFloat
+            if i == k {
+                add = 0.55
+            } else {
+                let d = hypot(keys[i].visual.midX - centre.x, keys[i].visual.midY - centre.y)
+                guard d < reach else { continue }
+                add = 0.18 * (1 - d / reach)
+            }
+            liveHeat[i] = min(1.4, (liveHeat[i] ?? 0) + add)
+            paintHeat(i, on: true)
+        }
+        CATransaction.commit()
+        startHeatLink()
+    }
+
+    private func startHeatLink() {
+        guard heatLink == nil, window != nil else { return }
+        let link = CADisplayLink(target: HeatTicker(self), selector: #selector(HeatTicker.tick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 20, preferred: 20)
+        lastHeatTick = CACurrentMediaTime()
+        link.add(to: .main, forMode: .common)
+        heatLink = link
+    }
+
+    private func stopHeatLink() {
+        heatLink?.invalidate()
+        heatLink = nil
+    }
+
+    fileprivate func heatTick(_ now: CFTimeInterval) {
+        let dt = max(0, min(now - lastHeatTick, 0.25))
+        lastHeatTick = now
+        let keep = CGFloat(exp(-dt / Self.heatFade))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, t) in liveHeat {
+            let next = t * keep
+            if next < 0.02 {
+                liveHeat[i] = nil
+                if keys.indices.contains(i) { keys[i].view.setHeat(nil) }
+            } else {
+                liveHeat[i] = next
+                paintHeat(i, on: true)
+            }
+        }
+        CATransaction.commit()
+        if spotsWarm { fadeSpots(keep: Float(keep)) }
+        if liveHeat.isEmpty && !spotsWarm { stopHeatLink() }
+    }
+
+    // MARK: Heat where the finger lands
+
+    /// A coarse grid over the keys (one cell every 6 points) that each touch warms in a soft round spot where
+    /// the finger landed. Drawn as one small picture scaled up smoothly, so a touch costs one stamp and each fade
+    /// step one pass over about 1,500 cells, and nothing runs once it has cooled.
+    private let spotLayer = CALayer()
+    private var spots: [Float] = []
+    private var spotCols = 0, spotRows = 0
+    private var spotsWarm = false
+    private static let spotCell: CGFloat = 6
+    private var spotPalette: (thermal: Bool, theme: Int, style: Int, rgba: [(UInt8, UInt8, UInt8, UInt8)])?
+
+    private func stampSpot(at p: CGPoint) {
+        guard config.heatOverlay, !Theme.vfd else { return }
+        let cols = Int((bounds.width / Self.spotCell).rounded(.up)), rows = Int((bounds.height / Self.spotCell).rounded(.up))
+        guard cols > 0, rows > 0 else { return }
+        if cols != spotCols || rows != spotRows {
+            spotCols = cols
+            spotRows = rows
+            spots = [Float](repeating: 0, count: cols * rows)
+        }
+        let r = max(unit * 0.42, 10) / Self.spotCell
+        let cx = p.x / Self.spotCell, cy = p.y / Self.spotCell
+        let x0 = max(0, Int(cx - r)), x1 = min(cols - 1, Int(cx + r))
+        let y0 = max(0, Int(cy - r)), y1 = min(rows - 1, Int(cy + r))
+        guard x0 <= x1, y0 <= y1 else { return }
+        for y in y0...y1 {
+            for x in x0...x1 {
+                let dx = (CGFloat(x) + 0.5 - cx) / r, dy = (CGFloat(y) + 0.5 - cy) / r
+                let d2 = dx * dx + dy * dy
+                guard d2 < 1 else { continue }
+                let i = y * cols + x
+                spots[i] = min(1.4, spots[i] + Float(0.6 * (1 - d2)))
+            }
+        }
+        spotsWarm = true
+        drawSpots()
+        startHeatLink()
+    }
+
+    private func fadeSpots(keep: Float) {
+        var warm = false
+        for i in spots.indices where spots[i] > 0 {
+            let next = spots[i] * keep
+            if next < 0.02 { spots[i] = 0 } else { spots[i] = next; warm = true }
+        }
+        spotsWarm = warm
+        drawSpots()
+    }
+
+    private func clearSpots() {
+        spots = []
+        spotCols = 0
+        spotRows = 0
+        spotsWarm = false
+        spotLayer.contents = nil
+        spotLayer.isHidden = true
+    }
+
+    private func drawSpots() {
+        let cols = spotCols, rows = spotRows
+        guard spotsWarm, cols > 0, rows > 0,
+              let ctx = CGContext(data: nil, width: cols, height: rows, bitsPerComponent: 8, bytesPerRow: cols * 4,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let buffer = ctx.data?.bindMemory(to: UInt8.self, capacity: cols * rows * 4) else {
+            spotLayer.contents = nil
+            spotLayer.isHidden = true
+            return
+        }
+        let palette = spotColors()
+        let top = palette.count - 1
+        for i in 0..<(cols * rows) {
+            let t = spots[i]
+            let c = t > 0.02 ? palette[min(top, Int(min(t, 1) * Float(top)))] : (0, 0, 0, 0)
+            buffer[i * 4] = c.0
+            buffer[i * 4 + 1] = c.1
+            buffer[i * 4 + 2] = c.2
+            buffer[i * 4 + 3] = c.3
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if spotLayer.superlayer == nil {
+            spotLayer.magnificationFilter = .linear
+        }
+        // Over the keys (they are added under the popup), under the key popup and accent list.
+        if spotLayer.superlayer !== layer { layer.insertSublayer(spotLayer, below: popup.layer) }
+        if spotLayer.frame != bounds { spotLayer.frame = bounds }
+        spotLayer.contents = ctx.makeImage()
+        spotLayer.isHidden = false
+        CATransaction.commit()
+    }
+
+    /// The heat colours as premultiplied bytes, worked out once per theme and light or dark.
+    private func spotColors() -> [(UInt8, UInt8, UInt8, UInt8)] {
+        let thermal = config.thermalColors, theme = config.themeVersion
+        let style = traitCollection.userInterfaceStyle.rawValue
+        if let p = spotPalette, p.thermal == thermal, p.theme == theme, p.style == style { return p.rgba }
+        let rgba: [(UInt8, UInt8, UInt8, UInt8)] = (0..<Self.heatSteps).map { step in
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            heatColor(CGFloat(step) / CGFloat(Self.heatSteps - 1)).getRed(&r, green: &g, blue: &b, alpha: &a)
+            func byte(_ v: CGFloat) -> UInt8 { UInt8(max(0, min(255, (v * 255).rounded()))) }
+            return (byte(r * a), byte(g * a), byte(b * a), byte(a))
+        }
+        spotPalette = (thermal, theme, style, rgba)
+        return rgba
+    }
+
+    private func placeAim(_ key: Placed, on: Bool) {
+        guard on, let name = Self.calibrationName(key.spec.kind) else { key.view.setAim(nil); return }
+        let aim: (dx: Double, dy: Double)
+        if case .letter = key.spec.kind, let c = name.first {
+            aim = TouchCalibration.shared.offset(for: c)
+        } else if Prefs.tuneAllKeys {
+            aim = TouchCalibration.shared.offset(named: name)
+        } else {
+            key.view.setAim(nil); return
+        }
+        guard aim.dx != 0 || aim.dy != 0 else { key.view.setAim(nil); return }
+        let point = CGPoint(x: key.visual.width / 2 + CGFloat(aim.dx) * unit,
+                            y: key.visual.height / 2 + CGFloat(aim.dy) * max(config.rowHeight, 1))
+        key.view.setAim(point, color: Theme.label.resolvedColor(with: traitCollection))
+    }
+
+    /// After a word, calibration may have learned: move the aim dots (40 layer moves, no layout).
+    private func refreshAim() {
+        guard config.aimOverlay, !Theme.vfd else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for key in keys { placeAim(key, on: true) }
+        CATransaction.commit()
+    }
+
+    // MARK: Building and laying out
+
+    private func rebuildKeys(keeping held: [TouchState] = []) {
+        let keep = Set(held.map(ObjectIdentifier.init))
+        for (id, state) in touches where !keep.contains(ObjectIdentifier(state)) {
+            end(state)
+            touches[id] = nil
+        }
+        for state in held {
+            state.hold?.cancel()
+            state.key = nil
+        }
+        popup.isHidden = true
+        alternates.isHidden = true
+        trail.cancel()
+        // Glass is kept and reused across layouts (letters, 123, #+=): a new glass view fades in from nothing,
+        // which made keys blink out when switching.
+        var spare = keys.map(\.glass)
+        let oldTints = glassTints
+        keys.forEach { $0.view.removeFromSuperview() }
+        keys = []
+        laidOut = nil
+        var tints: [UIColor?] = []
+        for (r, row) in config.rows.enumerated() {
+            for spec in row.keys {
+                let view = KeyView()
+                insertSubview(view, belowSubview: popup)
+                let glass: UIVisualEffectView
+                if !spare.isEmpty {
+                    glass = spare.removeFirst()
+                    tints.append(tints.count < oldTints.count ? oldTints[tints.count] : nil)
+                } else {
+                    glass = UIVisualEffectView()
+                    glass.isUserInteractionEnabled = false
+                    glassContainer.contentView.addSubview(glass)
+                    tints.append(nil)
+                }
+                keys.append(Placed(spec: spec, row: r, view: view, glass: glass))
+            }
+        }
+        spare.forEach { $0.removeFromSuperview() }
+        glassTints = tints
+        // Reused glass keeps its corners; new glass needs them set.
+        if tints.count > oldTints.count { glassRadius = -1 }
+    }
+
+    private func refreshLabels() {
+        popup.applyTheme()
+        alternates.applyTheme()
+        refreshColors()
+        for key in keys { key.view.configure(kind: key.spec.kind, config: config, numberRow: config.rows[key.row].isNumberRow) }
+    }
+
+    private func refreshColors() {
+        trail.color = Theme.swipeTrail.resolvedColor(with: traitCollection).withAlphaComponent(0.9)
+        // Amber VFD: the whole grid is one panel of unlit dots; keys light the dots they cover.
+        backgroundColor = Theme.vfd ? UIColor(patternImage: VFD.unlitTile(scale: VFD.scale(traitCollection))) : .clear
+        keys.forEach { $0.view.refreshShadow() }
+        refreshGlass()
+        popup.refreshShadow()
+        alternates.refreshShadow()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        trail.frame = bounds
+        let layoutKey = LayoutKey(size: bounds.size, rows: config.rows,
+                                  numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
+                                  bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
+                                  split: config.split)
+        guard layoutKey != laidOut else { return }
+        laidOut = layoutKey
+        let side: CGFloat = 3
+        let gap: CGFloat = 6
+        // Split: a gap in the middle a quarter of the width wide; keys left of the middle stay, the rest move
+        // right, and a key that spans the middle (the space bar) stretches across.
+        let splitGap: CGFloat = config.split ? (bounds.width * 0.26).rounded() : 0
+        let unit = (bounds.width - side * 2 - splitGap) / 10
+        keyUnit = unit
+        let middle = side + 5 * unit
+        var y: CGFloat = 0
+        var index = 0
+        for (r, row) in config.rows.enumerated() {
+            let isLast = r == config.rows.count - 1
+            let height = (row.isNumberRow ? config.numberRowHeight : config.rowHeight)
+                + (isLast ? config.bottomRowExtra - config.bottomTrim : 0)
+            let vgap: CGFloat = row.isNumberRow ? 7 : 10
+            var x = side + row.indent * unit
+            let count = row.keys.count
+            var cells: [CGRect] = []
+            var placement: [Int] = []   // -1 left half, 1 right half, 0 spans the middle
+            for spec in row.keys {
+                var cell = CGRect(x: x, y: y, width: spec.width * unit, height: height)
+                x += cell.width
+                var where_ = -1
+                if splitGap > 0 {
+                    if cell.width >= unit * 2.5, cell.minX < middle - 1, cell.maxX > middle + 1 {
+                        cell.size.width += splitGap
+                        where_ = 0
+                    } else if cell.midX > middle + 0.5 {
+                        cell.origin.x += splitGap
+                        where_ = 1
+                    }
+                }
+                cells.append(cell)
+                placement.append(where_)
+            }
+            for (i, cell) in cells.enumerated() {
+                var hit = cell
+                // No dead space: the outer keys reach the edges, and every key reaches its neighbours.
+                if i == 0 { hit.size.width += hit.minX; hit.origin.x = 0 }
+                if i == count - 1 { hit.size.width = bounds.width - hit.minX }
+                // Split: the keys on each side of the gap share it between them.
+                if splitGap > 0, i + 1 < count, placement[i] == -1, placement[i + 1] == 1 { hit.size.width += splitGap / 2 }
+                if splitGap > 0, i > 0, placement[i] == 1, placement[i - 1] == -1 {
+                    hit.origin.x -= splitGap / 2; hit.size.width += splitGap / 2
+                }
+                if r == 0 { hit.size.height += hit.minY; hit.origin.y = 0 }
+                // Taps that land a little high on the top letter row are letters, not digits: the
+                // number row gives up the lower part of its touch area to the row below it.
+                let numberRowBias = config.numberRowHeight * 0.3
+                if row.isNumberRow, r + 1 < config.rows.count { hit.size.height -= numberRowBias }
+                if r > 0, config.rows[r - 1].isNumberRow { hit.origin.y -= numberRowBias; hit.size.height += numberRowBias }
+                var visual = cell.insetBy(dx: gap / 2, dy: vgap / 2)
+                // The bottom row keeps its full key height; the trim comes out of the gap under it.
+                if isLast { visual.size.height = max(10, cell.height + config.bottomTrim - vgap) }
+                keys[index].visual = visual
+                keys[index].hit = hit
+                keys[index].view.frame = keys[index].visual
+                keys[index].glass.frame = keys[index].visual
+                index += 1
+            }
+            y += height
+        }
+        refreshOverlays(reload: false)
+        refreshColors()
+    }
+
+    /// Tints each key's glass from the theme. Only touches a key whose tint or corner changed, so typing stays
+    /// smooth and glass never re-appears mid-typing.
+    private func refreshGlass() {
+        // Never animated: a glass effect set inside an animation fades in, and glass that starts faded out
+        // can stay invisible on iOS 26.1 and later.
+        UIView.performWithoutAnimation { applyGlass() }
+    }
+
+    private func applyGlass() {
+        if glassContainer.frame != bounds { glassContainer.frame = bounds }
+        if glassContainer.isHidden != !Theme.glass { glassContainer.isHidden = !Theme.glass }
+        guard Theme.glass else { return }
+        let radius = Double(Theme.keyCorner)
+        if glassTints.count != keys.count { glassTints = Array(repeating: nil, count: keys.count); glassRadius = -1 }
+        let cornersChanged = radius != glassRadius
+        glassRadius = radius
+        for (i, key) in keys.enumerated() {
+            let tint = glassTint(for: key.spec.kind)
+            if key.glass.effect == nil || !Self.same(glassTints[i], tint) {
+                let effect = UIGlassEffect(style: .regular)
+                effect.tintColor = tint
+                key.glass.effect = effect
+                glassTints[i] = tint
+            }
+            if cornersChanged { key.glass.cornerConfiguration = .corners(radius: .fixed(radius)) }
+        }
+    }
+
+    private static func same(_ a: UIColor?, _ b: UIColor?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): return true
+        case let (a?, b?):
+            // Compared by value: two colours made the same way aren't always isEqual (colour spaces), and a
+            // false "changed" re-sets the glass, which makes it fade out and back in.
+            if a.isEqual(b) { return true }
+            var x: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            var y: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+            guard a.getRed(&x.0, green: &x.1, blue: &x.2, alpha: &x.3),
+                  b.getRed(&y.0, green: &y.1, blue: &y.2, alpha: &y.3) else { return false }
+            return abs(x.0 - y.0) < 0.004 && abs(x.1 - y.1) < 0.004 && abs(x.2 - y.2) < 0.004 && abs(x.3 - y.3) < 0.004
+        default: return false
+        }
+    }
+
+    private func glassTint(for kind: KeyKind) -> UIColor? {
+        func soft(_ color: UIColor, max limit: CGFloat) -> UIColor {
+            let resolved = color.resolvedColor(with: traitCollection)
+            return resolved.withAlphaComponent(min(resolved.cgColor.alpha, limit))
+        }
+        if case .ret = kind, config.returnIsAction { return soft(Theme.action, max: 0.85) }
+        if Theme.hasBackground { return soft(kind.isSpecial ? Theme.special : Theme.key, max: 0.35) }
+        // System theme: Apple's key colours, lightly. Untinted glass took on whatever was behind the keyboard
+        // and could all but vanish against it; a tint keeps every key visible on any backdrop.
+        return kind.isSpecial ? soft(Theme.special, max: 0.45) : soft(Theme.key, max: 0.5)
+    }
+
+    var preferredHeight: CGFloat {
+        config.rows.reduce(0) { $0 + ($1.isNumberRow ? config.numberRowHeight : config.rowHeight) }
+            + config.bottomRowExtra - config.bottomTrim
+    }
+
+    /// The name a key goes by in calibration and the heat map, or nil for keys that aren't tuned.
+    nonisolated static func calibrationName(_ kind: KeyKind) -> String? {
+        switch kind {
+        case .letter(let l): return l.lowercased()
+        case .text(let t): return t.count <= 3 ? t.lowercased() : nil
+        case .space: return "space"
+        case .ret: return "return"
+        case .delete: return "delete"
+        case .shift: return "shift"
+        case .layer(let layer):
+            switch layer {
+            case .letters: return "abc"
+            case .moreSymbols: return "#+="
+            case .symbols, .numberPad: return "123"
+            }
+        case .t9(let digit): return "t9-\(digit)"
+        case .globe, .language, .t9Next: return nil
+        }
+    }
+
+    private func keyIndex(at point: CGPoint) -> Int? {
+        if let i = keys.firstIndex(where: { $0.hit.contains(point) }) {
+            // A touch inside a key's own area always goes to that key. Build 33 to 39 could hand it to a
+            // neighbouring space, shift, delete, return or 123 key (or from those to a letter) when the learned
+            // aim pointed that way. That redirect is gone; what was learned is kept and still shows as aim dots.
+            // Touch calibration: if your taps usually land a little low or to one side, read this tap as if it
+            // landed where you aimed. Only ever between letter keys, never onto space, shift or a digit.
+            guard case .letter = keys[i].spec.kind else { return i }
+            // Half the learned offset, and never more than a sixth of a key, so a tap near an edge still types
+            // the key it's on unless your aim is clearly off.
+            let full = TouchCalibration.shared.overallOffset()
+            let aim = (dx: min(max(full.dx / 2, -1.0 / 6), 1.0 / 6), dy: min(max(full.dy / 2, -1.0 / 6), 1.0 / 6))
+            guard aim.dx != 0 || aim.dy != 0 else { return likelier(than: i, at: point) }
+            let moved = CGPoint(x: point.x - CGFloat(aim.dx) * unit, y: point.y - CGFloat(aim.dy) * max(config.rowHeight, 1))
+            if let j = keys.firstIndex(where: { $0.hit.contains(moved) }), case .letter = keys[j].spec.kind {
+                return likelier(than: j, at: point)
+            }
+            return likelier(than: i, at: point)
+        }
+        // Below the last row or past an edge: the nearest key.
+        return keys.indices.min { distance(point, keys[$0].hit) < distance(point, keys[$1].hit) }
+    }
+
+    /// When `keyIndex` last handed a tap from the letter under it to a likelier neighbour: that letter (diagnostics).
+    private var likelyMovedFrom: Int?
+
+    /// Likely letters reach past their edges. A tap on the outer edge of letter key `k` goes to the neighbouring
+    /// letter instead when the words that start with what you've typed so far make that letter far likelier
+    /// next ("qi" with the finger on i's left edge: u). The middle of every key always types that key: a
+    /// neighbour reaches at most about a fifth of a key past its edge, short of the middle 60%. Letters only,
+    /// never space, shift, delete or a digit. The letter shown can still be wrong; the whole word is read again
+    /// from where every finger landed when you press space.
+    private func likelier(than k: Int, at point: CGPoint) -> Int {
+        guard case .letter(let l) = keys[k].spec.kind, let own = Self.letterSlot(l) else { return k }
+        let v = keys[k].visual
+        if abs(point.x - v.midX) <= v.width * 0.3, abs(point.y - v.midY) <= v.height * 0.3 { return k }
+        guard let odds = host?.letterOdds(), odds.count == 26 else { return k }
+        let mine = odds[own]
+        var best = k
+        var bestOdds = mine
+        for j in keys.indices where j != k {
+            guard case .letter(let m) = keys[j].spec.kind, let slot = Self.letterSlot(m) else { continue }
+            // How many times likelier, in powers of ten: twice as likely is 0.3, thirty times 1.5.
+            let lead = odds[slot] - mine
+            guard lead > 0.3, odds[slot] > bestOdds else { continue }
+            let reach = CGFloat(min(1, lead / 1.5))
+            let w = keys[j].visual
+            guard w.insetBy(dx: -unit * 0.22 * reach, dy: -w.height * 0.3 * reach).contains(point) else { continue }
+            best = j
+            bestOdds = odds[slot]
+        }
+        if best != k { likelyMovedFrom = k }
+        return best
+    }
+
+    /// a to z as 0 to 25, for a letter key's label.
+    nonisolated static func letterSlot(_ label: String) -> Int? {
+        guard label.unicodeScalars.count == 1, let a = label.lowercased().unicodeScalars.first?.value,
+              a >= 97, a <= 122 else { return nil }
+        return Int(a) - 97
+    }
+
+    private func distance(_ p: CGPoint, _ r: CGRect) -> CGFloat {
+        let dx = max(r.minX - p.x, 0, p.x - r.maxX)
+        let dy = max(r.minY - p.y, 0, p.y - r.maxY)
+        return hypot(dx, dy)
+    }
+
+    /// Width of one letter key, as last laid out (narrower when split).
+    private var keyUnit: CGFloat = 32
+    private var unit: CGFloat { keyUnit }
+
+    /// Letter key centres, for the swipe decoder.
+    private var letterCentres: [Character: CGPoint] {
+        var result: [Character: CGPoint] = [:]
+        for key in keys {
+            if case .letter(let l) = key.spec.kind, let c = l.first {
+                result[c] = CGPoint(x: key.visual.midX, y: key.visual.midY)
+            }
+        }
+        return result
+    }
+
+    /// Letter keys within reach of `point`, with how far it is from each key's centre in key widths
+    /// (rows count as one key apart).
+    private func lettersNear(_ point: CGPoint) -> [Character: Float] {
+        var result: [Character: Float] = [:]
+        let rowStep = max(config.rowHeight, 1)
+        for key in keys {
+            guard case .letter(let l) = key.spec.kind, let c = l.lowercased().first else { continue }
+            // Measured from where you really hit this key on average (touch calibration), not its drawn middle.
+            let aim = TouchCalibration.shared.offset(for: c)
+            let dx = (point.x - key.visual.midX) / max(unit, 1) - CGFloat(aim.dx)
+            let dy = (point.y - key.visual.midY) / rowStep - CGFloat(aim.dy)
+            let d = Float(hypot(dx, dy))
+            if d < 1.8 { result[c] = min(result[c] ?? .infinity, d) }
+        }
+        return result
+    }
+
+    /// The raw offsets of `point` from each nearby letter key's drawn middle, for learning calibration.
+    private func tapOffsets(_ point: CGPoint) -> [Character: CGVector] {
+        var result: [Character: CGVector] = [:]
+        let rowStep = max(config.rowHeight, 1)
+        for key in keys {
+            guard case .letter(let l) = key.spec.kind, let c = l.lowercased().first else { continue }
+            let dx = (point.x - key.visual.midX) / max(unit, 1)
+            let dy = (point.y - key.visual.midY) / rowStep
+            if abs(dx) < 1.5 && abs(dy) < 1.5 { result[c] = CGVector(dx: dx, dy: dy) }
+        }
+        return result
+    }
+
+    // MARK: Touches
+
+    override func touchesBegan(_ set: Set<UITouch>, with event: UIEvent?) {
+        for touch in set {
+            // A new finger down commits keys still held by other fingers, like Apple's keyboard.
+            // That includes the space bar and return, so a space typed while the next letter goes down
+            // isn't lost or typed after that letter.
+            for state in touches.values where state.mode == .tap && !state.committed {
+                guard let k = state.key else { continue }
+                let kind = keys[k].spec.kind
+                if kind.isCharacter || kind == .space || kind == .ret {
+                    if config.diagnostics { state.notes.append("next finger came down first") }
+                    commit(state)
+                }
+            }
+            let point = touch.location(in: self)
+            let state = TouchState(start: point)
+            touches[ObjectIdentifier(touch)] = state
+            Self.tally.down += 1
+            // touch.timestamp is when the screen felt the finger, on the same clock as CACurrentMediaTime.
+            state.lagMs = max(0, Int((CACurrentMediaTime() - touch.timestamp) * 1000))
+            if state.lagMs > 50 { Self.tally.slow += 1 }
+            Self.tally.maxLagMs = max(Self.tally.maxLagMs, state.lagMs)
+            likelyMovedFrom = nil
+            guard let k = keyIndex(at: point) else {
+                state.mode = .inert
+                diag("no keys laid out yet, press dropped", problem: true)
+                continue
+            }
+            state.key = k
+            let kind = keys[k].spec.kind
+            if config.diagnostics {
+                if let from = likelyMovedFrom {
+                    state.notes.append("likelier next letter than \(diagName(from))")
+                } else if let under = keys.firstIndex(where: { $0.hit.contains(point) }) {
+                    if under != k { state.notes.append("calibration moved it from \(diagName(under))") }
+                } else {
+                    state.notes.append("landed outside the keys, nearest is \(diagName(k))")
+                }
+                if touches.count > 1 { state.notes.append("\(touches.count) fingers down") }
+            }
+            if kind == .delete || kind == .shift || kind == .globe {
+                Self.tally.pressedOnDown += 1
+                diag("\(diagName(k)) on touch  lag \(state.lagMs)ms" + diagNotes(state), problem: state.lagMs > 50)
+            }
+            host?.keyDown(kind)
+            keys[k].view.setPressed(true)
+            if config.heatAtFinger { stampSpot(at: point) } else { countHeat(k) }
+            if let name = Self.calibrationName(kind) {
+                let v = keys[k].visual
+                host?.noteKeyTap(name, dx: Double((point.x - v.midX) / max(unit, 1)),
+                                 dy: Double((point.y - v.midY) / max(config.rowHeight, 1)),
+                                 isLetter: { if case .letter = kind { return true }; return false }())
+            }
+            host?.keyTouched(kind == .shift ? "shift" : (kind.isCharacter ? "letter" : "key"))
+            switch kind {
+            case .globe:
+                state.mode = .globe
+                host?.globe(from: self, with: event)
+            case .delete:
+                state.mode = .delete
+                host?.deleteBackward(word: false)
+                startRepeating(state)
+            case .shift:
+                state.mode = .inert
+                let double = lastShiftTap.map { Date().timeIntervalSince($0) < 0.35 } ?? false
+                lastShiftTap = double ? nil : Date()
+                host?.shiftTapped(double: double)
+            case .space:
+                scheduleHold(state, after: 0.45) { [weak self] in self?.enterCursorMode(state) }
+            case .letter, .text:
+                showPopup(for: k)
+                if !Layouts.alternates(for: kind, shifted: config.shift != .off, language: config.language).isEmpty {
+                    scheduleHold(state, after: 0.38) { [weak self] in self?.showAlternates(state) }
+                }
+            case .language:
+                if config.languageChoices.count > 1 {
+                    scheduleHold(state, after: 0.45) { [weak self] in self?.showAlternates(state) }
+                }
+            case .ret, .layer, .t9, .t9Next:
+                break
+            }
+        }
+    }
+
+    override func touchesMoved(_ set: Set<UITouch>, with event: UIEvent?) {
+        for touch in set {
+            guard let state = touches[ObjectIdentifier(touch)] else { continue }
+            let point = touch.location(in: self)
+            switch state.mode {
+            case .tap:
+                // Already typed because another finger came down: this finger lifting changes nothing.
+                guard !state.committed, let k = state.key else { continue }
+                let kind = keys[k].spec.kind
+                let moved = hypot(point.x - state.start.x, point.y - state.start.y)
+                if case .letter = kind, config.swipeEnabled, touches.count == 1, moved > swipeStartDistance,
+                   keyIndex(at: point) != k {
+                    // A swipe starts only once the finger has clearly left the key it came down on, so a
+                    // tap that drifts a little as it lands or lifts stays a tap.
+                    enterSwipe(state, at: point)
+                } else if kind == .space, abs(point.x - state.start.x) > 30 {
+                    // A thumb drifts a little on a quick space tap; only a real slide moves the cursor.
+                    enterCursorMode(state)
+                } else if kind.isCharacter, moved > unit * 0.5, let now = keyIndex(at: point), now != k,
+                          keys[now].spec.kind.isCharacter {
+                    // Sliding onto a neighbour types that one instead, like Apple's keyboard. A finger that
+                    // rolls a few points as it lifts near a key's edge keeps the key it came down on.
+                    keys[k].view.setPressed(false)
+                    if config.diagnostics { state.notes.append("slid off \(diagName(k))") }
+                    state.key = now
+                    keys[now].view.setPressed(true)
+                    showPopup(for: now)
+                    state.hold?.cancel()
+                    if !Layouts.alternates(for: keys[now].spec.kind, shifted: config.shift != .off,
+                                           language: config.language).isEmpty {
+                        scheduleHold(state, after: 0.38) { [weak self] in self?.showAlternates(state) }
+                    }
+                }
+            case .swipe:
+                if let last = state.points.last, hypot(point.x - last.x, point.y - last.y) > 2 {
+                    state.points.append(point)
+                    trail.add(point)
+                    sentenceStep(state, at: point)
+                }
+            case .alternates:
+                if alternates.select(atX: convert(point, to: alternates).x) { host?.cursorStep() }
+            case .cursor:
+                let step: CGFloat = 9
+                let offset = Int((point.x - state.cursorAnchor) / step)
+                if offset != 0 {
+                    host?.moveCursor(by: offset)
+                    host?.cursorStep()
+                    state.cursorAnchor += CGFloat(offset) * step
+                }
+            case .globe:
+                host?.globe(from: self, with: event)
+            case .delete, .inert:
+                break
+            }
+        }
+    }
+
+    override func touchesEnded(_ set: Set<UITouch>, with event: UIEvent?) {
+        for touch in set {
+            guard let state = touches.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
+            state.hold?.cancel()
+            state.repeatTimer?.invalidate()
+            switch state.mode {
+            case .tap:
+                if !state.committed { commit(state) }
+            case .swipe:
+                trail.end()
+                if state.sentenceWords > 0 {
+                    // The end of a sentence swiped without lifting: the last word, unless the finger was lifted
+                    // on the space bar, where the words so far are all there is.
+                    if state.onSpace {
+                        host?.swipeSentenceEnded()
+                    } else {
+                        swipeWord(state, Array(state.points[min(state.segmentStart, state.points.count - 1)...]), openEnd: false)
+                    }
+                } else if isFlickedTap(state) {
+                    // A quick, short slide is a tap that skidded: type the key it came down on.
+                    state.mode = .tap
+                    if config.diagnostics { state.notes.append("skidded, read as a tap") }
+                    commit(state)
+                } else {
+                    Self.tally.swipes += 1
+                    let from = diagName(state.key)
+                    let span = Int(state.points.map { hypot($0.x - state.start.x, $0.y - state.start.y) }.max() ?? 0)
+                    // A slide that matches no word types the key it came down on instead of nothing.
+                    var fallback: (letter: String, near: [Character: Float])?
+                    if let k = state.key, keys.indices.contains(k), case .letter(let l) = keys[k].spec.kind {
+                        fallback = (l, lettersNear(state.start))
+                    }
+                    diag("swipe from \(from), \(span)pt, \(Int((CACurrentMediaTime() - state.began) * 1000))ms", problem: false)
+                    host?.swiped(state.points, decoder: SwipeDecoder(keys: letterCentres, unit: unit),
+                                 openStart: false, openEnd: false) { [weak self] in
+                        guard let fallback else { return }
+                        Self.tally.swipesNoWord += 1
+                        self?.diag("swipe from \(from) matched no word, typed \(from)", problem: true, checkApp: true)
+                        self?.host?.typeLetter(fallback.letter, near: fallback.near)
+                    }
+                }
+            case .alternates:
+                if let k = state.key, keys.indices.contains(k), keys[k].spec.kind == .language {
+                    if let index = alternates.selectedIndex { host?.pickLanguage(at: index) }
+                } else if let choice = alternates.selected {
+                    diag("held \(diagName(state.key)) for accents, typed \(choice)", problem: false, checkApp: true)
+                    host?.typeText(choice)
+                } else {
+                    diag("held \(diagName(state.key)) for accents, lifted off the list: nothing typed", problem: true)
+                }
+                alternates.isHidden = true
+            case .globe:
+                host?.globe(from: self, with: event)
+            case .cursor:
+                UIView.animate(withDuration: 0.15) { self.keys.forEach { $0.view.alpha = 1 } }
+                diag("space became a cursor slide (\(Int(abs((touch.location(in: self).x) - state.start.x)))pt): no space typed",
+                     problem: true)
+            case .delete, .inert:
+                break
+            }
+            if let k = state.key { keys[k].view.setPressed(false) }
+            if touches.values.allSatisfy({ $0.mode != .tap }) { popup.isHidden = true }
+        }
+    }
+
+    override func touchesCancelled(_ set: Set<UITouch>, with event: UIEvent?) {
+        for touch in set {
+            guard let state = touches.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
+            if state.mode == .globe { host?.globe(from: self, with: event) }
+            // iOS takes a touch back for its own gestures (the bottom edge, the sides). A press on a letter,
+            // space or return that hadn't become a slide or an accent pick was still a press on that key, so it
+            // types. Builds 34 to 40 only kept ones shorter than 0.4 s, and never return.
+            if state.mode == .tap, !state.committed, let k = state.key, keys.indices.contains(k),
+               keys[k].spec.kind == .space || keys[k].spec.kind == .ret || keys[k].spec.kind.isCharacter {
+                Self.tally.iosCancelledKept += 1
+                if config.diagnostics { state.notes.append("iOS took it back, typed anyway") }
+                commit(state)
+                keys[k].view.setPressed(false)
+                continue
+            }
+            if state.mode != .inert, !state.committed {
+                Self.tally.iosCancelledLost += 1
+                diag("iOS took back \(diagName(state.key)) mid-\(state.mode): LOST", problem: true)
+            }
+            end(state)
+        }
+        popup.isHidden = true
+        alternates.isHidden = true
+        trail.end()
+    }
+
+    private func cancelAllTouches() {
+        touches.values.forEach(end)
+        touches = [:]
+        popup.isHidden = true
+        alternates.isHidden = true
+        trail.cancel()
+    }
+
+    private func end(_ state: TouchState) {
+        if state.mode == .cursor { keys.forEach { $0.view.alpha = 1 } }
+        state.hold?.cancel()
+        state.repeatTimer?.invalidate()
+        if let k = state.key, keys.indices.contains(k) { keys[k].view.setPressed(false) }
+    }
+
+    private func commit(_ state: TouchState) {
+        state.committed = true
+        guard let k = state.key else { return }
+        Self.tally.typed += 1
+        keys[k].view.setPressed(false)
+        popup.isHidden = true
+        state.hold?.cancel()
+        let handled = CACurrentMediaTime()
+        defer { if config.diagnostics { diagCommit(state, k, handled) } }
+        switch keys[k].spec.kind {
+        case .letter(let l):
+            host?.noteTap(tapOffsets(state.start))
+            host?.typeLetter(l, near: lettersNear(state.start))
+        case .text(let t): host?.typeText(t)
+        case .space: host?.typeSpace(); refreshAim()
+        case .ret: host?.typeReturn(); refreshAim()
+        case .layer(let layer): host?.switchLayer(layer)
+        case .language: host?.nextLanguage()
+        case .t9(let digit): host?.t9Key(digit)
+        case .t9Next: host?.t9Next()
+        default: break
+        }
+    }
+
+    // MARK: Diagnostics
+
+    private func diag(_ line: @autoclosure () -> String, problem: Bool, checkApp: Bool = false) {
+        guard config.diagnostics else { return }
+        host?.diagnostic(line(), problem: problem, tally: Self.tally, checkApp: checkApp)
+    }
+
+    private func diagNotes(_ state: TouchState) -> String {
+        state.notes.isEmpty ? "" : "  (" + state.notes.joined(separator: ", ") + ")"
+    }
+
+    /// One line for a press that typed: the key, how late it reached the keys, how long the finger was down,
+    /// where it landed from the key's middle (keys across, rows down) and how long typing it took.
+    private func diagCommit(_ state: TouchState, _ k: Int, _ handled: CFTimeInterval) {
+        let now = CACurrentMediaTime()
+        let v = keys[k].visual
+        let dx = (state.start.x - v.midX) / max(unit, 1)
+        let dy = (state.start.y - v.midY) / max(config.rowHeight, 1)
+        let held = Int((handled - state.began) * 1000) + state.lagMs
+        let took = Int((now - handled) * 1000)
+        var line = "\(diagName(k))  lag \(state.lagMs)ms  held \(held)ms  off \(String(format: "%+.2f,%+.2f", dx, dy))"
+        if took > 8 { line += "  took \(took)ms" }
+        // Measured against this key's own size: the space bar is about five letters wide, so a tap one letter
+        // right of its centre is well inside it (build 42 to 45 measured every key against one letter).
+        let edge = abs(state.start.x - v.midX) > v.width * 0.42 || abs(state.start.y - v.midY) > v.height * 0.42
+        if edge { state.notes.append("near the edge") }
+        diag(line + diagNotes(state), problem: state.lagMs > 50 || took > 30 || state.notes.contains { $0.hasPrefix("calibration") || $0.hasPrefix("landed outside") || $0.hasPrefix("iOS") },
+             checkApp: true)
+    }
+
+    private func diagName(_ k: Int?) -> String {
+        guard let k, keys.indices.contains(k) else { return "nothing" }
+        switch keys[k].spec.kind {
+        case .letter(let l): return l
+        case .text(let t): return t
+        case .space: return "space"
+        case .ret: return "return"
+        case .delete: return "delete"
+        case .shift: return "shift"
+        case .globe: return "globe"
+        case .layer: return "layer key"
+        case .language: return "language key"
+        case .t9(let d): return "keypad \(d)"
+        case .t9Next: return "keypad next"
+        }
+    }
+
+    // MARK: Hold, repeat, swipe, cursor
+
+    private func scheduleHold(_ state: TouchState, after delay: TimeInterval, _ action: @escaping () -> Void) {
+        state.hold?.cancel()
+        let item = DispatchWorkItem { MainActor.assumeIsolated { action() } }
+        state.hold = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    private func startRepeating(_ state: TouchState) {
+        scheduleHold(state, after: 0.45) { [weak self, weak state] in
+            guard let self, let state, state.mode == .delete else { return }
+            state.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.085, repeats: true) { [weak self, weak state] timer in
+                MainActor.assumeIsolated {
+                    guard let self, let state else { timer.invalidate(); return }
+                    state.repeats += 1
+                    // After about a second of holding, whole words go, a little slower.
+                    if state.repeats > 12 {
+                        if state.repeats % 3 == 0 { self.host?.deleteBackward(word: true) }
+                    } else {
+                        self.host?.deleteBackward(word: false)
+                    }
+                }
+            }
+        }
+    }
+
+    /// How far a finger slides from where it landed before it becomes a swipe: 1.4 keys at the
+    /// least sensitive setting down to 0.7 at the most.
+    private var swipeStartDistance: CGFloat {
+        let keys = 1.4 - 0.7 * CGFloat(min(1, max(0, config.swipeSensitivity)))
+        return max(unit * keys, 24)
+    }
+
+    /// A slide that was over in a blink and never went far: a tap, not a word.
+    private func isFlickedTap(_ state: TouchState) -> Bool {
+        let quick = CACurrentMediaTime() - state.began < 0.2
+        let span = state.points.map { hypot($0.x - state.start.x, $0.y - state.start.y) }.max() ?? 0
+        return quick && span < unit * 1.6 && state.key != nil
+    }
+
+    private func enterSwipe(_ state: TouchState, at point: CGPoint) {
+        state.hold?.cancel()
+        state.mode = .swipe
+        popup.isHidden = true
+        if let k = state.key { keys[k].view.setPressed(false) }
+        state.points = [state.start, point]
+        bringSubviewToFront(trail)
+        trail.begin(at: state.start)
+        trail.add(point)
+    }
+
+    /// Sentence swipe: going down into the space bar ends the word swiped so far (it's typed right then), and
+    /// coming back up out of it starts the next one, all without lifting. The finger has to go a quarter of
+    /// the way into the space bar, so a swipe along the bottom letter row that dips a little stays one word.
+    private func sentenceStep(_ state: TouchState, at point: CGPoint) {
+        guard let s = keys.firstIndex(where: { $0.spec.kind == .space }) else { return }
+        let bar = keys[s].visual
+        if !state.onSpace {
+            guard bar.contains(point), point.y > bar.minY + bar.height * 0.25 else { return }
+            state.onSpace = true
+            let end = state.points.count - 1
+            let start = min(state.segmentStart, end)
+            // The word so far, up to the last point before the finger reached the bar.
+            var cut = end
+            while cut > start, bar.contains(state.points[cut]) { cut -= 1 }
+            swipeWord(state, Array(state.points[start...cut]), openEnd: true)
+        } else if point.y < bar.minY {
+            // Back up on the letters: the next word starts here.
+            state.onSpace = false
+            state.segmentStart = state.points.count - 1
+            state.segmentOpenStart = true
+        }
+    }
+
+    /// Types one word of a sentence swipe.
+    private func swipeWord(_ state: TouchState, _ path: [CGPoint], openEnd: Bool) {
+        state.sentenceWords += 1
+        Self.tally.swipes += 1
+        let number = state.sentenceWords
+        diag("sentence swipe word \(number), \(path.count) points", problem: false)
+        host?.swiped(path, decoder: SwipeDecoder(keys: letterCentres, unit: unit),
+                     openStart: state.segmentOpenStart, openEnd: openEnd) { [weak self] in
+            Self.tally.swipesNoWord += 1
+            self?.diag("sentence swipe word \(number) matched no word, nothing typed", problem: true)
+        }
+    }
+
+    private func enterCursorMode(_ state: TouchState) {
+        guard state.mode == .tap else { return }
+        state.hold?.cancel()
+        state.mode = .cursor
+        Self.tally.spaceSlides += 1
+        state.cursorAnchor = state.start.x
+        host?.cursorStep()
+        // Trackpad: the keys go blank while you slide, like Apple's keyboard.
+        UIView.animate(withDuration: 0.15) { self.keys.forEach { $0.view.alpha = 0.25 } }
+    }
+
+    // MARK: Popups
+
+    private func showPopup(for k: Int) {
+        guard keys[k].spec.kind.isCharacter else { popup.isHidden = true; return }
+        let text = keys[k].view.title
+        let key = keys[k].visual
+        let width = max(key.width + 12, 44)
+        let height = key.height * 1.15
+        var x = key.midX - width / 2
+        x = min(max(0, x), bounds.width - width)
+        popup.frame = CGRect(x: x, y: key.minY - height - 4, width: width, height: height)
+        popup.show(text)
+    }
+
+    private func showAlternates(_ state: TouchState) {
+        guard state.mode == .tap, let k = state.key else { return }
+        let isLanguage = keys[k].spec.kind == .language
+        let options = isLanguage ? config.languageChoices
+            : Layouts.alternates(for: keys[k].spec.kind, shifted: config.shift != .off, language: config.language)
+        guard !options.isEmpty else { return }
+        state.mode = .alternates
+        Self.tally.accents += 1
+        popup.isHidden = true
+        host?.cursorStep()
+        let key = keys[k].visual
+        var cell = max(key.width, 30)
+        // The language list fits across the keyboard however many languages are on.
+        if isLanguage { cell = max(24, min(max(key.width, 44), (bounds.width - 4) / CGFloat(options.count))) }
+        let width = cell * CGFloat(options.count)
+        var x = key.midX - cell / 2
+        if x + width > bounds.width - 2 { x = max(2, bounds.width - 2 - width) }
+        alternates.frame = CGRect(x: x, y: key.minY - key.height - 8, width: width, height: key.height + 4)
+        alternates.show(options, cellWidth: cell)
+        _ = alternates.select(atX: alternates.convert(state.start, from: self).x)
+        bringSubviewToFront(alternates)
+    }
+}
+
+/// One key: a rounded rectangle with a thin shadow and a label or symbol.
+final class KeyView: UIView {
+    private let label = UILabel()
+    private let icon = UIImageView()
+    private var special = false
+    private var action = false
+    private var shiftOn = false
+    private(set) var title = ""
+    /// Amber VFD: the dots, and what they show.
+    private let dots = VFDCanvasView()
+    private var isPressed = false
+    private var vfdFace = (label: "", color: VFDFrame.text, maxSize: 2)
+    /// Live heat map fill and calibration dot, drawn under the label.
+    private let heatLayer = CALayer()
+    private let aimLayer = CALayer()
+
+    override var frame: CGRect {
+        didSet { if Theme.vfd && frame != oldValue { renderVFD() } }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        dots.isHidden = true
+        addSubview(dots)
+        layer.cornerRadius = Theme.keyCorner
+        layer.cornerCurve = .continuous
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowRadius = 0
+        layer.shadowOpacity = 1
+        label.textAlignment = .center
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.6
+        icon.contentMode = .center
+        heatLayer.cornerCurve = .continuous
+        heatLayer.isHidden = true
+        layer.addSublayer(heatLayer)
+        aimLayer.bounds = CGRect(x: 0, y: 0, width: 7, height: 7)
+        aimLayer.cornerRadius = 3.5
+        aimLayer.borderWidth = 1
+        aimLayer.isHidden = true
+        layer.addSublayer(aimLayer)
+        addSubview(label)
+        addSubview(icon)
+    }
+
+    func setHeat(_ color: CGColor?) {
+        let hidden = color == nil
+        if heatLayer.isHidden != hidden { heatLayer.isHidden = hidden }
+        if let color, heatLayer.backgroundColor !== color { heatLayer.backgroundColor = color }
+    }
+
+    func setAim(_ point: CGPoint?, color: UIColor = .white) {
+        guard let point else { aimLayer.isHidden = true; return }
+        aimLayer.isHidden = false
+        aimLayer.position = point
+        aimLayer.backgroundColor = color.withAlphaComponent(0.85).cgColor
+        aimLayer.borderColor = color.withAlphaComponent(0.35).cgColor
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func configure(kind: KeyKind, config: KeyGridView.Config, numberRow: Bool) {
+        layer.cornerRadius = Theme.keyCorner
+        layer.shadowOpacity = Theme.keyBorders && !Theme.glass ? 1 : 0
+        special = kind.isSpecial
+        action = false
+        shiftOn = false
+        label.isHidden = false
+        label.numberOfLines = 1
+        icon.isHidden = true
+        let letterFont = Theme.font(size: numberRow ? 19 : 23)
+        let smallFont = Theme.font(size: 16)
+        let symbol = UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)
+        func show(symbolNamed name: String) {
+            label.isHidden = true
+            icon.isHidden = false
+            icon.image = UIImage(systemName: name, withConfiguration: symbol)
+        }
+        switch kind {
+        case .letter(let l):
+            title = config.shift == .off ? l : config.language.shifted(l)
+            label.text = title
+            label.font = letterFont
+        case .text(let t):
+            title = t
+            label.text = t
+            label.font = t.count > 1 ? smallFont : letterFont
+        case .shift:
+            shiftOn = config.shift != .off
+            show(symbolNamed: config.shift == .locked ? "capslock.fill" : (config.shift == .on ? "shift.fill" : "shift"))
+            accessibilityLabel = "Shift"
+        case .delete:
+            show(symbolNamed: "delete.left")
+        case .globe:
+            show(symbolNamed: "globe")
+        case .space:
+            title = config.spaceLabel ?? "space"
+            label.text = title
+            label.font = smallFont
+        case .language:
+            title = config.languageLabel
+            label.text = title
+            label.font = smallFont
+            accessibilityLabel = "Next language"
+        case .ret:
+            action = config.returnIsAction
+            if let text = config.returnLabel {
+                title = text
+                label.text = text
+                label.font = smallFont
+            } else {
+                show(symbolNamed: "return")
+            }
+        case .t9(let digit):
+            let letters = T9.letters[digit] ?? ""
+            title = digit == 1 ? "1 .,?!" : "\(digit) \(letters)"
+            let text = NSMutableAttributedString(string: "\(digit)", attributes: [.font: Theme.font(size: 20)])
+            text.append(NSAttributedString(string: "\n" + (digit == 1 ? ".,?!" : letters.uppercased()),
+                                           attributes: [.font: Theme.font(size: 11)]))
+            label.numberOfLines = 2
+            label.attributedText = text
+            accessibilityLabel = title
+        case .t9Next:
+            show(symbolNamed: "arrow.triangle.2.circlepath")
+            accessibilityLabel = "Next word"
+        case .layer(let layer):
+            switch layer {
+            case .letters: title = "ABC"
+            case .symbols: title = "123"
+            case .moreSymbols: title = "#+="
+            case .numberPad: title = "123"
+            }
+            label.text = title
+            label.font = smallFont
+        }
+        if Theme.vfd {
+            label.isHidden = true
+            icon.isHidden = true
+            dots.isHidden = false
+            dots.colors = Theme.vfdColors
+            layer.cornerRadius = 0
+            layer.shadowOpacity = 0
+            vfdFace = Self.face(kind: kind, title: title, config: config)
+        } else {
+            dots.isHidden = true
+            dots.frameData = nil
+        }
+        setPressed(false)
+    }
+
+    /// The label, colour and largest text size a key shows on the VFD panel.
+    private static func face(kind: KeyKind, title: String, config: KeyGridView.Config) -> (label: String, color: UInt8, maxSize: Int) {
+        switch kind {
+        case .letter: return (title.uppercased(), VFDFrame.text, 2)
+        case .text(let t): return (t.uppercased(), VFDFrame.text, t.count > 1 ? 1 : 2)
+        case .shift: return (config.shift == .locked ? "⇪" : "⇧", VFDFrame.highlight, 2)
+        case .delete: return ("⌫", VFDFrame.highlight, 2)
+        case .globe: return ("◎", VFDFrame.highlight, 2)
+        case .space: return (title.uppercased(), VFDFrame.dim, 1)
+        case .language: return (title.uppercased(), VFDFrame.highlight, 1)
+        case .ret:
+            if let text = config.returnLabel { return (text.uppercased(), VFDFrame.highlight, 1) }
+            return ("⏎", VFDFrame.highlight, 2)
+        case .layer: return (title.uppercased(), VFDFrame.highlight, 1)
+        case .t9: return (title.uppercased(), VFDFrame.text, 1)
+        case .t9Next: return ("⟳", VFDFrame.highlight, 2)
+        }
+    }
+
+    /// Lights the dots this key covers. Cells are counted from the grid's top-left, so every key
+    /// lines up with the unlit dots behind it.
+    private func renderVFD() {
+        guard Theme.vfd, !dots.isHidden else { return }
+        let cells = VFDCanvasView.cells(in: frame, scale: VFD.scale(traitCollection))
+        // The return key with an action and shift while on are lit; pressing flips a key.
+        let inverted = (action || shiftOn) != isPressed
+        dots.origin = cells.origin
+        dots.frameData = VFDFrame.key(cols: cells.cols, rows: cells.rows, label: vfdFace.label,
+                                      maxSize: vfdFace.maxSize, color: vfdFace.color, inverted: inverted)
+    }
+
+    func setPressed(_ pressed: Bool) {
+        isPressed = pressed
+        if Theme.vfd {
+            backgroundColor = .clear
+            renderVFD()
+            return
+        }
+        let base: UIColor
+        if action { base = Theme.action }
+        else if shiftOn { base = Theme.key }
+        else { base = special ? Theme.special : Theme.key }
+        let pressedColor: UIColor = action ? Theme.action.withAlphaComponent(0.7) : (special || shiftOn ? Theme.key : Theme.special)
+        if Theme.glass {
+            // The glass behind the key is the key; pressing lightens it.
+            backgroundColor = pressed ? Theme.label.withAlphaComponent(0.18) : .clear
+        } else if Theme.keyBorders || action || shiftOn {
+            backgroundColor = pressed ? pressedColor : base
+        } else {
+            // Borderless: no key shapes, only a soft highlight under the finger.
+            backgroundColor = pressed ? Theme.special : .clear
+        }
+        let text: UIColor = action ? Theme.actionLabel : Theme.label
+        label.textColor = text
+        icon.tintColor = text
+        if Theme.glow {
+            // A soft glow in the letter colour while the key is held.
+            layer.shadowColor = (pressed ? Theme.label : Theme.keyShadow).resolvedColor(with: traitCollection).cgColor
+            layer.shadowRadius = pressed ? 9 : 0
+            layer.shadowOffset = pressed ? .zero : CGSize(width: 0, height: 1)
+            layer.shadowOpacity = pressed ? 0.9 : (Theme.keyBorders && !Theme.glass ? 1 : 0)
+        }
+    }
+
+    func refreshShadow() {
+        guard !(Theme.glow && layer.shadowRadius > 0), !Theme.vfd else { return }
+        layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: Theme.keyCorner).cgPath
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        label.frame = bounds.insetBy(dx: 2, dy: 0)
+        icon.frame = bounds
+        heatLayer.frame = bounds
+        heatLayer.cornerRadius = Theme.keyCorner
+        dots.frame = bounds
+        renderVFD()
+        refreshShadow()
+    }
+}
+
+/// The enlarged letter shown above a key while it's held.
+final class KeyPopupView: UIView {
+    private let label = UILabel()
+    private let dots = VFDCanvasView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        dots.drawUnlit = true
+        dots.isHidden = true
+        addSubview(dots)
+        backgroundColor = Theme.key
+        layer.cornerRadius = 9
+        layer.cornerCurve = .continuous
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowRadius = 2
+        layer.shadowOpacity = 0.35
+        label.textAlignment = .center
+        label.font = .systemFont(ofSize: 32)
+        label.textColor = Theme.label
+        label.adjustsFontSizeToFitWidth = true
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func show(_ text: String) {
+        label.text = text
+        if Theme.vfd {
+            // A lit outline around the letter, three times the size, on the same dot grid.
+            let cells = VFDCanvasView.cells(in: frame, scale: VFD.scale(traitCollection))
+            let face = text.uppercased()
+            let (fitted, size) = VFDFrame.fit(face, w: cells.cols, h: cells.rows, maxSize: 3, margin: 3)
+            var dotsFrame = VFDFrame(cols: cells.cols, rows: cells.rows)
+            dotsFrame.box(0, 0, cells.cols, cells.rows, VFDFrame.highlight)
+            dotsFrame.centered(fitted, 0, 0, cells.cols, cells.rows, size: size, VFDFrame.text)
+            dots.colors = Theme.vfdColors
+            dots.origin = cells.origin
+            dots.frameData = dotsFrame
+            dots.frame = bounds
+            dots.setNeedsDisplay()
+        }
+        isHidden = false
+        superview?.bringSubviewToFront(self)
+    }
+
+    func refreshShadow() { layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor }
+
+    func applyTheme() {
+        backgroundColor = Theme.vfd ? .black : Theme.key
+        label.textColor = Theme.label
+        label.font = Theme.font(size: 32)
+        label.isHidden = Theme.vfd
+        dots.isHidden = !Theme.vfd
+        layer.cornerRadius = Theme.vfd ? 0 : 9
+        layer.shadowOpacity = Theme.vfd ? 0 : 0.35
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        label.frame = bounds.insetBy(dx: 4, dy: 2)
+        dots.frame = bounds
+    }
+}
+
+/// The row of accented letters or extra symbols shown on a long press. Slide to pick, lift to type.
+final class AlternatesView: UIView {
+    private var labels: [UILabel] = []
+    private var options: [String] = []
+    private var cell: CGFloat = 30
+    private(set) var selectedIndex: Int?
+
+    var selected: String? { selectedIndex.map { options[$0] } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = Theme.key
+        layer.cornerRadius = 9
+        layer.cornerCurve = .continuous
+        layer.shadowOffset = CGSize(width: 0, height: 1)
+        layer.shadowRadius = 3
+        layer.shadowOpacity = 0.4
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func show(_ options: [String], cellWidth: CGFloat) {
+        self.options = options
+        cell = cellWidth
+        labels.forEach { $0.removeFromSuperview() }
+        labels = options.enumerated().map { index, text in
+            let label = UILabel()
+            label.text = text
+            label.textAlignment = .center
+            label.font = Theme.font(size: 24)
+            label.textColor = Theme.label
+            label.layer.cornerRadius = Theme.vfd ? 0 : 7
+            label.layer.cornerCurve = .continuous
+            label.clipsToBounds = true
+            label.frame = CGRect(x: CGFloat(index) * cellWidth + 2, y: 3, width: cellWidth - 4, height: bounds.height - 6)
+            addSubview(label)
+            return label
+        }
+        selectedIndex = nil
+        isHidden = false
+    }
+
+    /// Highlights the choice under `x`; returns true when the choice changed.
+    func select(atX x: CGFloat) -> Bool {
+        guard !options.isEmpty else { return false }
+        let index = min(max(0, Int(x / cell)), options.count - 1)
+        guard index != selectedIndex else { return false }
+        selectedIndex = index
+        for (i, label) in labels.enumerated() {
+            label.backgroundColor = i == index ? Theme.action : .clear
+            label.textColor = i == index ? Theme.actionLabel : Theme.label
+        }
+        return true
+    }
+
+    func applyTheme() {
+        backgroundColor = Theme.vfd ? .black : Theme.key
+        layer.cornerRadius = Theme.vfd ? 0 : 9
+        layer.borderWidth = Theme.vfd ? 1 : 0
+        layer.borderColor = Theme.vfd ? Theme.action.cgColor : nil
+        layer.shadowOpacity = Theme.vfd ? 0 : 0.4
+    }
+
+    func refreshShadow() { layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor }
+}
+
+/// Holds the key grid weakly for the heat display link, which would otherwise keep it alive.
+private final class HeatTicker: NSObject {
+    weak var grid: KeyGridView?
+    init(_ grid: KeyGridView) { self.grid = grid }
+    @MainActor @objc func tick(_ link: CADisplayLink) {
+        guard let grid else { link.invalidate(); return }
+        grid.heatTick(link.timestamp)
+    }
+}

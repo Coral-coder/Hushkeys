@@ -1,0 +1,665 @@
+import UIKit
+
+/// Spelling checks, autocorrect picks and word suggestions.
+/// Uses the bundled word list for how common words are, Apple's spell checker (UITextChecker) for guesses,
+/// your own learned words, and the system lexicon (your text replacements and contact names).
+@MainActor
+final class Corrector {
+    var lexicon: Lexicon?
+    let learned = LearnedStore()
+    /// Words in what you're writing right now, so suggestions lean towards your subject.
+    let topic = TopicCache()
+    private let checker = UITextChecker()
+    /// The spell checker's language (see `use(_:)`).
+    private var language: String
+    /// English typing: the bundled word list, pairs and spatial fixes. Other languages lean on Apple's checker.
+    private(set) var isEnglish = true
+    /// False for a language the phone has no spell checker for: no autocorrect then.
+    private(set) var correctsSpelling = true
+    /// Text replacements from Settings > General > Keyboard > Text Replacement: shortcut -> phrase.
+    private var replacements: [String: String] = [:]
+    /// Contact names and other words iOS knows for you.
+    private var systemWords = Set<String>()
+
+    init() {
+        language = Self.englishChecker()
+    }
+
+    /// The checker English typing has always used: your phone's first language if it has one, else English.
+    private static func englishChecker() -> String {
+        let preferred = Locale.preferredLanguages.first?.replacingOccurrences(of: "-", with: "_") ?? "en_US"
+        let available = UITextChecker.availableLanguages
+        if available.contains(preferred) { return preferred }
+        return available.first { $0.hasPrefix("en") } ?? "en_US"
+    }
+
+    /// The phone's spell checker for `code` ("de_DE"), or one for the same language ("de"), or nil.
+    static func checkerLanguage(for code: String) -> String? {
+        let available = UITextChecker.availableLanguages
+        if available.contains(code) { return code }
+        let base = code.split(separator: "_").first.map(String.init) ?? code
+        return available.first { $0 == base }
+            ?? available.first { $0.hasPrefix(base + "_") || $0.hasPrefix(base + "-") }
+    }
+
+    /// Spelling follows the typing language. English is exactly as before; another language uses Apple's
+    /// checker for it when the phone has one (German: de_DE), and no autocorrect when it doesn't.
+    func use(_ typing: KeyboardLanguage) {
+        rankCache = nil
+        if typing.isEnglish {
+            isEnglish = true
+            correctsSpelling = true
+            language = Self.englishChecker()
+            return
+        }
+        isEnglish = false
+        if let code = typing.spellCheck, let match = Self.checkerLanguage(for: code) {
+            language = match
+            correctsSpelling = true
+        } else {
+            correctsSpelling = false
+        }
+    }
+
+    private func checkerAccepts(_ word: String) -> Bool {
+        let range = NSRange(location: 0, length: (word as NSString).length)
+        let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language)
+        return miss.location == NSNotFound
+    }
+
+    private func checkerGuesses(_ word: String) -> [String] {
+        let range = NSRange(location: 0, length: (word as NSString).length)
+        return (checker.guesses(forWordRange: range, in: word, language: language) ?? []).filter { !$0.contains(" ") }
+    }
+
+    /// Letters to change, add or remove to get from one word to the other (capitals ignored).
+    static func distance(_ a: String, _ b: String) -> Int {
+        let x = Array(a.lowercased()), y = Array(b.lowercased())
+        if x.isEmpty { return y.count }
+        if y.isEmpty { return x.count }
+        var previous = Array(0...y.count)
+        for i in 1...x.count {
+            var row = [i] + [Int](repeating: 0, count: y.count)
+            for j in 1...y.count {
+                row[j] = min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1))
+            }
+            previous = row
+        }
+        return previous[y.count]
+    }
+
+    /// Another language's fix keeps the capitals you typed: nouns aren't capitalised for you.
+    private func keepCase(_ word: String, like typed: String) -> String {
+        guard let first = typed.first, first.isLowercase, let head = word.first, head.isUppercase,
+              typed.count < 2 || typed != typed.uppercased() else { return matchCase(word, like: typed) }
+        return head.lowercased() + word.dropFirst()
+    }
+
+    func useSystemLexicon(_ lexicon: UILexicon) {
+        var replacements: [String: String] = [:]
+        var words = Set<String>()
+        for entry in lexicon.entries {
+            if entry.userInput.caseInsensitiveCompare(entry.documentText) == .orderedSame {
+                words.insert(entry.documentText.lowercased())
+            } else {
+                replacements[entry.userInput.lowercased()] = entry.documentText
+            }
+        }
+        self.replacements = replacements
+        self.systemWords = words
+    }
+
+    func replacement(for word: String) -> String? { replacements[word.lowercased()] }
+
+    /// The quick check: in the word list, your words, or your contacts and text replacements. No spell checker,
+    /// so it's cheap enough to call many times on a key press.
+    func isListed(_ lower: String) -> Bool {
+        lexicon?.contains(lower) == true || learned.knows(lower) || systemWords.contains(lower)
+    }
+
+    /// True when the word needs no fixing.
+    func isKnown(_ word: String) -> Bool {
+        if word.rangeOfCharacter(from: .decimalDigits) != nil { return true }
+        let lower = word.lowercased()
+        if !isEnglish {
+            if learned.knows(lower) || systemWords.contains(lower) { return true }
+            guard correctsSpelling else { return true }
+            if checkerAccepts(word) { return true }
+            // A German noun typed without its capital (and the like) is a word: left alone, never capitalised.
+            if let first = word.first, first.isLowercase { return checkerAccepts(first.uppercased() + word.dropFirst()) }
+            return false
+        }
+        if lexicon?.contains(lower) == true || learned.knows(lower) || systemWords.contains(lower) { return true }
+        // Proper names and acronyms the list doesn't have: trust capitalised words the checker accepts.
+        let range = NSRange(location: 0, length: (word as NSString).length)
+        let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language)
+        return miss.location == NSNotFound
+    }
+
+    // MARK: How likely a word is here
+
+    /// How likely `lower` is as the next word, on the same scale as word frequency (Zipf: 7 is "the"-common,
+    /// 3 is rare), mixing how common the word is, which words usually follow the one before (bundled pairs),
+    /// what you yourself usually type after it, and the words already in what you're writing.
+    func score(_ lower: String, _ context: TypingContext) -> Float {
+        var common: Float = 0
+        let index = lexicon?.index(of: lower)
+        if let index, let lexicon { common = pow(10, lexicon.zipf[index] - 9) }
+        let share = learned.share(of: lower)
+        if share > 0 {
+            // Your own words count even when the list doesn't have them.
+            common = max(common, Float(3.2e-6)) + 0.004 * share
+        }
+        var p = common
+        let previous = context.previous ?? LearnedStore.start
+        if let before = context.previous, let lexicon, let bigrams = lexicon.bigrams,
+           let first = lexicon.index(of: before), bigrams.knows(first) {
+            let pair = index.flatMap { bigrams.logProbability(of: $0, after: first) }.map { pow(10, $0) } ?? 0
+            p = 0.75 * pair + 0.25 * common
+        }
+        let mine = learned.pair(previous, lower)
+        if mine.total > 0 {
+            let weight = Float(mine.total) / Float(mine.total + 4) * 0.6
+            p = (1 - weight) * p + weight * Float(mine.count) / Float(mine.total)
+        }
+        if let before = context.previous, let before2 = context.previous2 {
+            let three = learned.triple(before2, before, lower)
+            if three.total > 0 {
+                let weight = Float(three.total) / Float(three.total + 3) * 0.6
+                p = (1 - weight) * p + weight * Float(three.count) / Float(three.total)
+            }
+        }
+        let topical = topic.share(of: lower)
+        if topical > 0 { p = 0.9 * p + 0.1 * topical }
+        return 9 + log10(max(p, 1e-12))
+    }
+
+    /// The display form of a lowercase word: "i'm" -> "I'm", "nasa" -> "NASA", or how you've typed it.
+    private func display(_ lower: String) -> String {
+        if let lexicon, let index = lexicon.index(of: lower) { return lexicon.words[index] }
+        return learned.form(of: lower) ?? lower
+    }
+
+    // MARK: Fixes
+
+    /// How likely a fix has to read (Zipf scale, after its slip penalty) before autocorrect makes it on its own.
+    static let autocorrectFloor: Float = 3.0
+    /// How far the best fix has to be ahead of the next one before autocorrect makes it on its own.
+    static let autocorrectMargin: Float = 0.35
+
+    /// The fix autocorrect would make on the next space or punctuation, or nil to leave the word alone.
+    func autocorrection(for word: String, _ context: TypingContext = TypingContext()) -> String? {
+        lastFixFromTouches = false
+        guard word.count >= 1 else { return nil }
+        if let phrase = replacement(for: word) { return phrase }
+        if !isEnglish {
+            guard correctsSpelling, word.count >= 2, !isKnown(word) else { return nil }
+            let reach = word.count <= 4 ? 1 : 2
+            guard let guess = checkerGuesses(word).first(where: { Self.distance($0, word) <= reach }) else { return nil }
+            let fixed = keepCase(guess, like: word)
+            return fixed == word ? nil : fixed
+        }
+        if word == "i" { return "I" }
+        guard word.count >= 2 else { return nil }
+        if word.lowercased() == "i'm" || word.lowercased() == "im" { return matchCase("I'm", like: word) }
+        // A capitalised word in the middle of a sentence is most likely a name: leave it as typed.
+        if context.previous != nil, let first = word.first, first.isUppercase { return nil }
+        if let fix = rareShortSlip(word, context) { return matchCase(fix, like: word) }
+        if isKnown(word) {
+            guard let fix = touchFix(word, context) else { return nil }
+            lastFixFromTouches = true
+            return matchCase(fix, like: word)
+        }
+        let options = ranked(for: word, context)
+        // A long word with a letter or two missing is rarely anything but the word you meant, so it needs
+        // less to go on than a short one ("delibrately", "keybord", "diagnostc" were left alone before).
+        let floor: Float = word.count >= 7 ? 2.0 : (word.count >= 5 ? 2.5 : Self.autocorrectFloor)
+        guard let best = options.first, best.score >= floor else { return nil }
+        // A close call between two words is the context guessing, not a clear fix: leave the word for you
+        // to pick from the suggestions instead of swapping it on the space.
+        if options.count > 1, best.score - options[1].score < Self.autocorrectMargin { return nil }
+        return matchCase(best.word, like: word)
+    }
+
+    /// Up to `limit` fixes for a misspelled word, best first.
+    func corrections(for word: String, limit: Int, _ context: TypingContext = TypingContext()) -> [String] {
+        if !isEnglish {
+            guard correctsSpelling else { return [] }
+            return checkerGuesses(word).filter { $0.lowercased() != word.lowercased() }
+                .prefix(limit).map { keepCase($0, like: word) }
+        }
+        return ranked(for: word, context).prefix(limit).map { matchCase($0.word, like: word) }
+    }
+
+    /// Completions of a word you're partway through, the likeliest here first.
+    func completions(for prefix: String, limit: Int, _ context: TypingContext = TypingContext()) -> [String] {
+        if !isEnglish {
+            guard !prefix.isEmpty else { return [] }
+            let lower = prefix.lowercased()
+            var found: [String] = []
+            if correctsSpelling {
+                let range = NSRange(location: 0, length: (prefix as NSString).length)
+                found += checker.completions(forPartialWordRange: range, in: prefix, language: language) ?? []
+            }
+            found += learned.words(startingWith: lower).map { learned.form(of: $0) ?? $0 }
+            var seen = Set<String>()
+            return found.filter { $0.lowercased() != lower && !$0.contains(" ") && seen.insert($0.lowercased()).inserted }
+                .prefix(limit).map { keepCase($0, like: prefix) }
+        }
+        guard let lexicon, !prefix.isEmpty else { return [] }
+        let lower = prefix.lowercased()
+        var candidates = Set(lexicon.completionIndices(of: lower, limit: 40).map { lexicon.words[$0].lowercased() })
+        candidates.formUnion(learned.words(startingWith: lower))
+        candidates.formUnion(topic.words(startingWith: lower))
+        if let before = context.previous {
+            if let bigrams = lexicon.bigrams, let first = lexicon.index(of: before) {
+                for follower in bigrams.followers(of: first) {
+                    let word = lexicon.words[follower.word].lowercased()
+                    if word.hasPrefix(lower) { candidates.insert(word) }
+                }
+            }
+            for word in learned.followers(of: before, before: context.previous2) where word.hasPrefix(lower) {
+                candidates.insert(word)
+            }
+        }
+        candidates.remove(lower)
+        return candidates
+            .map { ($0, score($0, context)) }
+            .sorted { $0.1 > $1.1 }
+            .prefix(limit)
+            .map { matchCase(display($0.0), like: prefix) }
+    }
+
+    /// Likely next words after a space, best first. `smart` are guesses from Apple's on-device model,
+    /// best first; they get a lift but still have to make sense here.
+    func predictions(_ context: TypingContext, limit: Int, smart: [String] = []) -> [String] {
+        if !isEnglish {
+            // Only what you yourself usually type next: the bundled pairs are English.
+            let words = learned.followers(of: context.previous ?? LearnedStore.start, before: context.previous2)
+            return words.map { ($0, score($0, context)) }
+                .sorted { $0.1 > $1.1 }
+                .prefix(limit)
+                .map { learned.form(of: $0.0) ?? $0.0 }
+        }
+        guard let lexicon else { return [] }
+        var candidates: [String: Float] = [:]
+        if let before = context.previous, let bigrams = lexicon.bigrams, let first = lexicon.index(of: before) {
+            for follower in bigrams.followers(of: first) {
+                candidates[lexicon.words[follower.word].lowercased()] = 0
+            }
+        }
+        for word in learned.followers(of: context.previous ?? LearnedStore.start, before: context.previous2) {
+            candidates[word] = 0
+        }
+        let lift: [Float] = [1.2, 0.8, 0.5]
+        for (rank, word) in smart.enumerated() {
+            let lower = word.lowercased()
+            guard lexicon.contains(lower) || learned.knows(lower) else { continue }
+            candidates[lower] = lift[min(rank, 2)]
+        }
+        if candidates.isEmpty && context.previous == nil {
+            for word in ["i", "the", "it"] { candidates[word] = 0 }
+        }
+        return candidates
+            .map { ($0.key, score($0.key, context) + $0.value) }
+            .sorted { $0.1 > $1.1 }
+            .prefix(limit)
+            .map { display($0.0) }
+    }
+
+    private struct Candidate { let word: String; let score: Float }
+
+    /// The word list has short rare entries ("tb", "th", "ms", "wen") that are nearly always a slip. Such a word,
+    /// right where the bundled word pairs expect a common longer word ("in tb vicinity", "of th words"), is
+    /// fixed like a misspelling. Never a word you've typed yourself before or one of your contacts, never a
+    /// capitalised word, and only when the fix is far likelier there.
+    private func rareShortSlip(_ word: String, _ context: TypingContext) -> String? {
+        let lower = word.lowercased()
+        guard (2...3).contains(lower.count), let previous = context.previous?.lowercased(), let lexicon,
+              let index = lexicon.index(of: lower), lexicon.zipf[index] < 4.5,
+              !learned.knows(lower), !systemWords.contains(lower), !pairListed(previous, lower) else { return nil }
+        if let first = word.first, first.isUppercase { return nil }
+        let typed = score(lower, context)
+        guard let best = ranked(for: word, context).first(where: {
+            $0.word.filter { $0 != "'" }.count > lower.count && pairListed(previous, $0.word.lowercased())
+        }), best.score - typed >= 2.0 else { return nil }
+        return best.word
+    }
+
+    /// When the last `autocorrection` came from `touchFix` (a real word read again from the touches).
+    private(set) var lastFixFromTouches = false
+
+    /// A real word whose taps say you meant a far likelier one: each changed letter's tap landed off its key's
+    /// middle and within about three quarters of a key of the other letter's middle (where you really hit that
+    /// key, from calibration), and the other word is at least a hundred times likelier here ("if" tapped on
+    /// i's right edge before "the" reads "of"). One or two letters, same length only. Never a word you've
+    /// typed after the same word before, one of your contacts, or a capitalised word mid-sentence.
+    private func touchFix(_ word: String, _ context: TypingContext) -> String? {
+        guard context.readTouches, isEnglish, let lexicon, let taps = context.taps, taps.count == word.count,
+              (2...12).contains(word.count) else { return nil }
+        let lower = word.lowercased()
+        guard lexicon.contains(lower), !systemWords.contains(lower) else { return nil }
+        if learned.pair(context.previous?.lowercased() ?? LearnedStore.start, lower).count > 0 { return nil }
+        let letters = Array(lower)
+        let typed = letters.compactMap(Self.slot)
+        guard typed.count == letters.count else { return nil }
+        // Per letter: how far the tap was from the key it typed, and the letters it was close enough to be.
+        var reach: [[Float]] = []
+        var anyOff = false
+        for i in letters.indices {
+            let hit = taps[i][letters[i]] ?? 0
+            var row = [Float](repeating: .infinity, count: 26)
+            if hit >= 0.3 {
+                anyOff = true
+                for (c, d) in taps[i] where c != letters[i] && d <= 0.75 {
+                    if let k = Self.slot(c) { row[k] = 0.3 + 1.1 * max(0, d * d - hit * hit) }
+                }
+            }
+            row[typed[i]] = 0
+            reach.append(row)
+        }
+        guard anyOff else { return nil }
+        let own = score(lower, context)
+        var found: [(word: String, score: Float)] = []
+        for candidate in lexiconWords(ofLength: letters.count) {
+            var cost: Float = 0
+            var changed = 0
+            for i in candidate.indices {
+                let w = Int(candidate[i]) - 97
+                cost += reach[i][w]
+                if w != typed[i] { changed += 1 }
+                if cost == .infinity || changed > 2 { break }
+            }
+            guard cost < .infinity, (1...2).contains(changed) else { continue }
+            var key = String(decoding: candidate, as: UTF8.self)
+            if !lexicon.contains(key) { guard let fixed = lexicon.withApostrophe(key)?.lowercased() else { continue }; key = fixed }
+            let value = score(key, context) - cost
+            if value >= own + 2.0, value >= Self.autocorrectFloor { found.append((key, value)) }
+        }
+        found.sort { $0.score > $1.score }
+        guard let best = found.first else { return nil }
+        if found.count > 1, best.score - found[1].score < Self.autocorrectMargin { return nil }
+        return display(best.word)
+    }
+
+    /// True when the bundled word pairs list `next` after `previous`.
+    private func pairListed(_ previous: String, _ next: String) -> Bool {
+        guard let lexicon, let bigrams = lexicon.bigrams, let first = lexicon.index(of: previous),
+              let second = lexicon.index(of: next) else { return false }
+        return bigrams.logProbability(of: second, after: first) != nil
+    }
+
+    private var rankCache: (key: String, value: [Candidate])?
+
+    private func ranked(for word: String, _ context: TypingContext) -> [Candidate] {
+        let key = [word, context.previous ?? "", context.previous2 ?? "", context.taps == nil ? "" : "t"].joined(separator: "|")
+        if let rankCache, rankCache.key == key { return rankCache.value }
+        let value = rank(word, context)
+        rankCache = (key, value)
+        return value
+    }
+
+    private func rank(_ word: String, _ context: TypingContext) -> [Candidate] {
+        guard let lexicon else { return [] }
+        let lower = word.lowercased()
+        // Where each letter was tapped: how far the finger was from nearby keys, in key widths.
+        let taps = context.taps?.count == lower.count ? context.taps : nil
+        var best: [String: Float] = [:]
+        func offer(_ candidate: String, penalty: Float) {
+            var key = candidate.lowercased()
+            guard key != lower else { return }
+            if !(lexicon.contains(key) || learned.knows(key)) {
+                // "isnt" from "isn" plus a missing t: the word is "isn't". Before build 44 a fix that needed its
+                // apostrophe put back was never offered.
+                guard let fixed = lexicon.withApostrophe(key)?.lowercased(), fixed != lower else { return }
+                key = fixed
+            }
+            let shown = display(key)
+            best[shown] = max(best[shown] ?? -.infinity, score(key, context) - penalty)
+        }
+
+        if let fixed = lexicon.withApostrophe(lower) { offer(fixed, penalty: 0.1) }
+
+        let letters = Array(lower)
+        let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
+        for i in 0..<letters.count {
+            // Wrong key: the closer your finger was to the other key, the likelier the slip.
+            for c in alphabet where c != letters[i] {
+                var copy = letters
+                copy[i] = c
+                let penalty: Float
+                if let taps {
+                    penalty = taps[i][c].map { min(2.6, 0.3 + 1.1 * $0 * $0) } ?? 2.6
+                } else {
+                    penalty = Self.neighbours(letters[i]).contains(c) ? 0.9 : 2.2
+                }
+                offer(String(copy), penalty: penalty)
+            }
+            // Extra letter.
+            var dropped = letters
+            dropped.remove(at: i)
+            if !dropped.isEmpty { offer(String(dropped), penalty: 1.3) }
+            // Swapped letters.
+            if i + 1 < letters.count, letters[i] != letters[i + 1] {
+                var swapped = letters
+                swapped.swapAt(i, i + 1)
+                offer(String(swapped), penalty: 1.0)
+            }
+        }
+        // Several slipped keys in one word, like "shiwubg" for "showing": every word of the same length,
+        // costed by how far each tap was from that word's key compared with the key that was hit.
+        if let taps { offerSpatial(letters, taps: taps, offer: offer) }
+        // One or two missing letters, alone or with a slipped key: "worin" for "working", "tb" for "the".
+        offerGapped(letters, taps: taps, offer: offer)
+        // Missing letter.
+        for i in 0...letters.count {
+            for c in alphabet {
+                var copy = letters
+                copy.insert(c, at: i)
+                // A key that never registered is the commonest slip in fast typing, more than an extra letter.
+                offer(String(copy), penalty: 1.1)
+            }
+        }
+        let range = NSRange(location: 0, length: (lower as NSString).length)
+        for guess in (checker.guesses(forWordRange: range, in: lower, language: language) ?? []).prefix(6)
+        where !guess.contains(" ") {
+            offer(guess, penalty: 1.5)
+        }
+        return best.map { Candidate(word: $0.key, score: $0.value) }.sorted { $0.score > $1.score }
+    }
+
+    /// Lexicon words by length as lowercase ASCII bytes (a to z only, apostrophes taken out: "isn't" is
+    /// "isnt"), for the several-slips and missing-letter passes. One byte a letter instead of a Character
+    /// (16 bytes), and compared as bytes, so the passes over the list are cheap.
+    private var wordsByLength: [Int: [[UInt8]]]?
+
+    private func lexiconWords(ofLength n: Int) -> [[UInt8]] {
+        if wordsByLength == nil, let lexicon {
+            var grouped: [Int: [[UInt8]]] = [:]
+            for word in lexicon.words {
+                let bare = word.lowercased().utf8.filter { $0 != 39 }
+                guard bare.count >= 2, bare.count <= 16, bare.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { continue }
+                grouped[bare.count, default: []].append(bare)
+            }
+            wordsByLength = grouped
+        }
+        return wordsByLength?[n] ?? []
+    }
+
+    /// a to z as 0 to 25.
+    private static func slot(_ c: Character) -> Int? {
+        guard let a = c.asciiValue, a >= 97, a <= 122 else { return nil }
+        return Int(a) - 97
+    }
+
+    private func offerSpatial(_ letters: [Character], taps: [[Character: Float]],
+                              offer: (String, Float) -> Void) {
+        guard letters.count >= 3 else { return }
+        let typed = letters.compactMap(Self.slot)
+        guard typed.count == letters.count else { return }
+        // Cost of each tap reading as each letter: 0 for the key that was hit, more the further away.
+        let cost: [[Float]] = letters.indices.map { i in
+            let hit = taps[i][letters[i]] ?? 0
+            var row = [Float](repeating: .infinity, count: 26)
+            for (c, d) in taps[i] { if let k = Self.slot(c) { row[k] = max(0, 1.1 * (d * d - hit * hit)) } }
+            row[typed[i]] = 0
+            return row
+        }
+        let limit: Float = 4.0
+        for word in lexiconWords(ofLength: letters.count) {
+            var total: Float = 0
+            var changed = 0
+            for i in word.indices {
+                let w = Int(word[i]) - 97
+                total += cost[i][w]
+                if w != typed[i] { changed += 1 }
+                if total > limit { break }
+            }
+            // One slip is already covered above; this pass is for two or more.
+            guard total <= limit, changed >= 2 else { continue }
+            offer(String(decoding: word, as: UTF8.self), total + 0.2 * Float(changed))
+        }
+    }
+
+    /// Words one or two letters longer than what was typed: letters your finger never registered, with up to
+    /// one more slipped key. Costed letter by letter (a missing letter 1.1, a slipped key by how near the
+    /// finger was, an extra letter 1.3) and only kept under 3, so a fix needs a clear match.
+    private func offerGapped(_ letters: [Character], taps: [[Character: Float]]?,
+                             offer: (String, Float) -> Void) {
+        let n = letters.count
+        guard n >= 2, n <= 14 else { return }
+        let typed = letters.compactMap(Self.slot)
+        guard typed.count == n else { return }
+        let missing: Float = 1.1, extra: Float = 1.3, limit: Float = 3.0, never: Float = 9
+        // What each typed letter costs read as each other letter.
+        var sub = [Float](repeating: never, count: n * 26)
+        for i in 0..<n {
+            sub[i * 26 + typed[i]] = 0
+            if let taps {
+                for (c, d) in taps[i] where c != letters[i] {
+                    if let k = Self.slot(c) { sub[i * 26 + k] = min(2.6, 0.3 + 1.1 * d * d) }
+                }
+            } else {
+                for c in Self.neighbours(letters[i]) { if let k = Self.slot(c) { sub[i * 26 + k] = 0.9 } }
+            }
+        }
+        var previous = [Float](repeating: 0, count: n + 1)
+        var current = previous
+        for m in (n + 1)...(n + 2) {
+            for word in lexiconWords(ofLength: m) {
+                // The first letter is nearly always there: start from words beginning near the first tap.
+                guard sub[Int(word[0]) - 97] <= 1.5 else { continue }
+                for i in 0...n { previous[i] = Float(i) * extra }
+                var within = true
+                for j in 0..<m {
+                    let w = Int(word[j]) - 97
+                    current[0] = previous[0] + missing
+                    var lowest = current[0]
+                    for i in 1...n {
+                        let v = min(previous[i - 1] + sub[(i - 1) * 26 + w], previous[i] + missing, current[i - 1] + extra)
+                        current[i] = v
+                        if v < lowest { lowest = v }
+                    }
+                    if lowest > limit { within = false; break }
+                    swap(&previous, &current)
+                }
+                guard within, previous[n] <= limit else { continue }
+                offer(String(decoding: word, as: UTF8.self), previous[n])
+            }
+        }
+    }
+
+    /// Gives `word` the capitals of what you typed: "Teh" -> "The", "TEH" -> "THE". Words with their own
+    /// capitals (I'm, Florida, NASA) keep them.
+    func matchCase(_ word: String, like typed: String) -> String {
+        guard let first = typed.first else { return word }
+        if typed.count > 1, typed == typed.uppercased(), typed != typed.lowercased() { return word.uppercased() }
+        if first.isUppercase, let head = word.first { return head.uppercased() + word.dropFirst() }
+        return word
+    }
+
+    private static let rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"].map(Array.init)
+
+    /// Keys touching `c` on a QWERTY layout.
+    static func neighbours(_ c: Character) -> Set<Character> {
+        guard let r = rows.firstIndex(where: { $0.contains(c) }), let i = rows[r].firstIndex(of: c) else { return [] }
+        var result = Set<Character>()
+        for dr in -1...1 {
+            let row = r + dr
+            guard rows.indices.contains(row) else { continue }
+            // The rows are offset by about half a key, so the neighbours above/below shift a little.
+            let offset = dr == 0 ? 0 : (dr < 0 ? (r == 1 ? 0 : 1) : (r == 0 ? -1 : 0))
+            for di in -1...1 {
+                let j = i + di + offset
+                if rows[row].indices.contains(j), rows[row][j] != c { result.insert(rows[row][j]) }
+            }
+        }
+        return result
+    }
+}
+
+/// What's around the word being typed.
+struct TypingContext {
+    /// The word before, in the same sentence (nil at the start of a sentence).
+    var previous: String?
+    /// The word before that.
+    var previous2: String?
+    /// For each letter of the word being typed: nearby letter keys and how far the tap was from each
+    /// key's centre, in key widths.
+    var taps: [[Character: Float]]?
+    /// Also read real words again from where the fingers landed (`Corrector.touchFix`).
+    var readTouches = false
+}
+
+/// The words in the text you're writing (and the last few hundred you typed this session), kept in memory
+/// only, so completions and predictions lean towards your subject.
+@MainActor
+final class TopicCache {
+    private var document: [String: Int] = [:]
+    private var recent: [String] = []
+    private var recentCounts: [String: Int] = [:]
+    private var lastText = ""
+
+    /// Very common words ("the", "and") say nothing about the subject.
+    private func meaningful(_ lower: String, lexicon: Lexicon?) -> Bool {
+        guard lower.count >= 3 else { return false }
+        if let zipf = lexicon?.frequency(of: lower), zipf > 5.4 { return false }
+        return true
+    }
+
+    /// Re-reads the text around the cursor.
+    func read(_ text: String, lexicon: Lexicon?) {
+        guard text != lastText else { return }
+        lastText = text
+        var counts: [String: Int] = [:]
+        for word in text.split(whereSeparator: { !($0.isLetter || $0 == "'") }) {
+            let lower = word.lowercased()
+            if meaningful(lower, lexicon: lexicon) { counts[lower, default: 0] += 1 }
+        }
+        document = counts
+    }
+
+    /// A word you just finished.
+    func add(_ word: String, lexicon: Lexicon?) {
+        let lower = word.lowercased()
+        guard meaningful(lower, lexicon: lexicon) else { return }
+        recent.append(lower)
+        recentCounts[lower, default: 0] += 1
+        if recent.count > 300 {
+            let old = recent.removeFirst()
+            recentCounts[old, default: 1] -= 1
+            if recentCounts[old] == 0 { recentCounts[old] = nil }
+        }
+    }
+
+    func share(of lower: String) -> Float {
+        let total = document.values.reduce(0, +) + recent.count
+        guard total > 0 else { return 0 }
+        let count = Float(document[lower] ?? 0) + 0.5 * Float(recentCounts[lower] ?? 0)
+        return count / Float(total)
+    }
+
+    func words(startingWith prefix: String) -> [String] {
+        (Array(document.keys) + Array(recentCounts.keys)).filter { $0.hasPrefix(prefix) && $0 != prefix }
+    }
+}
