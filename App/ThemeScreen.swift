@@ -10,6 +10,7 @@ struct ThemeScreen: View {
     @State private var custom = Prefs.customTheme ?? ThemeSpec.custom(from: .system)
     @State private var photoItem: PhotosPickerItem?
     @State private var hasPhoto = FileManager.default.fileExists(atPath: Prefs.themePhotoURL.path)
+    @State private var photoCache = PhotoCache()
     @State private var photoError: String?
     @State private var animate = Prefs.themeAnimation
     @State private var rainPauses = Prefs.rainPausesWhileTyping
@@ -425,8 +426,20 @@ struct ThemeScreen: View {
 
     // MARK: Photo
 
+    /// The custom theme's photo, read from the App Group once and kept. Reading it in `body` meant a file
+    /// read and a fresh full-size JPEG decode, twice, on every redraw, such as each step of a slider here.
+    private final class PhotoCache {
+        var image: UIImage?
+        var loaded = false
+    }
+
     private func loadPhoto() -> UIImage? {
-        hasPhoto ? UIImage(contentsOfFile: Prefs.themePhotoURL.path) : nil
+        guard hasPhoto else { return nil }
+        if !photoCache.loaded {
+            photoCache.image = UIImage(contentsOfFile: Prefs.themePhotoURL.path)
+            photoCache.loaded = true
+        }
+        return photoCache.image
     }
 
     /// Shrinks the photo to keyboard size so the keyboard, which has very little memory, can show it.
@@ -452,6 +465,8 @@ struct ThemeScreen: View {
                 return
             }
             try jpeg.write(to: Prefs.themePhotoURL, options: .atomic)
+            // Read the new photo on the next redraw.
+            photoCache.loaded = false
             hasPhoto = true
             custom.photo = true
             Prefs.customTheme = custom
@@ -502,7 +517,7 @@ struct ThemePreview: View {
                     DigitalRain(color: c(palette.label)).opacity(0.4)
                 }
                 if theme.space == true && photo == nil && media == nil {
-                    Starfield(animated: !compact && Prefs.themeAnimation)
+                    Starfield(animated: !compact && animated)
                 }
             }
         }

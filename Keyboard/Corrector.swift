@@ -5,7 +5,8 @@ import UIKit
 /// your own learned words, and the system lexicon (your text replacements and contact names).
 @MainActor
 final class Corrector {
-    var lexicon: Lexicon?
+    /// Rankings made before the word list loaded found nothing, so they don't carry over.
+    var lexicon: Lexicon? { didSet { rankCache = [] } }
     let learned = LearnedStore()
     /// Words in what you're writing right now, so suggestions lean towards your subject.
     let topic = TopicCache()
@@ -45,7 +46,7 @@ final class Corrector {
     /// Spelling follows the typing language. English is exactly as before; another language uses Apple's
     /// checker for it when the phone has one (German: de_DE), and no autocorrect when it doesn't.
     func use(_ typing: KeyboardLanguage) {
-        rankCache = nil
+        rankCache = []
         if typing.isEnglish {
             isEnglish = true
             correctsSpelling = true
@@ -389,13 +390,17 @@ final class Corrector {
         return bigrams.logProbability(of: second, after: first) != nil
     }
 
-    private var rankCache: (key: String, value: [Candidate])?
+    /// The last few rankings, with the taps each was read from. A space asks for the word again after the
+    /// mess fixes have ranked other words (a joined or split try), and a word typed again with taps elsewhere
+    /// has to be ranked again.
+    private var rankCache: [(key: String, taps: [[Character: Float]]?, value: [Candidate])] = []
 
     private func ranked(for word: String, _ context: TypingContext) -> [Candidate] {
         let key = [word, context.previous ?? "", context.previous2 ?? "", context.taps == nil ? "" : "t"].joined(separator: "|")
-        if let rankCache, rankCache.key == key { return rankCache.value }
+        if let hit = rankCache.last(where: { $0.key == key && $0.taps == context.taps }) { return hit.value }
         let value = rank(word, context)
-        rankCache = (key, value)
+        rankCache.append((key, context.taps, value))
+        if rankCache.count > 4 { rankCache.removeFirst() }
         return value
     }
 
@@ -423,6 +428,8 @@ final class Corrector {
         let letters = Array(lower)
         let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
         for i in 0..<letters.count {
+            // Worked out once per letter, not once per other key.
+            let near = taps == nil ? Self.neighbours(letters[i]) : []
             // Wrong key: the closer your finger was to the other key, the likelier the slip.
             for c in alphabet where c != letters[i] {
                 var copy = letters
@@ -431,7 +438,7 @@ final class Corrector {
                 if let taps {
                     penalty = taps[i][c].map { min(2.6, 0.3 + 1.1 * $0 * $0) } ?? 2.6
                 } else {
-                    penalty = Self.neighbours(letters[i]).contains(c) ? 0.9 : 2.2
+                    penalty = near.contains(c) ? 0.9 : 2.2
                 }
                 offer(String(copy), penalty: penalty)
             }
@@ -616,6 +623,8 @@ struct TypingContext {
 @MainActor
 final class TopicCache {
     private var document: [String: Int] = [:]
+    /// All the counts in `document` added up, kept with it: `share(of:)` runs for every word scored.
+    private var documentTotal = 0
     private var recent: [String] = []
     private var recentCounts: [String: Int] = [:]
     private var lastText = ""
@@ -637,6 +646,7 @@ final class TopicCache {
             if meaningful(lower, lexicon: lexicon) { counts[lower, default: 0] += 1 }
         }
         document = counts
+        documentTotal = counts.values.reduce(0, +)
     }
 
     /// A word you just finished.
@@ -653,7 +663,7 @@ final class TopicCache {
     }
 
     func share(of lower: String) -> Float {
-        let total = document.values.reduce(0, +) + recent.count
+        let total = documentTotal + recent.count
         guard total > 0 else { return 0 }
         let count = Float(document[lower] ?? 0) + 0.5 * Float(recentCounts[lower] ?? 0)
         return count / Float(total)

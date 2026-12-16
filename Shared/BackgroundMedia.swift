@@ -118,9 +118,14 @@ final class FrameSequence {
 
     /// The frame if it's decoded already. Asks for it, and the one after, if not.
     func image(_ index: Int) -> CGImage? {
-        prefetch((index + 1) % count)
-        if let image = decoded[index] { return image }
+        if let image = decoded[index] {
+            prefetch((index + 1) % count)
+            return image
+        }
+        // The frame wanted now goes on the (serial) queue first, then the one after: queued the other way
+        // round, the next frame arrived first and was the first one `trim` dropped when this one landed.
         prefetch(index)
+        prefetch((index + 1) % count)
         return nil
     }
 

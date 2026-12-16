@@ -77,6 +77,7 @@ struct KeyboardLanguage: Identifiable, Equatable {
         self.spellCheck = spellCheck
         self.comma = comma
         self.period = period
+        self.shiftMap = Self.makeShiftMap(rows: rows, shiftedRows: shiftedRows, overrides: shiftOverrides)
     }
 
     static func == (a: KeyboardLanguage, b: KeyboardLanguage) -> Bool { a.id == b.id }
@@ -84,12 +85,17 @@ struct KeyboardLanguage: Identifiable, Equatable {
     /// The keys of each letter row.
     var keyRows: [[String]] { rows.map { $0.split(separator: " ").map(String.init) } }
 
-    /// What each key types with shift on, when that isn't plain uppercase.
-    var shiftMap: [String: String] {
-        var map = shiftOverrides
+    /// What each key types with shift on, when that isn't plain uppercase. Built once with the language,
+    /// because `shifted(_:)` reads it for every key on the page-shift layouts.
+    let shiftMap: [String: String]
+
+    private static func makeShiftMap(rows: [String], shiftedRows: [String]?,
+                                     overrides: [String: String]) -> [String: String] {
+        var map = overrides
         if let shiftedRows {
+            let plain = rows.map { $0.split(separator: " ").map(String.init) }
             let shifted = shiftedRows.map { $0.split(separator: " ").map(String.init) }
-            for (row, keys) in keyRows.enumerated() where row < shifted.count {
+            for (row, keys) in plain.enumerated() where row < shifted.count {
                 for (i, key) in keys.enumerated() where i < shifted[row].count && map[key] == nil {
                     map[key] = shifted[row][i]
                 }

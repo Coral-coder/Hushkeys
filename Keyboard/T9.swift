@@ -41,7 +41,12 @@ final class T9Index: @unchecked Sendable {
     private var keys: [String] = []
     private var ids: [Int32] = []
     private var building = false
-    private(set) var ready = false
+    private var isReady = false
+    /// Read on the main thread while the index is built in the background, so it's read under the lock.
+    var ready: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return isReady
+    }
 
     func prepare(_ lexicon: Lexicon, then done: @escaping @MainActor @Sendable () -> Void) {
         guard begin() else { return }
@@ -53,7 +58,7 @@ final class T9Index: @unchecked Sendable {
 
     private func begin() -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard !ready, !building else { return false }
+        guard !isReady, !building else { return false }
         building = true
         return true
     }
@@ -73,17 +78,17 @@ final class T9Index: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         keys = pairs.map(\.0)
         ids = pairs.map(\.1)
-        ready = true
+        isReady = true
         building = false
     }
 
     /// Lets the index go when the keypad is off (rebuilt the next time it's turned on).
     func release() {
         lock.lock(); defer { lock.unlock() }
-        guard ready, !building else { return }
+        guard isReady, !building else { return }
         keys = []
         ids = []
-        ready = false
+        isReady = false
     }
 
     /// Words whose whole sequence is `digits`, most common first.

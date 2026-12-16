@@ -297,7 +297,14 @@ extension KeyboardModel: KeyGridHost {
                 return
             }
             let ending = [".", ",", "!", "?", ";", ":"].contains(text)
-            if ending && self.layer != .numberPad {
+            if self.t9Active {
+                // T9: the word shown is done as it is (like space does), and the mark goes after it. Left going,
+                // the next number key or backspace would swap the word back in over the mark.
+                self.t9Finish()
+                proxy.insertText(text)
+                self.clearWordState()
+                self.fragmentRun = []
+            } else if ending && self.layer != .numberPad {
                 let autoSpace = self.lastSpaceWasAuto
                 // "word ." -> "word." when the space was put in for you.
                 if autoSpace, self.context.hasSuffix(" ") { proxy.deleteBackward() }
@@ -376,9 +383,18 @@ extension KeyboardModel: KeyGridHost {
                 self.refresh()
                 return
             }
+            // A T9 word is already learned and counted by t9Finish, and kept as chosen (like space does): it
+            // isn't committed a second time.
+            let wasT9 = self.t9Active
             self.t9Finish()
             self.markUndoPoint()
-            self.commitWord(separator: "\n")
+            if wasT9 {
+                self.proxy()?.insertText("\n")
+                self.lastCorrection = nil
+                self.fragmentRun = []
+            } else {
+                self.commitWord(separator: "\n")
+            }
             self.lastSpaceAt = nil
             self.lastSwipe = nil
             self.lastInsertWasSwipe = false
@@ -398,6 +414,7 @@ extension KeyboardModel: KeyGridHost {
                 return
             }
             self.fragmentRun = []
+            self.t9DropIfMoved()
             // T9: backspace takes back the last key press, and the word follows.
             if self.t9Active {
                 if !word, self.t9Digits.count > 1, self.t9Digits != "1" {
@@ -472,8 +489,12 @@ extension KeyboardModel: KeyGridHost {
         if text.hasSuffix(swiped) { return true }
         // Cut short: what the app shows is the end of the swiped word.
         if !text.isEmpty, text.count < swiped.count, swiped.hasSuffix(text) { return true }
-        // Late: the app still shows the text from before the swipe.
-        if let before = swipeContextBefore, text == before { return true }
+        // Late: the app still shows the text from before the swipe. Not when the swiped word comes right after
+        // the cursor: the cursor was moved back to where the swipe began, and what's before it isn't the swipe.
+        if let before = swipeContextBefore, text == before {
+            let after = proxy()?.documentContextAfterInput ?? ""
+            return !after.drop(while: { $0 == " " }).hasPrefix(swiped)
+        }
         return false
     }
 
@@ -1029,6 +1050,7 @@ extension KeyboardModel: KeyGridHost {
             guard let self, let proxy = self.proxy() else { return }
             TypingStats.shared.keystroke(secure: self.statsOff)
             self.heat("t9-\(digit)")
+            self.t9DropIfMoved()
             if digit == 1 {
                 // Punctuation: the word before is done; the circle key steps through the other marks.
                 self.t9Finish()
@@ -1063,11 +1085,28 @@ extension KeyboardModel: KeyGridHost {
     /// The circle key: the next word for the same keys (or the next punctuation mark).
     func t9Next() {
         afterListening { [weak self] in
-            guard let self, self.t9Active, self.t9Choices.count > 1 else { return }
+            guard let self else { return }
+            self.t9DropIfMoved()
+            guard self.t9Active, self.t9Choices.count > 1 else { return }
             self.t9Choice = (self.t9Choice + 1) % self.t9Choices.count
             self.t9Show(self.t9Choices[self.t9Choice])
             self.refresh()
         }
+    }
+
+    /// Starts the word in progress over when it isn't right before the cursor any more (the cursor was moved,
+    /// another field was tapped, or other text went in after it). Kept, the next key would delete that many
+    /// characters of whatever is before the cursor now.
+    private func t9DropIfMoved() {
+        if t9Active, !t9Shown.isEmpty, !t9StillShown() { t9Reset() }
+    }
+
+    /// The word in progress is what's right before the cursor (or, in apps that show only the end of the
+    /// text before the cursor, what's shown is the end of it).
+    private func t9StillShown() -> Bool {
+        let text = context
+        if text.hasSuffix(t9Shown) { return true }
+        return !text.isEmpty && text.count < t9Shown.count && t9Shown.hasSuffix(text)
     }
 
     /// Swaps what's shown for the word in progress.
@@ -1103,7 +1142,7 @@ extension KeyboardModel: KeyGridHost {
         let index = T9Index.shared
         if !index.ready {
             index.prepare(lexicon) { [weak self] in
-                guard let self, self.t9Active, self.t9Digits != "1" else { return }
+                guard let self, self.t9Active, self.t9Digits != "1", self.t9StillShown() else { return }
                 self.t9Choices = self.t9Words(self.t9Digits)
                 self.t9Choice = 0
                 self.t9Show(self.t9Choices.first ?? "")
@@ -1204,6 +1243,7 @@ extension KeyboardModel: KeyGridHost {
                 proxy.insertText(suggestion.text)
                 self.clearWordState()
             case .t9:
+                self.t9DropIfMoved()
                 let around = self.t9Around ?? TypingContext()
                 let isWord = self.t9Digits != "1"
                 for _ in 0..<self.t9Shown.count { proxy.deleteBackward() }

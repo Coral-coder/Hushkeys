@@ -5,7 +5,8 @@ import UIKit
 /// haptics on or off, how strong and how they feel; sounds on or off, which click, how loud and its pitch.
 @MainActor
 final class Feedback {
-    private var impact = UIImpactFeedbackGenerator(style: .light)
+    /// Made with the saved feel, matching `feel` below: `reload()` only rebuilds it when the feel changes.
+    private var impact = UIImpactFeedbackGenerator(style: Prefs.hapticFeel.style)
     private let tick = UISelectionFeedbackGenerator()
     private let sounds = KeySounds()
     private var hapticsOn = Prefs.haptics

@@ -207,7 +207,11 @@ final class TouchCalibration: @unchecked Sendable {
         list.append(Spot(x: (dx * 1000).rounded() / 1000, y: (dy * 1000).rounded() / 1000))
         if list.count > Self.spotsKept { list.removeFirst(list.count - Self.spotsKept) }
         stored.spots[name] = list
-        rebuildCache()
+        // Only this key's offset changed (other keys never feed letters or the overall offset), so only its
+        // cache entry is worked out again, the same way `rebuildCache` does, not every key on each press.
+        let own = stored.keys[name] ?? Offset()
+        let weight = min(1, Double(own.samples) / Self.trustAfter)
+        namedCache[name] = (Self.clamp(weight * own.dx), Self.clamp(weight * own.dy))
         dirty = true
         saveIfDue(force: false)
     }

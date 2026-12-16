@@ -31,7 +31,7 @@ final class LiveTranscriber {
         let feeder = AnalyzerFeeder(from: inputFormat, to: format, continuation: continuation)
 
         finalText = AttributedString()
-        resultsTask = Task { [weak self] in
+        let results = Task { [weak self] in
             do {
                 for try await result in transcriber.results {
                     guard let self else { return }
@@ -44,7 +44,16 @@ final class LiveTranscriber {
                 }
             } catch {}
         }
-        try await analyzer.start(inputSequence: stream)
+        resultsTask = results
+        do {
+            try await analyzer.start(inputSequence: stream)
+        } catch {
+            // The analyzer never ran, so nothing ends its results: finish() mustn't wait on them.
+            continuation.finish()
+            results.cancel()
+            resultsTask = nil
+            throw error
+        }
         self.analyzer = analyzer
         self.feeder = feeder
         return feeder

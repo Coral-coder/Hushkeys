@@ -70,7 +70,11 @@ enum BackgroundImport {
             if quality > 0.5 {
                 quality -= 0.14
             } else {
-                frames = frames.compactMap { shrink($0, by: 0.8) }
+                // Every frame must survive: fewer frames than delays makes the keyboard refuse the background,
+                // and none at all would crash on frames[0] below.
+                let smaller = frames.compactMap { shrink($0, by: 0.8) }
+                guard smaller.count == frames.count else { throw Failure.unsaved }
+                frames = smaller
             }
         }
 

@@ -19,6 +19,9 @@ final class KeyboardRecognizer {
     /// Keeps what was said before a pause when Apple's recognizer starts its transcript over.
     private var segments = SpeechSegments()
     private var finished: CheckedContinuation<Void, Never>?
+    /// Bumped at each start and whenever a take ends, so a recognition task's late callbacks (or an old
+    /// take's wait timer) never write into, type into or end a later take.
+    private var generation = 0
 
     /// As the app last saw it; the keyboard doesn't ask iOS (see InKeyboardDictation.micGranted).
     static var authorized: Bool { Prefs.appSawSpeechAllowed != false }
@@ -54,11 +57,13 @@ final class KeyboardRecognizer {
         self.request = request
         latest = ""
         segments = SpeechSegments()
+        generation += 1
+        let take = generation
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let text = result?.bestTranscription.formattedString
             let done = error != nil || (result?.isFinal ?? false)
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, self.generation == take else { return }
                 // Nothing at all with the personal model: stop using it until the app builds a new one.
                 if error != nil, usesPersonal, self.latest.isEmpty, text == nil { PersonalSpeech.failed = true }
                 if let text {
@@ -80,14 +85,17 @@ final class KeyboardRecognizer {
     func finish() async -> String {
         guard request != nil else { return latest }
         if let request { try? guarded("ending speech") { request.endAudio() } }
+        let take = generation
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
             finished = cont
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(2))
-                if let self, let cont = self.finished { self.finished = nil; cont.resume() }
+                guard let self, self.generation == take else { return }
+                if let cont = self.finished { self.finished = nil; cont.resume() }
             }
         }
-        reset()
+        // Cancelled while it waited: cancel() already reset, and a newer take may own the state now.
+        if generation == take { reset() }
         return latest.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
@@ -100,5 +108,6 @@ final class KeyboardRecognizer {
     private func reset() {
         task = nil
         request = nil
+        generation += 1
     }
 }

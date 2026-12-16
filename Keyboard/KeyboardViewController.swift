@@ -163,7 +163,9 @@ final class KeyboardViewController: UIInputViewController {
         if let exception = HKCatchException({ dark = self.textDocumentProxy.keyboardAppearance == .dark }) {
             KeyboardHealth.appendNow("iOS failed to say the field's appearance: \(exception.name.rawValue) \(exception.reason ?? "")")
         }
-        view.overrideUserInterfaceStyle = dark ? .dark : .unspecified
+        // Runs after every key (textDidChange): only set it when it changes, so the trait update never repeats.
+        let style: UIUserInterfaceStyle = dark ? .dark : .unspecified
+        if view.overrideUserInterfaceStyle != style { view.overrideUserInterfaceStyle = style }
     }
 
     /// Whether iOS wants a globe key. On Dec 12 iOS threw inside this question as the keyboard opened on the
@@ -558,6 +560,9 @@ final class KeyboardModel: ObservableObject {
         emojiOpen = false
         toneFlag = nil
         undoPoints = []
+        // A number-key word left half done when the keyboard closed belongs to that field: kept, the next
+        // circle or delete key would delete that many letters of whatever is before the cursor now.
+        t9Reset()
         reloadLanguages()
         readTraits()
         size = savedSize()
@@ -766,7 +771,13 @@ final class KeyboardModel: ObservableObject {
         Task {
             do {
                 try await local.start()
-                guard take == takeID else { return }
+                guard take == takeID else {
+                    // Called off while the mic was opening (a tap, a sent message, the keyboard closing). That
+                    // cancel can land before the recorder exists, so the mic may have opened after it: close it
+                    // again, unless a newer take has started and owns it now.
+                    if !listeningLocally && !startingLocally { await local.cancel() }
+                    return
+                }
                 startingLocally = false
                 // Still open: if the keyboard dies while listening, the next tap says so.
                 MicTrace.step("listening")
@@ -781,6 +792,9 @@ final class KeyboardModel: ObservableObject {
                 // iOS refused the mic or speech recognition here. Never jump to the app: use it only if
                 // it's already listening in the background (started from the Action Button or Control Center).
                 await local.cancel()
+                // Called off while that ran (a tap, a sent message, the keyboard closing): that already settled
+                // the mic, so don't hand a take to the app or touch a newer take's state.
+                guard take == takeID else { return }
                 listeningLocally = false
                 level = 0
                 if Bridge.sessionAlive {

@@ -262,6 +262,8 @@ final class DictationSession: ObservableObject {
     }
 
     func endSession() {
+        // A take still listening (Stop Hushkeys from Siri or Shortcuts) ends too, so its live model stops.
+        if phase == .listening { cancelTake() }
         pendingEnd?.cancel()
         pendingEnd = nil
         heartbeatTimer?.invalidate()
@@ -425,6 +427,9 @@ final class DictationSession: ObservableObject {
 
     private func finishTake() async {
         guard phase == .listening else { return }
+        // This take's own start, read now: a take the keyboard begins while this one is being written
+        // replaces takeStartedAt, and its time would let this take's words past a send that called it off.
+        let started = takeStartedAt
         let samples = capture.stop()
         lastActivity = Date()
         setPhase(.transcribing)
@@ -455,11 +460,13 @@ final class DictationSession: ObservableObject {
         }
         lastText = text
         if !text.isEmpty {
-            Bridge.publish(text, takeStarted: takeStartedAt)
+            Bridge.publish(text, takeStarted: started)
         } else if nobody {
             // An empty transcript tells the keyboard the take heard only other people.
-            Bridge.publish("", takeStarted: takeStartedAt)
+            Bridge.publish("", takeStarted: started)
         }
+        // A newer take began while this one was written: it's listening, so the phase stays its own.
+        guard takeStartedAt == started else { return }
         setPhase(.idle)
     }
 

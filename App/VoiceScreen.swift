@@ -161,6 +161,8 @@ struct VoiceScreen: View {
     }
 
     private func rebuild() async {
+        // The toggle can start one while the button's is still running; two builds write the same model files.
+        guard !building else { return }
         building = true
         speechProblem = nil
         defer { building = false }

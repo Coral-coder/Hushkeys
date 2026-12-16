@@ -102,7 +102,8 @@ final class SignalListener {
             guard let observer, let name else { return }
             let listener = Unmanaged<SignalListener>.fromOpaque(observer).takeUnretainedValue()
             let key = name.rawValue as String
-            DispatchQueue.main.async { listener.handlers[key]?() }
+            // Weak: the keyboard's view controller (and this listener with it) can go away before the hop runs.
+            DispatchQueue.main.async { [weak listener] in listener?.handlers[key]?() }
         }, signal.rawValue as CFString, nil, .deliverImmediately)
     }
 

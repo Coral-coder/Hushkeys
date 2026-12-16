@@ -65,8 +65,15 @@ enum DockProbe {
         return log
     }
 
+    /// What `methods(of:above:)` found for each class. A class's methods don't change while the keyboard runs,
+    /// and listing UIView's and UIViewController's thousands of methods again on every open was main-thread
+    /// work just after the keyboard appeared.
+    private static var methodLists: [[ObjectIdentifier]: [(String, String)]] = [:]
+
     /// Methods on `cls` and its superclasses below `stop` whose names contain one of the words.
     private static func methods(of cls: AnyClass, above stop: AnyClass) -> [(String, String)] {
+        let listKey = [ObjectIdentifier(cls), ObjectIdentifier(stop)]
+        if let known = methodLists[listKey] { return known }
         var result: [(String, String)] = []
         var seen = Set<String>()
         var current: AnyClass? = cls
@@ -89,6 +96,7 @@ enum DockProbe {
             current = class_getSuperclass(c)
             depth += 1
         }
+        methodLists[listKey] = result
         return result
     }
 

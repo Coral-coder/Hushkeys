@@ -410,6 +410,9 @@ struct RepeatingDeleteKey: View {
     @State private var timer: Timer?
     @State private var count = 0
     @State private var pressed = false
+    /// True while a finger is down. SwiftUI puts it back when the touch ends or is cancelled (the keyboard
+    /// closing, the strip switching to keys); a cancelled drag never calls onEnded, so the repeat stops here too.
+    @GestureState private var touching = false
 
     var body: some View {
         Image(systemName: "delete.left")
@@ -421,6 +424,7 @@ struct RepeatingDeleteKey: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
+                    .updating($touching) { _, state, _ in state = true }
                     .onChanged { _ in
                         guard !pressed else { return }
                         pressed = true
@@ -438,14 +442,18 @@ struct RepeatingDeleteKey: View {
                             }
                         }
                     }
-                    .onEnded { _ in
-                        pressed = false
-                        timer?.invalidate()
-                        timer = nil
-                    }
+                    .onEnded { _ in stopRepeating() }
             )
+            .onChange(of: touching) { _, down in if !down { stopRepeating() } }
+            .onDisappear { stopRepeating() }
             .accessibilityLabel("Delete")
             .accessibilityAddTraits(.isButton)
+    }
+
+    private func stopRepeating() {
+        pressed = false
+        timer?.invalidate()
+        timer = nil
     }
 }
 

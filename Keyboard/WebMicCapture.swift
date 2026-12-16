@@ -56,6 +56,8 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
             pageLoaded = cont
             web.loadHTMLString(Self.page, baseURL: URL(string: "https://hushkeys-mic.invalid/"))
         }
+        // Stopped while the page finished loading: the web view is gone, so never ask it for the mic.
+        guard attempt == thisAttempt else { throw CancellationError() }
         MicTrace.step("web page loaded, asking for the mic")
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             startContinuation = cont
@@ -66,14 +68,22 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
                 self.finishStart(.failure(Failure.timedOut))
             }
         }
+        // Stopped just as the mic opened: stop() already closed it, so no heartbeat may start.
+        guard attempt == thisAttempt else { throw CancellationError() }
         MicTrace.step("web view mic open")
-        heartbeat = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        let beat = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.webView?.evaluateJavaScript("hk.ping()") { _, _ in } }
         }
+        // Common modes: a timer in the default mode doesn't fire while a scroll view (emoji, Assist) is dragged
+        // or coasting, and the page stops the mic after about 3 seconds without a ping.
+        RunLoop.main.add(beat, forMode: .common)
+        heartbeat = beat
     }
 
     /// Stops the mic at once and removes the web view. Safe to call more than once.
     func stop() {
+        // Ends any start still in progress (see the checks in `start`) and its 8-second timer.
+        attempt += 1
         heartbeat?.invalidate()
         heartbeat = nil
         finishStart(.failure(CancellationError()))

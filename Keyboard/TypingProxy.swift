@@ -48,8 +48,10 @@ final class TypingProxy: NSObject, UITextDocumentProxy {
         let live = base.documentContextBeforeInput
         guard states.count > 1 else { states = []; return live }
         let shown = live ?? ""
-        // The newest of our states the app has caught up to.
-        if let i = states.lastIndex(where: { Self.same($0, shown) }) {
+        // The newest of our states the app has caught up to. An exact match comes first: in text that repeats
+        // ("hahahahahahaha"), a newer state's tail can equal what the app still shows, which would take the
+        // app's old text for caught up.
+        if let i = states.lastIndex(of: shown) ?? states.lastIndex(where: { Self.same($0, shown) }) {
             if i == states.count - 1 { states = []; return live }
             if i > 0 { states.removeFirst(i) }
             if CACurrentMediaTime() - lastEdit > Self.patience { states = []; return live }
@@ -89,8 +91,11 @@ final class TypingProxy: NSObject, UITextDocumentProxy {
 
     func deleteBackward() {
         let before = documentContextBeforeInput ?? ""
+        // With text selected, delete takes the selection and the text before it stays as it was. Only while
+        // the app is up to date: until it shows our last edit, its selection is from before that edit.
+        let selected = states.isEmpty && !(base.selectedText ?? "").isEmpty
         base.deleteBackward()
-        record(String(before.dropLast()))
+        record(selected ? before : String(before.dropLast()))
     }
 
     var hasText: Bool { base.hasText }

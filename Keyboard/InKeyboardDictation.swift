@@ -24,6 +24,9 @@ final class InKeyboardDictation {
     private let blended = BlendedRecognizer()
     /// True when this take listens with the two blended models, false for the older recognizer alone.
     private var usingBlend = false
+    /// Bumped at each start and cancel, so a start that was called off while it awaited the speech models or
+    /// the web view never goes on to open the mic, and leaves the cleanup to `cancel`.
+    private var startID = 0
     /// Listen with the newer speech model alone instead of two, when the keyboard is short of memory.
     var singleModel = false
     /// How likely a lowercase word is after the one before (from the keyboard's corrector), for the blend.
@@ -38,6 +41,8 @@ final class InKeyboardDictation {
     static var micGranted: Bool { Prefs.appSawMicAllowed != false }
 
     func start() async throws {
+        startID += 1
+        let id = startID
         MicTrace.step("checking permissions")
         guard Self.micGranted else { throw Failure.noMicPermission }
         guard let host else { throw Failure.noHostView }
@@ -57,6 +62,8 @@ final class InKeyboardDictation {
                 try await blended.start(single: singleModel)
                 usingBlend = true
             } catch {
+                // Called off while the models started: cancel() already cleaned up, and nothing else may start.
+                guard id == startID else { throw CancellationError() }
                 Prefs.blendStarting = false
                 MicTrace.step("blended speech unavailable (\(error)), using Apple's dictation model")
             }
@@ -79,6 +86,8 @@ final class InKeyboardDictation {
             MicTrace.step("opening the web view mic")
             try await capture.start(in: host)
         } catch {
+            // Called off while the mic opened: cancel() already cleaned up, maybe before a newer start began.
+            guard id == startID else { throw error }
             capture.onSamples = nil
             await stopEngines()
             throw error
@@ -86,12 +95,12 @@ final class InKeyboardDictation {
     }
 
     private func stopEngines() async {
-        if usingBlend {
-            await blended.cancel()
-            Prefs.blendStarting = false
-        } else {
-            words.cancel()
-        }
+        // The blend too even when this take didn't get to use it: a take called off while the models were
+        // still starting has usingBlend false, and its start must see that it was cancelled.
+        words.cancel()
+        // Before the wait, so it can't clear the marker of a take that starts meanwhile.
+        Prefs.blendStarting = false
+        await blended.cancel()
     }
 
     /// Stops listening (the mic goes off at once) and returns everything said.
@@ -99,12 +108,13 @@ final class InKeyboardDictation {
         capture.stop()
         capture.onSamples = nil
         guard usingBlend else { return await words.finish() }
-        let text = await blended.finish()
+        // Before the wait, so it can't clear the marker of a take that starts meanwhile.
         Prefs.blendStarting = false
-        return text
+        return await blended.finish()
     }
 
     func cancel() async {
+        startID += 1
         capture.stop()
         capture.onSamples = nil
         await stopEngines()

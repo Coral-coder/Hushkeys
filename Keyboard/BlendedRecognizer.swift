@@ -25,12 +25,21 @@ final class BlendedRecognizer {
     private var mainFinal = "", mainHeard = ""
     private var otherFinal = "", otherHeard = ""
     private var hasOther = false
+    /// Which model the live words come from for the rest of the take: true for the newer model, false for the
+    /// other, nil until one of them has words that may already be typed. Switching mid-take would hand the
+    /// keyboard a different transcript, which it takes as a fresh sentence and types again.
+    private var liveFromMain: Bool?
     private var favoured: Set<String> = []
+    /// Bumped at each start, cancel and end, so a start that was called off while it awaited the models
+    /// tears down only its own analyzer, and an old take's results never reach a later one.
+    private var generation = 0
     /// Called once, the first time either model reports words.
     var onFirstWords: (() -> Void)?
 
     /// `single`: the newer model alone, for when the keyboard is short of memory.
     func start(single: Bool = false) async throws {
+        generation += 1
+        let take = generation
         let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
         let installed = await SpeechTranscriber.installedLocales
         guard installed.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) else {
@@ -63,54 +72,87 @@ final class BlendedRecognizer {
         }
         guard let format else { throw Failure.noAudioFormat }
 
-        mainFinal = ""; mainHeard = ""; otherFinal = ""; otherHeard = ""
-        hasOther = other != nil
-        favoured = Set(PersonalSpeech.listenFor.map { VoiceBlend.key($0) })
+        let listenFor = PersonalSpeech.listenFor
         // Bounded, so audio can't pile up in the keyboard's small memory if the models fall behind:
         // about half a minute of 16 kHz chunks.
         let (stream, continuation) = AsyncStream<AnalyzerInput>.makeStream(bufferingPolicy: .bufferingNewest(300))
         let analyzer = SpeechAnalyzer(modules: modules)
-        if let other {
+        if other != nil {
             // Your names and words, for the dictation model (the only one that takes them).
             let context = AnalysisContext()
-            context.contextualStrings[.general] = PersonalSpeech.listenFor
+            context.contextualStrings[.general] = listenFor
             try? await analyzer.setContext(context)
-            tasks.append(Task { [weak self] in
+        }
+        // Called off (a tap, a sent message, or a newer start) while the models were being set up.
+        guard take == generation else { continuation.finish(); throw CancellationError() }
+        mainFinal = ""; mainHeard = ""; otherFinal = ""; otherHeard = ""
+        liveFromMain = nil
+        hasOther = other != nil
+        favoured = Set(listenFor.map { VoiceBlend.key($0) })
+        var started: [Task<Void, Never>] = []
+        if let other {
+            started.append(Task { [weak self] in
                 do {
                     for try await result in other.results {
-                        self?.took(String(result.text.characters), final: result.isFinal, main: false)
+                        self?.took(String(result.text.characters), final: result.isFinal, main: false, take: take)
                     }
                 } catch {}
             })
         }
-        tasks.append(Task { [weak self] in
+        started.append(Task { [weak self] in
             do {
                 for try await result in main.results {
-                    self?.took(String(result.text.characters), final: result.isFinal, main: true)
+                    self?.took(String(result.text.characters), final: result.isFinal, main: true, take: take)
                 }
             } catch {}
         })
-        try await analyzer.start(inputSequence: stream)
+        do {
+            try await analyzer.start(inputSequence: stream)
+        } catch {
+            continuation.finish()
+            for task in started { task.cancel() }
+            throw error
+        }
+        guard take == generation else {
+            continuation.finish()
+            await analyzer.cancelAndFinishNow()
+            for task in started { task.cancel() }
+            throw CancellationError()
+        }
+        self.tasks = started
         self.analyzer = analyzer
         self.continuation = continuation
         self.target = format
         MicTrace.step(hasOther ? "two speech models listening" : "newer speech model listening")
     }
 
-    private func took(_ text: String, final: Bool, main: Bool) {
+    private func took(_ text: String, final: Bool, main: Bool, take: Int) {
+        guard take == generation else { return }
         if let first = onFirstWords, !text.isEmpty { onFirstWords = nil; first() }
         if main {
             if final { mainFinal = Self.append(text, to: mainFinal); mainHeard = "" } else { mainHeard = text }
         } else {
             if final { otherFinal = Self.append(text, to: otherFinal); otherHeard = "" } else { otherHeard = text }
         }
+        if liveFromMain == nil {
+            if !Self.append(mainHeard, to: mainFinal).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                liveFromMain = true
+            } else if Self.append(otherHeard, to: otherFinal).split(whereSeparator: { $0.isWhitespace }).count >= 2 {
+                // The keyboard types every word but the newest, so the other model's words are going in now.
+                liveFromMain = false
+            }
+        }
         onText?(live)
     }
 
-    /// While you speak: the newer model's words, or the other's if it hasn't said anything yet.
+    /// While you speak: the newer model's words, or the other's if it got past its first word before the
+    /// newer one said anything. Once chosen, the same model gives the live words for the whole take.
     private var live: String {
         let main = Self.append(mainHeard, to: mainFinal).trimmingCharacters(in: .whitespacesAndNewlines)
-        return main.isEmpty ? Self.append(otherHeard, to: otherFinal).trimmingCharacters(in: .whitespacesAndNewlines) : main
+        let other = Self.append(otherHeard, to: otherFinal).trimmingCharacters(in: .whitespacesAndNewlines)
+        if liveFromMain == true { return main }
+        if liveFromMain == false { return other }
+        return main.isEmpty ? other : main
     }
 
     /// Adds a finished or live stretch after the earlier ones with one space between, so sentences said after
@@ -130,6 +172,7 @@ final class BlendedRecognizer {
 
     /// Ends the take, waits for the last words (a few seconds at most) and returns the blended text.
     func finish() async -> String {
+        let take = generation
         continuation?.finish()
         let analyzer = self.analyzer
         let tasks = self.tasks
@@ -153,18 +196,25 @@ final class BlendedRecognizer {
         } else if main.isEmpty {
             text = other
         }
-        reset()
+        // Cancelled while it waited: cancel() already reset, and a newer take may own the state now.
+        if take == generation { reset() }
         return text
     }
 
     func cancel() async {
+        // All before the wait, so a start still awaiting the models sees it was called off, and a take started
+        // during the wait keeps its own analyzer and tasks.
+        generation += 1
+        let analyzer = self.analyzer
+        let tasks = self.tasks
         continuation?.finish()
+        reset()
         await analyzer?.cancelAndFinishNow()
         for task in tasks { task.cancel() }
-        reset()
     }
 
     private func reset() {
+        generation += 1
         analyzer = nil
         continuation = nil
         target = nil

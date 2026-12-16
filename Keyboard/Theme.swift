@@ -78,6 +78,7 @@ enum Theme {
         let changed = new != spec || newPhoto !== photo || newRain != rain
             || newGlass != glassOn || newMedia !== media || newTexture != texture || newAnimation != animation
             || (newMedia != nil && newDim != mediaDim) || (newTexture == .caustics && newLook != caustics)
+        if new != spec { colors = Colors(new) }
         spec = new
         photo = newPhoto
         rain = newRain
@@ -90,26 +91,44 @@ enum Theme {
         return changed
     }
 
-    private static func color(_ pick: @escaping (ThemeSpec.Palette) -> String) -> UIColor {
-        let theme = spec
-        let light = UIColor(hex: pick(theme.light))
-        guard let dark = theme.dark else { return light }
-        let darkColor = UIColor(hex: pick(dark))
-        return UIColor { $0.userInterfaceStyle == .dark ? darkColor : light }
+    /// The theme's colours, made once whenever the theme changes (in `reload`). Before, every read parsed the
+    /// hex text again, several times for each key press and each redraw of the suggestion bar.
+    nonisolated(unsafe) private static var colors = Colors(ThemeSpec.system)
+
+    private struct Colors {
+        let key, special, keyShadow, label, secondaryLabel, action, actionLabel, swipeTrail: UIColor
+
+        init(_ theme: ThemeSpec) {
+            key = Self.color(theme) { $0.key }
+            special = Self.color(theme) { $0.special }
+            keyShadow = Self.color(theme) { $0.shadow }
+            label = Self.color(theme) { $0.label }
+            secondaryLabel = Self.color(theme) { $0.secondary }
+            action = Self.color(theme) { $0.action }
+            actionLabel = Self.color(theme) { $0.actionLabel }
+            swipeTrail = Self.color(theme) { $0.trail }
+        }
+
+        private static func color(_ theme: ThemeSpec, _ pick: (ThemeSpec.Palette) -> String) -> UIColor {
+            let light = UIColor(hex: pick(theme.light))
+            guard let dark = theme.dark else { return light }
+            let darkColor = UIColor(hex: pick(dark))
+            return UIColor { $0.userInterfaceStyle == .dark ? darkColor : light }
+        }
     }
 
     /// Letter and character keys.
-    static var key: UIColor { color { $0.key } }
+    static var key: UIColor { colors.key }
     /// Shift, delete, 123, globe, return.
-    static var special: UIColor { color { $0.special } }
+    static var special: UIColor { colors.special }
     /// The thin shadow under each key.
-    static var keyShadow: UIColor { color { $0.shadow } }
-    static var label: UIColor { color { $0.label } }
-    static var secondaryLabel: UIColor { color { $0.secondary } }
+    static var keyShadow: UIColor { colors.keyShadow }
+    static var label: UIColor { colors.label }
+    static var secondaryLabel: UIColor { colors.secondaryLabel }
     /// Return key when the field names an action (Send, Go, Search...).
-    static var action: UIColor { color { $0.action } }
-    static var actionLabel: UIColor { color { $0.actionLabel } }
-    static var swipeTrail: UIColor { color { $0.trail } }
+    static var action: UIColor { colors.action }
+    static var actionLabel: UIColor { colors.actionLabel }
+    static var swipeTrail: UIColor { colors.swipeTrail }
     static var listening: UIColor { vfd ? UIColor(hex: VFD.alarm) : .systemRed }
 
     static var keyCorner: CGFloat { CGFloat(spec.keyCorner) }

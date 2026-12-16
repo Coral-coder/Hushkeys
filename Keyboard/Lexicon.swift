@@ -274,9 +274,13 @@ final class LearnedStore {
     /// You undid an autocorrect: keep this word as typed from now on.
     func approve(_ word: String) {
         let key = word.lowercased()
-        saved.counts[key] = max(2, saved.counts[key] ?? 0)
+        let old = saved.counts[key] ?? 0
+        let count = max(2, old)
+        saved.counts[key] = count
         saved.forms[key] = word
-        recount()
+        // Only this word's count changed: adjust the total instead of adding up every word, pair and triple
+        // again (this runs on the backspace that undoes an autocorrect).
+        totalCount += count - old
         dirty = true
     }
 
@@ -297,14 +301,15 @@ final class LearnedStore {
             changed = true
         }
         if saved.pairs.count > 4000 {
-            let keep = Set(saved.pairs.sorted { $0.value.values.reduce(0, +) > $1.value.values.reduce(0, +) }
-                .prefix(3400).map(\.key))
+            // Ranked by the totals already kept for each word, not by adding them up again in every comparison.
+            let keep = Set(saved.pairs.keys.sorted { (pairTotals[$0] ?? 0) > (pairTotals[$1] ?? 0) }
+                .prefix(3400))
             saved.pairs = saved.pairs.filter { keep.contains($0.key) }
             changed = true
         }
         if saved.triples.count > 6000 {
-            let keep = Set(saved.triples.sorted { $0.value.values.reduce(0, +) > $1.value.values.reduce(0, +) }
-                .prefix(5000).map(\.key))
+            let keep = Set(saved.triples.keys.sorted { (tripleTotals[$0] ?? 0) > (tripleTotals[$1] ?? 0) }
+                .prefix(5000))
             saved.triples = saved.triples.filter { keep.contains($0.key) }
             changed = true
         }

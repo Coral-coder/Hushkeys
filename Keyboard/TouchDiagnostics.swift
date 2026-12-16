@@ -51,8 +51,9 @@ extension KeyboardModel {
         if secure {
             if d.line != "Password field: diagnostics hidden" { d.log("      password field: nothing logged") }
             if d.line != "Password field: diagnostics hidden" { d.line = "Password field: diagnostics hidden" }
-            d.problem = false
-            d.counts = ""
+            // Only set when they change: each set of a published value redraws the strip, on every key press.
+            if d.problem { d.problem = false }
+            if !d.counts.isEmpty { d.counts = "" }
             return
         }
         d.appCheck?.cancel()

@@ -15,8 +15,22 @@ actor Transcriber {
 
     /// The engine that wrote, or will write, the last take.
     private(set) var activeEngine: SpeechEngineChoice = .parakeet
+    /// The prepare in progress. The actor lets a second call in at the first await (a take ending while the
+    /// launch is still loading Parakeet), and that call would load a second copy of the model beside the first.
+    private var preparing: Task<Void, Error>?
 
     func prepare() async throws {
+        if let running = preparing {
+            try await running.value
+            return
+        }
+        let task = Task { try await self.prepareNow() }
+        preparing = task
+        defer { preparing = nil }
+        try await task.value
+    }
+
+    private func prepareNow() async throws {
         let resolved = SpeechModelFiles.resolve()
         SpeechModelPrefs.fallbackNote = resolved.note
         switch resolved.engine {

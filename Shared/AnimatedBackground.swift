@@ -210,8 +210,12 @@ final class LoopingLayerView: UIView {
             ticker.start(fps: Float(min(20, max(4, 1 / shortest))) * speed) { [weak self] now in self?.tick(now) }
         case .caustics:
             if causticFrames.isEmpty {
+                // A GIF's display link may still be running from before the switch; nothing moves until the
+                // ripple frames are in, so let it go now.
+                ticker.stop()
                 Caustics.loadFrames { [weak self] frames in
-                    guard let self else { return }
+                    // No frames at all would ask again forever (loadFrames answers at once once it has tried).
+                    guard let self, !frames.isEmpty else { return }
                     self.causticFrames = frames
                     self.updateTicking()
                 }
