@@ -105,6 +105,12 @@ final class InKeyboardDictation {
 
     /// Stops listening (the mic goes off at once) and returns everything said.
     func stop() async -> String {
+        // The page hands audio over a tenth of a second at a time, and closing the mic throws away the piece
+        // still being filled and any on its way: listen a moment longer so the end of the last word gets in.
+        let id = startID
+        try? await Task.sleep(for: .milliseconds(300))
+        // Called off meanwhile (a second tap, a sent message, the keyboard closing): cancel() already ended it.
+        guard id == startID else { return "" }
         capture.stop()
         capture.onSamples = nil
         guard usingBlend else { return await words.finish() }

@@ -265,6 +265,8 @@ final class KeyboardModel: ObservableObject {
     /// The take's words as they only ever grow: typed once, never deleted or retyped, and a pause keeps
     /// everything said before it.
     private var live = LiveWords()
+    /// The take's newest transcript as heard, every word including the newest, which waits for the next word.
+    private var lastLive = ""
     /// Characters of `live.text` already left where you typed while the take listened. Only what's said
     /// after them goes in, at the cursor.
     private var placed = 0
@@ -642,7 +644,12 @@ final class KeyboardModel: ObservableObject {
                 mic = .transcribing
             }
         case .transcribing:
-            // Already stopping: a second tap ends it now. Words already in the field stay.
+            // Already stopping: a second tap ends it now. Words already in the field stay, and the newest word
+            // heard goes in too: it waits for the word after it, so ending here used to drop it every time.
+            if listeningLocally, !lastLive.isEmpty {
+                releaseHeldNow()
+                showLive(lastLive, final: true)
+            }
             cutTakeShort(note: "mic tapped again while finishing")
         }
         refresh()
@@ -753,12 +760,14 @@ final class KeyboardModel: ObservableObject {
         if !Self.patchedMethods.isEmpty { MicTrace.step("patched: " + Self.patchedMethods.joined(separator: ", ")) }
         MicTrace.step("memory before the mic: \(left) MB left; \(MemoryReport.summary)")
         local.singleModel = left < Self.blendMinimumMB
+        lastLive = ""
         beginLive()
         takeID += 1
         let take = takeID
         // A take that was called off (a tap, or the message was sent) types nothing more.
         local.onLiveText = { [weak self] text in
             guard let self, self.takeID == take else { return }
+            self.lastLive = text
             self.showLive(text)
         }
         local.score = { [weak self] word, previous in

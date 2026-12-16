@@ -236,6 +236,9 @@ struct KeyboardView: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(model.mic == .listening ? Color.white : Color.hkLabel)
             }
+            // The whole 48-point spot beside the suggestions takes the tap, not just the 34-point circle in it
+            // (taps around the circle used to do nothing). The circle looks and sits the same.
+            .frame(width: 48, height: model.toolbarHeight)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
