@@ -76,8 +76,9 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         openBegan = CACurrentMediaTime()
         typingProxy.forget()
-        // The Duo shows no globe of its own under third-party keyboards, so Hushkeys always draws one there.
-        model.showsGlobe = readNeedsGlobe() || DuoScreen.isDuo
+        // The Duo: no globe key (Hushkeys is the only keyboard there, so it had nothing to switch to). Other
+        // iPhones follow iOS, as before.
+        model.showsGlobe = DuoScreen.isDuo ? false : readNeedsGlobe()
         model.hasFullAccess = hasFullAccess
         if hasFullAccess { Prefs.noteKeyboardHasFullAccess() }
         model.isLandscape = traitCollection.verticalSizeClass == .compact
