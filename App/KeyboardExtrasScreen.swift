@@ -31,7 +31,7 @@ struct KeyboardExtrasScreen: View {
             }
 
             Section {
-                Toggle("Split keyboard when sideways", isOn: $split)
+                Toggle("Split keyboard when sideways or on the Duo open", isOn: $split)
                     .onChange(of: split) { _, on in Prefs.splitLandscape = on }
                 Picker("One-handed", selection: $oneHanded) {
                     ForEach(OneHanded.allCases) { Text($0.title).tag($0) }

@@ -14,7 +14,7 @@ extension KeyboardModel: KeyGridHost {
             rowHeight: rowHeight,
             bottomTrim: bottomTrim,
             bottomRowExtra: bottomRowExtra,
-            split: isLandscape && splitLandscape && !isNumeric && oneHanded == .off,
+            split: splitOn,
             heatOverlay: heatOverlay || Theme.thermal,
             aimOverlay: aimOverlay,
             heatAtFinger: heatAtFinger,

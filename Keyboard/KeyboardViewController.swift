@@ -76,7 +76,8 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         openBegan = CACurrentMediaTime()
         typingProxy.forget()
-        model.showsGlobe = needsInputModeSwitchKey
+        // The Duo shows no globe of its own under third-party keyboards, so Hushkeys always draws one there.
+        model.showsGlobe = readNeedsGlobe() || DuoScreen.isDuo
         model.hasFullAccess = hasFullAccess
         if hasFullAccess { Prefs.noteKeyboardHasFullAccess() }
         model.isLandscape = traitCollection.verticalSizeClass == .compact
@@ -136,6 +137,16 @@ final class KeyboardViewController: UIInputViewController {
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         model.isLandscape = traitCollection.verticalSizeClass == .compact
+        // The Duo's inner screen gives the keyboard about 655 pt upright and 801 pt sideways; the cover screen
+        // and other iPhones give 440 or less upright. iOS tells keyboards nothing about the fold, so the width
+        // is what decides the layout.
+        let width = view.bounds.width
+        let wide = width >= DuoScreen.wideWidth
+        if width > 0, abs(width - model.keyboardWidth) >= 1 { model.keyboardWidth = width }
+        if width > 0, wide != model.wideScreen {
+            model.wideScreen = wide
+            KeyboardHealth.appendNow("keyboard is \(Int(width)) pt wide: \(wide ? "big-screen layout" : "phone layout")")
+        }
     }
 
     override func textDidChange(_ textInput: UITextInput?) {
@@ -145,7 +156,22 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func applyAppearance() {
-        view.overrideUserInterfaceStyle = textDocumentProxy.keyboardAppearance == .dark ? .dark : .unspecified
+        var dark = false
+        if let exception = HKCatchException({ dark = self.textDocumentProxy.keyboardAppearance == .dark }) {
+            KeyboardHealth.appendNow("iOS failed to say the field's appearance: \(exception.name.rawValue) \(exception.reason ?? "")")
+        }
+        view.overrideUserInterfaceStyle = dark ? .dark : .unspecified
+    }
+
+    /// Whether iOS wants a globe key. On Dec 12 iOS threw inside this question as the keyboard opened on the
+    /// Duo and the exception took the keyboard down. Now it's caught, noted in the health log, and the globe shows.
+    private func readNeedsGlobe() -> Bool {
+        var needs = true
+        if let exception = HKCatchException({ needs = self.needsInputModeSwitchKey }) {
+            KeyboardHealth.appendNow("iOS failed to say whether to show the globe key: \(exception.name.rawValue) \(exception.reason ?? ""); showing it")
+            needs = true
+        }
+        return needs
     }
 
     /// The app this keyboard is typing into. Private and empty since iOS 26.4; the app has its own way then.
@@ -260,6 +286,10 @@ final class KeyboardModel: ObservableObject {
     @Published var showsGlobe = true
     @Published var hasFullAccess = false
     @Published var isLandscape = false { didSet { if isLandscape != oldValue { onResize?() } } }
+    /// The keyboard is on a big screen (the iPhone Duo open): keys split under each thumb, tools in the middle.
+    @Published var wideScreen = false
+    /// The keyboard's own width, for the big screen's middle tools.
+    @Published var keyboardWidth: CGFloat = 0
     /// Loudness of the mic, 0...1, while the keyboard listens by itself.
     @Published var level: Float = 0
     /// Bumped when the theme changes so every view repaints.

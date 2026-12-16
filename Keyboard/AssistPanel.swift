@@ -355,6 +355,11 @@ private struct ToolsTab: View {
                     tool("Right hand", "keyboard.onehanded.right", on: model.oneHanded == .right) {
                         model.setOneHanded(model.oneHanded == .right ? .off : .right); model.panelOpen = false
                     }
+                    if model.wideScreen || model.isLandscape {
+                        tool("Split", "rectangle.split.2x1", on: model.splitLandscape) {
+                            model.setSplit(!model.splitLandscape); model.panelOpen = false
+                        }
+                    }
                 }
                 Text((model.size == .full ? "Slim hides the number row \(model.sizePlace)." : "Slim \(model.sizePlace).")
                      + " Hold the space bar and slide to move the cursor.")

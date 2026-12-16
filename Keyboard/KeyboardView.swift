@@ -14,10 +14,13 @@ struct KeyboardView: View {
                     // and later glass that's faded in from nothing can stay invisible (Apple forum thread
                     // 808410): the keys' glass flickered away. Never faded, never removed.
                     Group {
-                        if model.oneHanded != .off && !model.isLandscape {
+                        if model.oneHanded != .off && !model.isLandscape && !model.wideScreen {
                             oneHandedKeys
                         } else {
                             KeyGrid(model: model)
+                                .overlay(alignment: .top) {
+                                    if model.showsMiddleTools { MiddleTools(model: model) }
+                                }
                         }
                     }
                     .offset(y: keysCovered ? 3000 : 0)
@@ -488,5 +491,69 @@ struct EdgeMask: View {
                 }
             }
         }
+    }
+}
+
+/// The iPhone Duo open: the mic, emoji, the panel, undo and join in the gap between the split halves.
+/// It stops above the space bar, and keeps a margin on each side so a slip off a key still types that key.
+struct MiddleTools: View {
+    @ObservedObject var model: KeyboardModel
+
+    var body: some View {
+        // Same gap as the key grid's split (26% of the width), less the margins the keys keep. Only the tools
+        // themselves take touches; everything around them is the keys underneath.
+        let gap = (model.keyboardWidth * 0.26).rounded()
+        let width = max(60, gap - 28)
+        let height = max(60, model.gridHeight - model.rowHeight - 6)
+        VStack(spacing: 6) {
+            Button { model.micTapped() } label: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(model.mic == .listening ? Color.hkListening : Color.hkSpecial)
+                    if model.mic == .listening {
+                        LevelBars(level: model.level, color: .white).frame(width: 34, height: 20)
+                    } else {
+                        Image(systemName: model.mic == .transcribing ? "ellipsis" : "mic.fill")
+                            .font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(Color.hkLabel)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!model.hasFullAccess)
+            .opacity(model.hasFullAccess ? 1 : 0.4)
+            .accessibilityLabel(model.mic == .listening ? "Stop dictation" : "Dictate")
+
+            HStack(spacing: 6) {
+                tool("face.smiling", "Emoji, stickers and GIFs") {
+                    withAnimation(.easeOut(duration: 0.18)) { model.panelOpen = false; model.emojiOpen = true }
+                }
+                tool("chevron.up", "More: replies, clipboard, tone, translate") {
+                    withAnimation(.easeOut(duration: 0.18)) { model.emojiOpen = false; model.panelOpen = true }
+                }
+            }
+            HStack(spacing: 6) {
+                tool("arrow.uturn.backward", "Undo") { model.undoLast() }
+                    .opacity(model.canUndo ? 1 : 0.4)
+                    .disabled(!model.canUndo)
+                tool("rectangle.compress.horizontal", "Join the keys") { model.setSplit(false) }
+            }
+        }
+        .frame(width: width, height: height)
+        .padding(.top, 4)
+    }
+
+    private func tool(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(Color.hkLabel)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.hkSpecial.opacity(0.7), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }

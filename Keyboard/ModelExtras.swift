@@ -36,6 +36,17 @@ extension KeyboardModel {
         size = new
     }
 
+    /// Sideways, or on the Duo's big screen: the keys part in the middle, half under each thumb.
+    var splitOn: Bool { (isLandscape || wideScreen) && splitLandscape && !isNumeric && oneHanded == .off }
+
+    /// The big screen's middle tools sit in the gap between the halves.
+    var showsMiddleTools: Bool { wideScreen && splitOn && layer == .letters && !t9On }
+
+    func setSplit(_ on: Bool) {
+        Prefs.splitLandscape = on
+        splitLandscape = on
+    }
+
     func setOneHanded(_ new: OneHanded) {
         Prefs.oneHanded = new
         oneHanded = new
