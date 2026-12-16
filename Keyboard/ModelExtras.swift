@@ -42,6 +42,11 @@ extension KeyboardModel {
     /// The big screen's middle tools sit in the gap between the halves.
     var showsMiddleTools: Bool { wideScreen && splitOn && layer == .letters && !t9On }
 
+    func setWriting(_ on: Bool) {
+        Prefs.strokeWriting = on
+        writingOn = on
+    }
+
     func setSplit(_ on: Bool) {
         Prefs.splitWanted = on
         splitLandscape = on

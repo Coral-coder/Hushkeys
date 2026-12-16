@@ -215,11 +215,41 @@ final class Corrector {
         // A long word with a letter or two missing is rarely anything but the word you meant, so it needs
         // less to go on than a short one ("delibrately", "keybord", "diagnostc" were left alone before).
         let floor: Float = word.count >= 7 ? 2.0 : (word.count >= 5 ? 2.5 : Self.autocorrectFloor)
-        guard let best = options.first, best.score >= floor else { return nil }
+        guard let best = options.first, best.score >= floor else { return checkerFix(word) }
         // A close call between two words is the context guessing, not a clear fix: leave the word for you
         // to pick from the suggestions instead of swapping it on the space.
         if options.count > 1, best.score - options[1].score < Self.autocorrectMargin { return nil }
         return matchCase(best.word, like: word)
+    }
+
+    /// A word the bundled list of 50,000 doesn't have ("autocorrwct" for "autocorrect"): Apple's on-device spell
+    /// checker's guess, only for a word of six letters or more, only when the guess is one slip away (a
+    /// neighbouring key, or one letter missing or extra) and no other guess is that close.
+    private func checkerFix(_ word: String) -> String? {
+        guard word.count >= 6, correctsSpelling, word.allSatisfy({ $0.isLetter }) else { return nil }
+        // The suggestion bar and the space both ask about the same word: the spell checker runs once for it.
+        if let cached = checkerFixCache, cached.word == word, cached.language == language { return cached.fix }
+        let fix = checkerFixNow(word)
+        checkerFixCache = (word, language, fix)
+        return fix
+    }
+    private var checkerFixCache: (word: String, language: String, fix: String?)?
+
+    private func checkerFixNow(_ word: String) -> String? {
+        let typed = Array(word.lowercased())
+        let close = checkerGuesses(word).filter { guess in
+            // A guess with a capital the word didn't have is a name, not a fix.
+            guard guess.allSatisfy({ $0.isLetter }), guess.lowercased() != String(typed),
+                  guess.first?.isUppercase != true || word.first?.isUppercase == true else { return false }
+            let g = Array(guess.lowercased())
+            if g.count == typed.count {
+                let differ = typed.indices.filter { typed[$0] != g[$0] }
+                return differ.count == 1 && Self.neighbours(typed[differ[0]]).contains(g[differ[0]])
+            }
+            return abs(g.count - typed.count) == 1 && Self.distance(guess, word) == 1
+        }
+        guard close.count == 1, let fix = close.first else { return nil }
+        return matchCase(fix, like: word)
     }
 
     /// Up to `limit` fixes for a misspelled word, best first.

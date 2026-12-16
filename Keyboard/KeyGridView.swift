@@ -44,6 +44,11 @@ protocol KeyGridHost: AnyObject {
     /// How likely each letter a to z is to come next in the word being typed (log10 odds), or nil when no
     /// guess applies (switched off, not English, a password, or no word starts this way).
     func letterOdds() -> [Float]?
+    /// How likely the word being typed is to end right here, on the same scale as `letterOdds` (0 when it isn't
+    /// a word yet), or nil when no word is in progress or no guess applies.
+    func wordEndOdds() -> Float?
+    /// The next space landed in the top half of the space bar right under this letter's key (nil: it didn't).
+    func noteSpaceUnder(_ letter: String?)
 }
 
 /// The keys. Drawn and handled in UIKit so several fingers at once work like Apple's keyboard
@@ -88,6 +93,8 @@ final class KeyGridView: UIView {
         var spaceLabel: String?
         /// Touch diagnostics: report what every press became, on the strip above the keys.
         var diagnostics = false
+        /// Writing (Tools > Write): the letter keys make way for a pad you write one letter at a time on.
+        var writing = false
     }
 
     private(set) var config = Config()
@@ -108,8 +115,14 @@ final class KeyGridView: UIView {
     private let popup = KeyPopupView()
     private let alternates = AlternatesView()
     private let trail = SwipeTrailView()
+    /// Writing: the pad in the letter keys' place, and what the last stroke was read as, so that writing over a
+    /// misread letter (delete, then the letter again) teaches it how you write that letter.
+    private let pad = UIView()
+    private let padHint = UILabel()
+    private var lastStroke: (shape: [CGPoint], symbol: StrokeRecognizer.Symbol)?
+    private var rejectedStroke: [CGPoint]?
 
-    private enum Mode { case tap, swipe, alternates, cursor, delete, globe, inert }
+    private enum Mode { case tap, swipe, alternates, cursor, delete, globe, inert, stroke }
 
     /// What became of every finger on the keys since the keyboard opened, written to the health log when it
     /// closes. It shows whether a press you felt was missed reached the keys at all, and if it did, what it
@@ -194,6 +207,16 @@ final class KeyGridView: UIView {
         addSubview(glassContainer)
         popup.isHidden = true
         alternates.isHidden = true
+        pad.isUserInteractionEnabled = false
+        pad.isHidden = true
+        pad.layer.cornerRadius = 12
+        pad.layer.cornerCurve = .continuous
+        pad.layer.borderWidth = 1
+        padHint.text = "write"
+        padHint.font = .systemFont(ofSize: 13, weight: .medium)
+        padHint.textAlignment = .center
+        pad.addSubview(padHint)
+        insertSubview(pad, aboveSubview: glassContainer)
         addSubview(popup)
         addSubview(alternates)
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: KeyGridView, _) in view.refreshColors() }
@@ -225,6 +248,7 @@ final class KeyGridView: UIView {
             rebuildKeys(keeping: held)
         }
         refreshLabels()
+        refreshWriting()
         if overlaysChanged || rebuild { refreshOverlays(reload: overlaysChanged) }
         setNeedsLayout()
         if !held.isEmpty {
@@ -540,8 +564,32 @@ final class KeyGridView: UIView {
         for key in keys { key.view.configure(kind: key.spec.kind, config: config, numberRow: config.rows[key.row].isNumberRow) }
     }
 
+    /// Writing on: letter keys hidden and the pad over the space they took; off: the keys as they were.
+    private func refreshWriting() {
+        var area = CGRect.null
+        for key in keys {
+            let isLetter: Bool = { if case .letter = key.spec.kind { return true }; return false }()
+            let hide = config.writing && isLetter
+            if key.view.isHidden != hide { key.view.isHidden = hide; key.glass.isHidden = hide }
+            if hide, key.visual.width > 0 { area = area.union(key.visual) }
+        }
+        pad.isHidden = area.isNull
+        guard !area.isNull else { return }
+        pad.frame = area
+        padHint.frame = pad.bounds
+        refreshPadColors()
+    }
+
+    private func refreshPadColors() {
+        let label = Theme.label.resolvedColor(with: traitCollection)
+        pad.backgroundColor = Theme.key.resolvedColor(with: traitCollection).withAlphaComponent(0.35)
+        pad.layer.borderColor = label.withAlphaComponent(0.18).cgColor
+        padHint.textColor = label.withAlphaComponent(0.3)
+    }
+
     private func refreshColors() {
         trail.color = Theme.swipeTrail.resolvedColor(with: traitCollection).withAlphaComponent(0.9)
+        if !pad.isHidden { refreshPadColors() }
         // Amber VFD: the whole grid is one panel of unlit dots; keys light the dots they cover.
         backgroundColor = Theme.vfd ? UIColor(patternImage: VFD.unlitTile(scale: VFD.scale(traitCollection))) : .clear
         keys.forEach { $0.view.refreshShadow() }
@@ -621,6 +669,7 @@ final class KeyGridView: UIView {
             }
             y += height
         }
+        refreshWriting()
         refreshOverlays(reload: false)
         refreshColors()
     }
@@ -706,13 +755,15 @@ final class KeyGridView: UIView {
         }
     }
 
-    private func keyIndex(at point: CGPoint) -> Int? {
+    /// `landing`: the finger just came down here (only then may the top edge of the space bar go to a letter).
+    private func keyIndex(at point: CGPoint, landing: Bool = false) -> Int? {
         if let i = keys.firstIndex(where: { $0.hit.contains(point) }) {
             // A touch inside a key's own area always goes to that key. Build 33 to 39 could hand it to a
             // neighbouring space, shift, delete, return or 123 key (or from those to a letter) when the learned
             // aim pointed that way. That redirect is gone; what was learned is kept and still shows as aim dots.
             // Touch calibration: if your taps usually land a little low or to one side, read this tap as if it
             // landed where you aimed. Only ever between letter keys, never onto space, shift or a digit.
+            if keys[i].spec.kind == .space { return landing && !config.writing ? letterOverSpace(i, at: point) ?? i : i }
             guard case .letter = keys[i].spec.kind else { return i }
             // Half the learned offset, and never more than a sixth of a key, so a tap near an edge still types
             // the key it's on unless your aim is clearly off.
@@ -759,6 +810,48 @@ final class KeyGridView: UIView {
         }
         if best != k { likelyMovedFrom = k }
         return best
+    }
+
+    /// The letter keys sitting right above the space bar, each with how far across it reaches.
+    private func lettersOverSpace(_ s: Int) -> [(index: Int, slot: Int, visual: CGRect)] {
+        let bar = keys[s].visual
+        return keys.indices.compactMap { j -> (index: Int, slot: Int, visual: CGRect)? in
+            guard case .letter(let m) = keys[j].spec.kind, let slot = Self.letterSlot(m) else { return nil }
+            let w = keys[j].visual
+            // The row just above: its keys end a key gap above the bar, not a whole row.
+            guard w.maxY <= bar.minY + 1, bar.minY - w.maxY < config.rowHeight * 0.5,
+                  w.maxX > bar.minX, w.minX < bar.maxX else { return nil }
+            return (index: j, slot: slot, visual: w)
+        }
+    }
+
+    /// A word that isn't finished yet can't end with a space, so the letter over the space bar reaches a little way
+    /// down into the bar's top edge, the same way a likely next letter reaches into its neighbour ("missi" with
+    /// the thumb on the line between n and space: n). Only when that letter is clearly likelier next than the
+    /// word ending here, never in the bar's lower four fifths, and never with no word in progress.
+    private func letterOverSpace(_ s: Int, at point: CGPoint) -> Int? {
+        let bar = keys[s].visual
+        guard point.y < bar.minY + bar.height * 0.2, let end = host?.wordEndOdds(),
+              let odds = host?.letterOdds(), odds.count == 26,
+              let above = lettersOverSpace(s).first(where: { point.x >= $0.visual.minX && point.x <= $0.visual.maxX })
+        else { return nil }
+        // How many times likelier the letter is than the word ending here, in powers of ten (see `likelier`).
+        let lead = odds[above.slot] - end
+        guard lead > 0.3 else { return nil }
+        let reach = CGFloat(min(1, lead / 1.5))
+        guard point.y <= above.visual.maxY + above.visual.height * 0.3 * reach else { return nil }
+        likelyMovedFrom = s
+        return above.index
+    }
+
+    /// The letter whose key is right above a space press that landed in the top half of the bar, for reading
+    /// "a d" as "and" once the next word shows the space made no sense.
+    private func letterUnderSpace(_ s: Int, at point: CGPoint) -> String? {
+        let bar = keys[s].visual
+        guard point.y < bar.midY,
+              let above = lettersOverSpace(s).first(where: { point.x >= $0.visual.minX && point.x <= $0.visual.maxX }),
+              case .letter(let l) = keys[above.index].spec.kind else { return nil }
+        return l
     }
 
     /// a to z as 0 to 25, for a letter key's label.
@@ -843,9 +936,17 @@ final class KeyGridView: UIView {
             if state.lagMs > 50 { Self.tally.slow += 1 }
             Self.tally.maxLagMs = max(Self.tally.maxLagMs, state.lagMs)
             likelyMovedFrom = nil
-            guard let k = keyIndex(at: point) else {
+            guard let k = keyIndex(at: point, landing: true) else {
                 state.mode = .inert
                 diag("no keys laid out yet, press dropped", problem: true)
+                continue
+            }
+            if config.writing, case .letter = keys[k].spec.kind {
+                // Writing: a finger on the pad starts a stroke, read as a letter when it lifts.
+                state.mode = .stroke
+                state.hold?.cancel()
+                bringSubviewToFront(trail)
+                trail.begin(at: point)
                 continue
             }
             state.key = k
@@ -880,6 +981,7 @@ final class KeyGridView: UIView {
                 host?.globe(from: self, with: event)
             case .delete:
                 state.mode = .delete
+                strokeDeleted()
                 host?.deleteBackward(word: false)
                 startRepeating(state)
             case .shift:
@@ -942,6 +1044,11 @@ final class KeyGridView: UIView {
                     state.points.append(point)
                     trail.add(point)
                     sentenceStep(state, at: point)
+                }
+            case .stroke:
+                if let last = state.points.last, hypot(point.x - last.x, point.y - last.y) > 1.5 {
+                    state.points.append(point)
+                    trail.add(point)
                 }
             case .alternates:
                 if alternates.select(atX: convert(point, to: alternates).x) { host?.cursorStep() }
@@ -1012,6 +1119,10 @@ final class KeyGridView: UIView {
                     diag("held \(diagName(state.key)) for accents, lifted off the list: nothing typed", problem: true)
                 }
                 alternates.isHidden = true
+            case .stroke:
+                trail.end()
+                state.points.append(touch.location(in: self))
+                finishStroke(state.points)
             case .globe:
                 host?.globe(from: self, with: event)
             case .cursor:
@@ -1030,6 +1141,8 @@ final class KeyGridView: UIView {
         for touch in set {
             guard let state = touches.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
             if state.mode == .globe { host?.globe(from: self, with: event) }
+            // A stroke iOS took back part way is dropped, not read: half a letter reads as the wrong one.
+            if state.mode == .stroke { diag("iOS took back a stroke part way: nothing typed", problem: true); continue }
             // iOS takes a touch back for its own gestures (the bottom edge, the sides). A press on a letter,
             // space or return that hadn't become a slide or an accent pick was still a press on that key, so it
             // types. Builds 34 to 40 only kept ones shorter than 0.4 s, and never return.
@@ -1069,6 +1182,8 @@ final class KeyGridView: UIView {
 
     private func commit(_ state: TouchState) {
         state.committed = true
+        lastStroke = nil
+        rejectedStroke = nil
         guard let k = state.key else { return }
         Self.tally.typed += 1
         keys[k].view.setPressed(false)
@@ -1081,7 +1196,10 @@ final class KeyGridView: UIView {
             host?.noteTap(tapOffsets(state.start))
             host?.typeLetter(l, near: lettersNear(state.start))
         case .text(let t): host?.typeText(t)
-        case .space: host?.typeSpace(); refreshAim()
+        case .space:
+            host?.noteSpaceUnder(letterUnderSpace(k, at: state.start))
+            host?.typeSpace()
+            refreshAim()
         case .ret: host?.typeReturn(); refreshAim()
         case .layer(let layer): host?.switchLayer(layer)
         case .language: host?.nextLanguage()
@@ -1235,6 +1353,56 @@ final class KeyGridView: UIView {
         host?.cursorStep()
         // Trackpad: the keys go blank while you slide, like Apple's keyboard.
         UIView.animate(withDuration: 0.15) { self.keys.forEach { $0.view.alpha = 0.25 } }
+    }
+
+    // MARK: Writing
+
+    /// A stroke on the writing pad has ended: type what it was read as.
+    private func finishStroke(_ points: [CGPoint]) {
+        guard let read = StrokeRecognizer.shared.recognise(points), let best = read.matches.first else {
+            diag("a dot on the writing pad: nothing typed", problem: false)
+            return
+        }
+        switch best.symbol {
+        case .space:
+            lastStroke = nil
+            rejectedStroke = nil
+            host?.keyDown(.space)
+            host?.noteSpaceUnder(nil)
+            host?.typeSpace()
+        case .delete:
+            host?.keyDown(.delete)
+            strokeDeleted()
+            host?.deleteBackward(word: false)
+        case .letter(let l):
+            // A letter written right after deleting a misread one: the misread stroke was this letter.
+            if let rejected = rejectedStroke { StrokeRecognizer.shared.learn(rejected, as: best.symbol) }
+            rejectedStroke = nil
+            lastStroke = (read.shape, best.symbol)
+            // The next likeliest letters go with it, nearer the closer they were, so autocorrect can still mend a
+            // misread letter from the rest of the word, the way it does for a tap between two keys.
+            var near: [Character: Float] = [:]
+            for match in read.matches.prefix(4) {
+                guard case .letter(let other) = match.symbol, let c = other.first else { continue }
+                let d = Float((match.distance - best.distance) * 10)
+                if d < 1.8 { near[c] = d }
+            }
+            host?.keyDown(.letter(l))
+            host?.noteTap([:])
+            host?.typeLetter(l, near: near)
+        }
+        if config.diagnostics {
+            let others = read.matches.dropFirst().prefix(2)
+                .map { "\($0.symbol.key) \(String(format: "%.2f", $0.distance))" }.joined(separator: ", ")
+            diag("wrote \(best.symbol.key) \(String(format: "%.2f", best.distance))  next: \(others)", problem: false,
+                 checkApp: true)
+        }
+    }
+
+    /// Delete right after a written letter: that stroke was misread, and the letter written next is what it was.
+    private func strokeDeleted() {
+        if let last = lastStroke, case .letter = last.symbol { rejectedStroke = last.shape } else { rejectedStroke = nil }
+        lastStroke = nil
     }
 
     // MARK: Popups

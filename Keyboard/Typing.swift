@@ -8,7 +8,7 @@ extension KeyboardModel: KeyGridHost {
             shift: shift,
             returnLabel: returnLabel,
             returnIsAction: returnIsAction,
-            swipeEnabled: swipeEnabled && !t9On && layer == .letters && language.allowsSwipe,
+            swipeEnabled: swipeEnabled && !t9On && !writingOn && layer == .letters && language.allowsSwipe,
             swipeSensitivity: swipeSensitivity,
             numberRowHeight: numberRowHeight,
             rowHeight: rowHeight,
@@ -25,7 +25,8 @@ extension KeyboardModel: KeyGridHost {
             languageLabel: language.shortLabel,
             languageChoices: enabledLanguages.map(\.shortLabel),
             spaceLabel: spaceFlash,
-            diagnostics: diagnosticsOn)
+            diagnostics: diagnosticsOn,
+            writing: writingOn && layer == .letters && !t9On && !isNumeric && language.allowsSwipe)
     }
 
     /// The key rows for the current layer, built once per change of what they depend on.
@@ -101,6 +102,21 @@ extension KeyboardModel: KeyGridHost {
         let odds = word.count > 24 ? nil : lexicon.nextLetterOdds(after: word)
         letterOddsCache = (word, odds)
         return odds
+    }
+
+    /// How likely the word typed so far is to be the whole word, on `letterOdds`' scale: its frequency when it's
+    /// in the word list, 0 when no word is spelled this way. Nil with no word in progress, wherever `letterOdds`
+    /// is nil, and for a word of yours or a contact the list doesn't have (those stay as typed).
+    func wordEndOdds() -> Float? {
+        guard !lastInsertWasSwipe, letterOdds() != nil, let lexicon = corrector.lexicon else { return nil }
+        let word = currentWord.replacingOccurrences(of: "’", with: "'").lowercased()
+        guard !word.isEmpty else { return nil }
+        if let zipf = lexicon.frequency(of: word) { return zipf }
+        return corrector.isListed(word) ? nil : 0
+    }
+
+    func noteSpaceUnder(_ letter: String?) {
+        spaceUnder = letter.flatMap { $0.lowercased().first }
     }
 
     /// Calibration for keys other than letters. Each press waits for the next one: if the next press is delete
@@ -326,6 +342,8 @@ extension KeyboardModel: KeyGridHost {
     }
 
     func typeSpace() {
+        let under = spaceUnder
+        spaceUnder = nil
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
             TypingStats.shared.keystroke(secure: self.statsOff)
@@ -360,7 +378,7 @@ extension KeyboardModel: KeyGridHost {
                 self.lastCorrection = nil
                 self.fragmentRun = []
             } else {
-                self.commitWord(separator: " ")
+                self.commitWord(separator: " ", spaceUnder: under)
             }
             self.lastSwipe = nil
             self.lastInsertWasSwipe = false
@@ -533,7 +551,7 @@ extension KeyboardModel: KeyGridHost {
     /// Besides single-word fixes, it mends the two messes fast typing makes: a stray space inside a word
     /// ("b uh ild" -> "build") and words run together ("shiwubgmy" -> "showing my"). Backspace right after
     /// puts back exactly what you typed.
-    private func commitWord(separator: String) {
+    private func commitWord(separator: String, spaceUnder: Character? = nil) {
         guard let proxy = proxy() else { return }
         let word = currentWord
         let around = typingContext()
@@ -550,6 +568,8 @@ extension KeyboardModel: KeyGridHost {
         wordTaps = nil
         wordTapOffsets = nil
         let run = fragmentRun
+        let gapLetter = fragmentGapLetter
+        fragmentGapLetter = nil
         let runFresh = fragmentRunAt.map { Date().timeIntervalSince($0) < 4 } ?? false
 
         // A long run of letters that a single fix only reaches by changing two or more letters is more likely
@@ -564,7 +584,7 @@ extension KeyboardModel: KeyGridHost {
         }
 
         if !word.isEmpty, autocorrectOn, corrector.isEnglish, runFresh, !run.isEmpty,
-           let join = joinedFix(word, run: run, around) {
+           let join = joinedFix(word, run: run, gapLetter: gapLetter, around) {
             // A stray space split a word: take the pieces back out and type the whole word.
             let span = join.pieces.joined(separator: " ")
             for _ in 0..<span.count { proxy.deleteBackward() }
@@ -623,6 +643,7 @@ extension KeyboardModel: KeyGridHost {
         // Keep the run of quickly typed words going only across plain spaces.
         if separator == " ", !word.isEmpty {
             fragmentRun = lastCorrection == nil ? Array((run + [word]).suffix(2)) : []
+            fragmentGapLetter = lastCorrection == nil ? spaceUnder : nil
             fragmentRunAt = Date()
         } else {
             fragmentRun = []
@@ -679,7 +700,10 @@ extension KeyboardModel: KeyGridHost {
 
     /// The word the last one or two space-separated pieces plus `word` were meant to be, when at least one
     /// piece isn't a word and the joined letters are one (or one slip away from one).
-    private func joinedFix(_ word: String, run: [String], _ around: TypingContext) -> (word: String, pieces: [String])? {
+    /// `gapLetter`: the letter right above where the space before `word` landed, when it landed high on the
+    /// space bar. Then that letter, not the space, may be what was meant: "a d" -> "and".
+    private func joinedFix(_ word: String, run: [String], gapLetter: Character?,
+                           _ around: TypingContext) -> (word: String, pieces: [String])? {
         guard context.hasSuffix(word) else { return nil }
         let deadline = CFAbsoluteTimeGetCurrent() + Self.fixBudget
         var best: (word: String, pieces: [String], score: Float)?
@@ -688,25 +712,39 @@ extension KeyboardModel: KeyGridHost {
             let pieces = Array(run.suffix(count)) + [word]
             let span = pieces.joined(separator: " ")
             // Only when a piece is no word at all: a rarer real word, a name or one of yours stays as typed.
-            guard context.hasSuffix(span), pieces.contains(where: { !isWholeWord($0) && !corrector.isKnown($0) }) else { continue }
+            // With a letter under the space, a piece that isn't in the word list is enough ("d" in "a d": the
+            // spell checker may take a lone letter).
+            guard context.hasSuffix(span) else { continue }
+            let noWord = pieces.contains(where: { !isWholeWord($0) && !corrector.isKnown($0) })
+            let underLetter = count == 1 && gapLetter != nil && pieces.contains(where: { !isWholeWord($0) })
+            guard noWord || underLetter else { continue }
             let joined = pieces.joined()
-            guard joined.count >= 3, joined.count <= 24 else { continue }
+            guard joined.count >= 2, joined.count <= 24 else { continue }
             // The text before the pieces is what the joined word follows.
             let before = String(context.dropLast(span.count)).split(whereSeparator: { !$0.isLetter && $0 != "'" })
             let ctx = TypingContext(previous: before.last.map { String($0) }, previous2: before.dropLast().last.map { String($0) })
-            let candidate: String
-            var score: Float
-            if isWholeWord(joined), commonness(joined.lowercased()) >= 3 {
+            var candidate = ""
+            var score = -Float.infinity
+            if !noWord || joined.count < 3 {
+                // Only the letter under the space can mend this one (below).
+            } else if isWholeWord(joined), commonness(joined.lowercased()) >= 3 {
                 candidate = joined
                 score = corrector.score(joined.lowercased(), ctx)
             } else if let fix = corrector.autocorrection(for: joined, ctx), abs(fix.count - joined.count) <= 1,
                       !fix.contains(" ") {
                 candidate = fix
                 score = corrector.score(fix.lowercased(), ctx) - 1.5
-            } else {
-                continue
             }
-            if score >= 3, score > (best?.score ?? -.infinity) {
+            // The space landed high on the bar right under a letter: that letter in its place. Where the finger
+            // landed backs this reading, so it gets a small lift over the pieces simply joined.
+            if underLetter, let letter = gapLetter {
+                let filled = pieces[0] + String(letter) + pieces[1]
+                if isWholeWord(filled), commonness(filled.lowercased()) >= 3 {
+                    let filledScore = corrector.score(filled.lowercased(), ctx) + 0.5
+                    if filledScore > score { candidate = filled; score = filledScore }
+                }
+            }
+            if !candidate.isEmpty, score >= 3, score > (best?.score ?? -.infinity) {
                 best = (corrector.matchCase(candidate, like: pieces[0]), pieces, score)
             }
         }

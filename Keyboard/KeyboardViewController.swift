@@ -318,6 +318,8 @@ final class KeyboardModel: ObservableObject {
     @Published var swipeEnabled = Prefs.swipeTyping
     @Published var swipeSensitivity = Prefs.swipeSensitivity
     @Published var t9On = Prefs.t9Keypad
+    /// Writing letters one stroke at a time (Tools > Write).
+    @Published var writingOn = Prefs.strokeWriting
     /// T9: the keys pressed for the word in progress, what's shown for it, its words and which is shown.
     var t9Digits = ""
     var t9Shown = ""
@@ -419,6 +421,11 @@ final class KeyboardModel: ObservableObject {
     /// Words just ended with a space, fast, in a row: the pieces a stray space may have split ("b uh ild").
     var fragmentRun: [String] = []
     var fragmentRunAt: Date?
+    /// The letter whose key sits right above where the space after the last word in `fragmentRun` landed, when
+    /// it landed in the top half of the space bar: "a d" with that space under n was most likely "and".
+    var fragmentGapLetter: Character?
+    /// Set by the keys just before a space: the letter above where that space landed (see `noteSpaceUnder`).
+    var spaceUnder: Character?
     /// Next-word guesses from Apple's on-device model, when the phone has Apple Intelligence.
     let smart = SmartPredictor()
 
@@ -539,6 +546,7 @@ final class KeyboardModel: ObservableObject {
         swipeEnabled = Prefs.swipeTyping
         swipeSensitivity = Prefs.swipeSensitivity
         t9On = Prefs.t9Keypad
+        writingOn = Prefs.strokeWriting
         if t9On, let lexicon = corrector.lexicon { T9Index.shared.prepare(lexicon) {} }
         autoCapitalizeOn = Prefs.autoCapitalize
         doubleSpaceOn = Prefs.doubleSpacePeriod

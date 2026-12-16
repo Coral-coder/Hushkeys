@@ -83,6 +83,12 @@ enum Prefs {
         set { defaults.set(min(1, max(0, newValue)), forKey: "swipeSensitivity") }
     }
 
+    /// Writing letters one stroke at a time on a pad in the letter keys' place (Tools > Write).
+    static var strokeWriting: Bool {
+        get { bool("strokeWriting", default: false) }
+        set { defaults.set(newValue, forKey: "strokeWriting") }
+    }
+
     /// Letters on a T9 number pad instead of the full keyboard.
     static var t9Keypad: Bool {
         get { bool("t9Keypad", default: false) }
