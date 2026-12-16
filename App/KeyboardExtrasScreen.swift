@@ -3,7 +3,7 @@ import SwiftUI
 /// Switches for the overlays on the keys, the layout, and the writing helpers. Every switch is saved in
 /// the App Group, read by the keyboard when it next comes up, and kept across updates.
 struct KeyboardExtrasScreen: View {
-    @State private var split = Prefs.splitLandscape
+    @State private var split = Prefs.splitWanted
     @State private var oneHanded = Prefs.oneHanded
     @State private var clipboard = Prefs.clipboardTray
     @State private var diagnostics = Prefs.touchDiagnostics
@@ -32,7 +32,7 @@ struct KeyboardExtrasScreen: View {
 
             Section {
                 Toggle(DuoScreen.isDuo ? "Split keyboard when sideways or open" : "Split keyboard when sideways", isOn: $split)
-                    .onChange(of: split) { _, on in Prefs.splitLandscape = on }
+                    .onChange(of: split) { _, on in Prefs.splitWanted = on }
                 Picker("One-handed", selection: $oneHanded) {
                     ForEach(OneHanded.allCases) { Text($0.title).tag($0) }
                 }

@@ -341,7 +341,7 @@ final class KeyboardModel: ObservableObject {
     let touchDiag = TouchDiagnostics()
     /// The app's own text before the cursor, without the keyboard's look-ahead (for diagnostics).
     var rawContext: () -> String? = { nil }
-    @Published var splitLandscape = Prefs.splitLandscape
+    @Published var splitLandscape = Prefs.splitWanted
     @Published var oneHanded = Prefs.oneHanded
     @Published var size: KeyboardSize = .full { didSet { if size != oldValue { onResize?() } } }
     /// Bumped each time the keyboard comes up, so the key overlays read the saved counts again.
@@ -548,7 +548,7 @@ final class KeyboardModel: ObservableObject {
             touchDiag.reset()
             touchDiag.log("--- keyboard opened, build \(KeyboardHealth.build)")
         }
-        splitLandscape = Prefs.splitLandscape
+        splitLandscape = Prefs.splitWanted
         oneHanded = Prefs.oneHanded
         emojiOn = Prefs.emojiSuggestions
         if emojiOn { EmojiNameIndex.shared.prepare() }

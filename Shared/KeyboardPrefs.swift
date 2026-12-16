@@ -71,6 +71,13 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "splitLandscape") }
     }
 
+    /// Whether the keys split. The Duo has its own switch, off unless you turn it on (her ask, Dec 16: original
+    /// keys by default). Every other iPhone reads the sideways switch exactly as before.
+    static var splitWanted: Bool {
+        get { DuoScreen.isDuo ? (defaults.object(forKey: "duoSplit") as? Bool ?? false) : splitLandscape }
+        set { if DuoScreen.isDuo { defaults.set(newValue, forKey: "duoSplit") } else { splitLandscape = newValue } }
+    }
+
     static var oneHanded: OneHanded {
         get { OneHanded(rawValue: defaults.string(forKey: "oneHanded") ?? "") ?? .off }
         set { defaults.set(newValue.rawValue, forKey: "oneHanded") }

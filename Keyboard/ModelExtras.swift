@@ -43,7 +43,7 @@ extension KeyboardModel {
     var showsMiddleTools: Bool { wideScreen && splitOn && layer == .letters && !t9On }
 
     func setSplit(_ on: Bool) {
-        Prefs.splitLandscape = on
+        Prefs.splitWanted = on
         splitLandscape = on
     }
 
