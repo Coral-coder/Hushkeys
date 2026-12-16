@@ -104,8 +104,9 @@ jobs:
   upload:
     needs: plan
     if: needs.plan.outputs.build == 'true'
-    # App Store Connect only accepts builds made with the iOS 26 SDK (Xcode 26) or later.
-    runs-on: macos-26
+    # App Store Connect only accepts builds made with the iOS 26 SDK (Xcode 26) or later. Xcode 27 (iOS 27.1
+    # SDK and later) so the app and keyboard use the iPhone Duo's whole screen instead of compatibility mode.
+    runs-on: xcode-27
     timeout-minutes: 90
     concurrency:
       group: ios-testflight-upload
