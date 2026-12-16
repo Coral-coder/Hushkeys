@@ -4,7 +4,7 @@ import UIKit
 /// on iOS 27.1 and 27.2), so the keyboard goes by its own width: the inner screen gives about 655 pt upright
 /// and 801 pt sideways, the cover screen 452 pt upright.
 enum DuoScreen {
-    /// At or above this the keyboard uses the big-screen layout. Every other iPhone stays below it upright.
+    /// On the Duo only, at or above this the keyboard uses the big-screen layout. Other iPhones never do.
     static let wideWidth: CGFloat = 560
 
     /// iPhone19,4 is the Duo's model name (the name it reports in its own and in the simulator's builds).

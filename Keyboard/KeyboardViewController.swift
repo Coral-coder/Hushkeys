@@ -140,12 +140,15 @@ final class KeyboardViewController: UIInputViewController {
         // The Duo's inner screen gives the keyboard about 655 pt upright and 801 pt sideways; the cover screen
         // and other iPhones give 440 or less upright. iOS tells keyboards nothing about the fold, so the width
         // is what decides the layout.
-        let width = view.bounds.width
-        let wide = width >= DuoScreen.wideWidth
-        if width > 0, abs(width - model.keyboardWidth) >= 1 { model.keyboardWidth = width }
-        if width > 0, wide != model.wideScreen {
-            model.wideScreen = wide
-            KeyboardHealth.appendNow("keyboard is \(Int(width)) pt wide: \(wide ? "big-screen layout" : "phone layout")")
+        // Only on the Duo: every other iPhone keeps its older layout exactly (wideScreen stays false there).
+        if DuoScreen.isDuo {
+            let width = view.bounds.width
+            let wide = width >= DuoScreen.wideWidth
+            if width > 0, abs(width - model.keyboardWidth) >= 1 { model.keyboardWidth = width }
+            if width > 0, wide != model.wideScreen {
+                model.wideScreen = wide
+                KeyboardHealth.appendNow("keyboard is \(Int(width)) pt wide: \(wide ? "big-screen layout" : "phone layout")")
+            }
         }
     }
 

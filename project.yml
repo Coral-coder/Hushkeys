@@ -48,9 +48,6 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         UILaunchScreen: {}
-        # No status bar anywhere in the app (her ask, Dec 16: nothing in Hushkeys needs the clock or stats).
-        UIStatusBarHidden: true
-        UIViewControllerBasedStatusBarAppearance: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown

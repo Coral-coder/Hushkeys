@@ -13,6 +13,8 @@ struct HushkeysApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                // The Duo only: no status bar there. Every other iPhone keeps its status bar as before.
+                .statusBarHidden(DuoScreen.isDuo)
                 .environmentObject(session)
                 .environmentObject(setup)
                 .task {
