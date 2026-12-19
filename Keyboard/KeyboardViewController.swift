@@ -274,6 +274,10 @@ final class KeyboardModel: ObservableObject {
     private var partStart = 0
     /// Live words wait until a moment after your last key, so they never land in the middle of what you type.
     private var liveHoldUntil: CFTimeInterval = 0
+    /// Types the newest word once you go quiet, so the last word never waits for a word after it.
+    private var settleTask: Task<Void, Never>?
+    /// Bumped at each live result and each reset, so a settle only acts on the words it was armed for.
+    private var liveVersion = 0
     private var heldLive: String?
     private var heldFinish: String?
     private var holdTask: Task<Void, Never>?
@@ -320,6 +324,8 @@ final class KeyboardModel: ObservableObject {
     @Published var t9On = Prefs.t9Keypad
     /// Writing letters one stroke at a time (Tools > Write).
     @Published var writingOn = Prefs.strokeWriting
+    /// 0 standard, 1 bigger, 2 biggest (Tools > Keys).
+    @Published var keySize = Prefs.keySize { didSet { if keySize != oldValue { onResize?() } } }
     /// T9: the keys pressed for the word in progress, what's shown for it, its words and which is shown.
     var t9Digits = ""
     var t9Shown = ""
@@ -451,8 +457,11 @@ final class KeyboardModel: ObservableObject {
     var toolbarHeight: CGFloat { isLandscape ? 30 : 34 }
     /// Taken off under the bottom row (the keys stay the same size; only the gap below them shrinks).
     var bottomTrim: CGFloat { 4 }
-    var rowHeight: CGFloat { isLandscape ? 38 : 49 }
-    var numberRowHeight: CGFloat { isLandscape ? 32 : 38 }
+    var rowHeight: CGFloat { ((isLandscape ? 38 : 49) * keyScale).rounded() }
+    var numberRowHeight: CGFloat { ((isLandscape ? 32 : 38) * keyScale).rounded() }
+    /// Bigger keys: taller rows, and narrower gaps so each key is wider too.
+    var keyScale: CGFloat { [1, 1.12, 1.24][keySize] }
+    var keyGap: CGFloat { [6, 4, 3][keySize] }
     /// Extra height for the space bar row only. Zero: a taller space bar looked taller, which isn't wanted.
     var bottomRowExtra: CGFloat { 0 }
 
@@ -547,6 +556,7 @@ final class KeyboardModel: ObservableObject {
         swipeSensitivity = Prefs.swipeSensitivity
         t9On = Prefs.t9Keypad
         writingOn = Prefs.strokeWriting
+        keySize = Prefs.keySize
         if t9On, let lexicon = corrector.lexicon { T9Index.shared.prepare(lexicon) {} }
         autoCapitalizeOn = Prefs.autoCapitalize
         doubleSpaceOn = Prefs.doubleSpacePeriod
@@ -990,6 +1000,9 @@ final class KeyboardModel: ObservableObject {
     }
 
     private func resetLiveWords() {
+        liveVersion += 1
+        settleTask?.cancel()
+        settleTask = nil
         live = LiveWords()
         placed = 0
         partStart = 0
@@ -1070,7 +1083,33 @@ final class KeyboardModel: ObservableObject {
     /// the text only grows, and after a pause the new sentence goes after the earlier ones.
     private func showLive(_ text: String, final: Bool = false) {
         let all = live.take(text, final: final)
+        liveVersion += 1
+        settleTask?.cancel()
+        settleTask = nil
+        // Held while you type: releasing it shows these words again and arms the settle then.
         if CACurrentMediaTime() < liveHoldUntil { heldLive = text; return }
+        if !final, mic == .listening { armSettle() }
+        typeOut(all)
+    }
+
+    /// The newest word waits for the next one in case the recognizer changes it. When no new words come for a
+    /// moment (you paused or stopped talking), it goes in as heard.
+    private func armSettle() {
+        let version = liveVersion
+        settleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(Self.settleMilliseconds))
+            guard let self, !Task.isCancelled, self.liveVersion == version, self.mic == .listening else { return }
+            self.settleTask = nil
+            // You started typing meanwhile: the held words come back through showLive, which arms this again.
+            guard CACurrentMediaTime() >= self.liveHoldUntil else { return }
+            self.typeOut(self.live.settle())
+        }
+    }
+
+    private static let settleMilliseconds = 700
+
+    /// Types the part of the take's words (`all`, from LiveWords) that isn't in the field yet.
+    private func typeOut(_ all: String) {
         guard !liveLost, let proxy = proxy() else { return }
         let part = pendingPart(all)
         if shown.isEmpty && typingTarget.isEmpty {

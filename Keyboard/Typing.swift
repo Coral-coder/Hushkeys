@@ -12,6 +12,7 @@ extension KeyboardModel: KeyGridHost {
             swipeSensitivity: swipeSensitivity,
             numberRowHeight: numberRowHeight,
             rowHeight: rowHeight,
+            keyGap: keyGap,
             bottomTrim: bottomTrim,
             bottomRowExtra: bottomRowExtra,
             split: splitOn,

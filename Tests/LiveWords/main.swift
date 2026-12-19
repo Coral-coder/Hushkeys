@@ -100,6 +100,29 @@ do {
     check(r.text == "Pick up milk on the way home", "final only: all words (got \"\(r.text)\")")
 }
 
+// 7. You go quiet after your last word: it goes in without waiting for another word, and nothing typed is
+// taken back when more words (or the end of the take) come after it.
+do {
+    var live = LiveWords()
+    var field = live.take("Pick up the")
+    check(field == "Pick up", "quiet: newest word waits while you talk (got \"\(field)\")")
+    field = live.settle()
+    check(field == "Pick up the", "quiet: last word goes in after a pause (got \"\(field)\")")
+    var next = live.take("Pick up the milk")
+    check(next.hasPrefix(field) && next == "Pick up the", "quiet: more words after a settle don't repeat it (got \"\(next)\")")
+    field = next
+    next = live.take("Pick up the milk", final: true)
+    check(next.hasPrefix(field) && next == "Pick up the milk", "quiet: end of take adds only the new word (got \"\(next)\")")
+    // The recognizer rewords the settled word: the typed one stays, the next word still goes in once.
+    var other = LiveWords()
+    _ = other.take("meet me their")
+    let settled = other.settle()
+    let after = other.take("meet me there at", final: false)
+    check(after.hasPrefix(settled), "quiet: a reworded last word never deletes what's typed")
+    let end = other.take("meet me there at noon", final: true)
+    check(end == "meet me their at noon", "quiet: words after a reworded one go in once (got \"\(end)\")")
+}
+
 if failures > 0 {
     print("\(failures) check(s) failed")
     exit(1)

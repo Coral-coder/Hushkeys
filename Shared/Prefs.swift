@@ -89,6 +89,12 @@ enum Prefs {
         set { defaults.set(newValue, forKey: "strokeWriting") }
     }
 
+    /// How big the keys are: 0 standard, 1 bigger, 2 biggest (Tools > Keys). Taller rows and narrower gaps.
+    static var keySize: Int {
+        get { min(2, max(0, defaults.integer(forKey: "keySize"))) }
+        set { defaults.set(min(2, max(0, newValue)), forKey: "keySize") }
+    }
+
     /// Letters on a T9 number pad instead of the full keyboard.
     static var t9Keypad: Bool {
         get { bool("t9Keypad", default: false) }

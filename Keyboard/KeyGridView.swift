@@ -67,6 +67,8 @@ final class KeyGridView: UIView {
         var swipeSensitivity = 0.35
         var numberRowHeight: CGFloat = 44
         var rowHeight: CGFloat = 52
+        /// Space between keys side by side. Narrower makes every key wider.
+        var keyGap: CGFloat = 6
         /// Taken off the bottom row's height: less empty space under the keys, same key size.
         var bottomTrim: CGFloat = 0
         /// Added to the bottom row only: a taller space bar row that reaches lower, under the thumbs.
@@ -182,6 +184,7 @@ final class KeyGridView: UIView {
         var rows: [RowSpec]
         var numberRowHeight: CGFloat
         var rowHeight: CGFloat
+        var keyGap: CGFloat
         var bottomTrim: CGFloat
         var bottomRowExtra: CGFloat
         var split: Bool
@@ -603,12 +606,12 @@ final class KeyGridView: UIView {
         trail.frame = bounds
         let layoutKey = LayoutKey(size: bounds.size, rows: config.rows,
                                   numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
-                                  bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
+                                  keyGap: config.keyGap, bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
                                   split: config.split)
         guard layoutKey != laidOut else { return }
         laidOut = layoutKey
         let side: CGFloat = 3
-        let gap: CGFloat = 6
+        let gap = config.keyGap
         // Split: a gap in the middle a quarter of the width wide; keys left of the middle stay, the rest move
         // right, and a key that spans the middle (the space bar) stretches across.
         let splitGap: CGFloat = config.split ? (bounds.width * 0.26).rounded() : 0

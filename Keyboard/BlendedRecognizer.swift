@@ -170,7 +170,7 @@ final class BlendedRecognizer {
         feeder?.feed(buffer)
     }
 
-    /// Ends the take, waits for the last words (a few seconds at most) and returns the blended text.
+    /// Ends the take, waits for the last words (a few seconds at most) and returns the live model's text.
     func finish() async -> String {
         let take = generation
         continuation?.finish()
@@ -188,14 +188,9 @@ final class BlendedRecognizer {
         }
         await done.value
         limit.cancel()
-        let main = Self.append(mainHeard, to: mainFinal).trimmingCharacters(in: .whitespacesAndNewlines)
-        let other = Self.append(otherHeard, to: otherFinal).trimmingCharacters(in: .whitespacesAndNewlines)
-        var text = main
-        if hasOther, let score {
-            text = VoiceBlend.merge(main: main, other: other, favoured: favoured, score: score)
-        } else if main.isEmpty {
-            text = other
-        }
+        // The take's words are the live words you watched go in: the same model gives the final text, so the end
+        // of a take never swaps in a different version of what you said.
+        let text = live
         // Cancelled while it waited: cancel() already reset, and a newer take may own the state now.
         if take == generation { reset() }
         return text

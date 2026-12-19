@@ -47,6 +47,15 @@ extension KeyboardModel {
         writingOn = on
     }
 
+    /// Standard, bigger, biggest, then back to standard.
+    func cycleKeySize() {
+        let next = (keySize + 1) % 3
+        Prefs.keySize = next
+        keySize = next
+    }
+
+    var keySizeName: String { ["Keys", "Keys +", "Keys ++"][keySize] }
+
     func setSplit(_ on: Bool) {
         Prefs.splitWanted = on
         splitLandscape = on

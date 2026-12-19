@@ -5,6 +5,7 @@ import SwiftUI
 struct KeyboardExtrasScreen: View {
     @State private var split = Prefs.splitWanted
     @State private var oneHanded = Prefs.oneHanded
+    @State private var keySize = Prefs.keySize
     @State private var clipboard = Prefs.clipboardTray
     @State private var diagnostics = Prefs.touchDiagnostics
     @State private var tone = Prefs.toneCheck
@@ -37,6 +38,12 @@ struct KeyboardExtrasScreen: View {
                     ForEach(OneHanded.allCases) { Text($0.title).tag($0) }
                 }
                 .onChange(of: oneHanded) { _, value in Prefs.oneHanded = value }
+                Picker("Key size", selection: $keySize) {
+                    Text("Standard").tag(0)
+                    Text("Bigger").tag(1)
+                    Text("Biggest").tag(2)
+                }
+                .onChange(of: keySize) { _, value in Prefs.keySize = value }
                 LabeledContent("Slim keyboard", value: slimCount == 0 ? "Nowhere yet" : "\(slimCount) place\(slimCount == 1 ? "" : "s")")
                 if slimCount > 0 {
                     Button("Make every place full size again") {

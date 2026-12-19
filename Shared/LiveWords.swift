@@ -34,6 +34,13 @@ struct LiveWords {
         return text
     }
 
+    /// You've gone quiet: the newest word heard is settled too, so it goes in without waiting for another word.
+    /// If the recognizer rewords it afterwards, the version already typed stays (text only grows).
+    mutating func settle() -> String {
+        add(heard, upTo: heard.count)
+        return text
+    }
+
     /// Hands out the stretch's words up to `end` that aren't out yet.
     private mutating func add(_ words: [String], upTo end: Int) {
         let start = alignedStart(words)
