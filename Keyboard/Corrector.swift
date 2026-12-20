@@ -201,7 +201,11 @@ final class Corrector {
             return fixed == word ? nil : fixed
         }
         if word == "i" { return "I" }
-        guard word.count >= 2 else { return nil }
+        if word.count == 1 {
+            // A lone letter that isn't a word is a word with a letter lost ("y" for "my").
+            if context.previous != nil, let first = word.first, first.isUppercase { return nil }
+            return droppedLetterFix(word, context).map { matchCase($0, like: word) }
+        }
         if word.lowercased() == "i'm" || word.lowercased() == "im" { return matchCase("I'm", like: word) }
         // A capitalised word in the middle of a sentence is most likely a name: leave it as typed.
         if context.previous != nil, let first = word.first, first.isUppercase { return nil }
@@ -355,6 +359,27 @@ final class Corrector {
             $0.word.filter { $0 != "'" }.count > lower.count && pairListed(previous, $0.word.lowercased())
         }), best.score - typed >= 2.0 else { return nil }
         return best.word
+    }
+
+    /// A single letter that isn't a word on its own: the two-letter word it makes with one letter put back,
+    /// before or after it, when the word before makes one of them clearly the likeliest ("in y car" reads
+    /// "in my car"). Only words the bundled pairs list after the word before, so a lone letter at the start of
+    /// a sentence, or one the sentence doesn't point anywhere, stays as typed.
+    private func droppedLetterFix(_ word: String, _ context: TypingContext) -> String? {
+        let lower = word.lowercased()
+        guard let letter = lower.first, letter.isLetter, let lexicon, !lexicon.contains(lower), !learned.knows(lower),
+              let previous = context.previous?.lowercased() else { return nil }
+        var options: [(word: String, score: Float)] = []
+        for c in "abcdefghijklmnopqrstuvwxyz" {
+            for candidate in [String(c) + lower, lower + String(c)] where lexicon.contains(candidate)
+                && pairListed(previous, candidate) && !options.contains(where: { $0.word == candidate }) {
+                options.append((candidate, score(candidate, context)))
+            }
+        }
+        options.sort { $0.score > $1.score }
+        guard let best = options.first, best.score >= Self.autocorrectFloor else { return nil }
+        if options.count > 1, best.score - options[1].score < Self.autocorrectMargin { return nil }
+        return display(best.word)
     }
 
     /// When the last `autocorrection` came from `touchFix` (a real word read again from the touches).
