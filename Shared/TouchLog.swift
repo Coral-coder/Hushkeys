@@ -13,14 +13,30 @@ enum TouchLog {
             .appendingPathComponent("touch-log.txt")
     }
 
-    /// Adds lines at the end, dropping the oldest past `keep`. Call on `queue`.
+    /// Past this size the file is cut back to the newest `keep` lines (a line is well under 200 bytes).
+    private static let trimAtBytes = keep * 200
+
+    /// Adds lines at the end, dropping the oldest past `keep` once the file grows large. Call on `queue`.
+    /// Appends to the file as it is instead of reading and rewriting all of it every couple of seconds.
     static func append(_ lines: [String]) {
         guard !lines.isEmpty, let url else { return }
-        var all = (try? String(contentsOf: url, encoding: .utf8))?
-            .split(separator: "\n", omittingEmptySubsequences: true).map(String.init) ?? []
-        all.append(contentsOf: lines)
-        if all.count > keep { all.removeFirst(all.count - keep) }
-        try? (all.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
+        let data = Data((lines.joined(separator: "\n") + "\n").utf8)
+        if let handle = try? FileHandle(forWritingTo: url) {
+            defer { try? handle.close() }
+            if (try? handle.seekToEnd()) != nil, (try? handle.write(contentsOf: data)) != nil {
+                if let size = try? handle.offset(), size > UInt64(trimAtBytes) { trim(url) }
+                return
+            }
+        }
+        // No file yet (or it couldn't be opened): start it.
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private static func trim(_ url: URL) {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+        let all = text.split(separator: "\n", omittingEmptySubsequences: true)
+        guard all.count > keep else { return }
+        try? (all.suffix(keep).joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     static func read() -> String {

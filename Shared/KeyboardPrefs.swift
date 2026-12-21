@@ -32,6 +32,13 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "rainPausesWhileTyping") }
     }
 
+    /// The touch log: every press written down (lengths and keys only, never password fields). On unless you
+    /// turn it off, so a miss is in the log without remembering to switch anything on first.
+    static var touchLog: Bool {
+        get { defaults.object(forKey: "touchLog") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "touchLog") }
+    }
+
     /// Touch diagnostics: a live line above the keys about what every press became. Off unless you turn it on.
     static var touchDiagnostics: Bool {
         get { defaults.object(forKey: "touchDiagnostics") as? Bool ?? false }

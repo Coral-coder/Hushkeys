@@ -26,7 +26,7 @@ extension KeyboardModel: KeyGridHost {
             languageLabel: language.shortLabel,
             languageChoices: enabledLanguages.map(\.shortLabel),
             spaceLabel: spaceFlash,
-            diagnostics: diagnosticsOn,
+            diagnostics: touchLogOn,
             writing: writingOn && layer == .letters && !t9On && !isNumeric && language.allowsSwipe)
     }
 
@@ -114,6 +114,10 @@ extension KeyboardModel: KeyGridHost {
         guard !word.isEmpty else { return nil }
         if let zipf = lexicon.frequency(of: word) { return zipf }
         return corrector.isListed(word) ? nil : 0
+    }
+
+    func followsSpace() -> Bool {
+        !lastInsertWasSwipe && currentWord.isEmpty && context.last == " "
     }
 
     func noteSpaceUnder(_ letter: String?) {
@@ -887,7 +891,7 @@ extension KeyboardModel: KeyGridHost {
                 if shown != earlier.word {
                     for _ in 0..<earlier.word.count { proxy.deleteBackward() }
                     proxy.insertText(shown)
-                    if self.diagnosticsOn {
+                    if self.touchLogOn {
                         self.diagNote("sentence swipe changed \"\(earlier.word)\" to \"\(shown)\" to fit the next word")
                     }
                 }
@@ -900,7 +904,7 @@ extension KeyboardModel: KeyGridHost {
             let cased = self.swipeCase(best)
             self.swipeContextBefore = text
             proxy.insertText((needsSpace ? " " : "") + cased)
-            if self.diagnosticsOn {
+            if self.touchLogOn {
                 self.diagnostic((openStart || openEnd ? "sentence swipe typed " : "swipe typed ") + cased,
                                 problem: false, tally: KeyGridView.tally, checkApp: true)
             }

@@ -351,6 +351,8 @@ final class KeyboardModel: ObservableObject {
     var letterOddsCache: (word: String, odds: [Float]?)?
     /// Touch diagnostics: a live line about every press above the keys, in place of suggestions (see TouchDiagnostics.swift).
     @Published var diagnosticsOn = Prefs.touchDiagnostics
+    /// Every press goes in the touch log: with the live strip on, or with the touch log switch on (the default).
+    @Published var touchLogOn = Prefs.touchDiagnostics || Prefs.touchLog
     let touchDiag = TouchDiagnostics()
     /// The app's own text before the cursor, without the keyboard's look-ahead (for diagnostics).
     var rawContext: () -> String? = { nil }
@@ -567,7 +569,8 @@ final class KeyboardModel: ObservableObject {
         likelyKeys = Prefs.likelyKeys
         letterOddsCache = nil
         diagnosticsOn = Prefs.touchDiagnostics
-        if diagnosticsOn {
+        touchLogOn = diagnosticsOn || Prefs.touchLog
+        if touchLogOn {
             touchDiag.reset()
             touchDiag.log("--- keyboard opened, build \(KeyboardHealth.build)")
         }
@@ -613,7 +616,7 @@ final class KeyboardModel: ObservableObject {
         rainHoldTask?.cancel()
         quickReplies = nil
         quickReplyAsked = nil
-        if diagnosticsOn {
+        if touchLogOn {
             // iOS or the app closed the keyboard while a word was half typed: the next letter may land nowhere.
             if !secure, !currentWord.isEmpty { touchDiag.log("      closed in the middle of \"\(currentWord)\"") }
             touchDiag.log("--- keyboard closed: " + (KeyGridView.tally.summary ?? "no presses"))
@@ -737,7 +740,7 @@ final class KeyboardModel: ObservableObject {
         quickReplies = nil
         clearWordState()
         dropComposition()
-        if wasDictating, diagnosticsOn { touchDiag.log("--- message sent: dictation stopped and cleared") }
+        if wasDictating, touchLogOn { touchDiag.log("--- message sent: dictation stopped and cleared") }
     }
 
     /// UIKit calls iOS refuses inside a keyboard, replaced in this process with ones that do nothing.

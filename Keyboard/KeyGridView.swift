@@ -47,6 +47,8 @@ protocol KeyGridHost: AnyObject {
     /// How likely the word being typed is to end right here, on the same scale as `letterOdds` (0 when it isn't
     /// a word yet), or nil when no word is in progress or no guess applies.
     func wordEndOdds() -> Float?
+    /// True right after a space, before the next word's first letter: a second space now makes ". ".
+    func followsSpace() -> Bool
     /// The next space landed in the top half of the space bar right under this letter's key (nil: it didn't).
     func noteSpaceUnder(_ letter: String?)
 }
@@ -831,17 +833,26 @@ final class KeyGridView: UIView {
     /// A word that isn't finished yet can't end with a space, so the letter over the space bar reaches a little way
     /// down into the bar's top edge, the same way a likely next letter reaches into its neighbour ("missi" with
     /// the thumb on the line between n and space: n). Only when that letter is clearly likelier next than the
-    /// word ending here, never in the bar's lower four fifths, and never with no word in progress.
+    /// word ending here (or right after a space, where a second space would make ". "), never in the bar's lower
+    /// four fifths.
     private func letterOverSpace(_ s: Int, at point: CGPoint) -> Int? {
         let bar = keys[s].visual
-        guard point.y < bar.minY + bar.height * 0.2, let end = host?.wordEndOdds(),
-              let odds = host?.letterOdds(), odds.count == 26,
+        guard point.y < bar.minY + bar.height * 0.2, let odds = host?.letterOdds(), odds.count == 26,
               let above = lettersOverSpace(s).first(where: { point.x >= $0.visual.minX && point.x <= $0.visual.maxX })
         else { return nil }
-        // How many times likelier the letter is than the word ending here, in powers of ten (see `likelier`).
-        let lead = odds[above.slot] - end
-        guard lead > 0.3 else { return nil }
-        let reach = CGFloat(min(1, lead / 1.5))
+        let reach: CGFloat
+        if let end = host?.wordEndOdds() {
+            // Mid-word: how many times likelier the letter is than the word ending here, in powers of ten.
+            let lead = odds[above.slot] - end
+            guard lead > 0.3 else { return nil }
+            reach = CGFloat(min(1, lead / 1.5))
+        } else if host?.followsSpace() == true {
+            // Just after a space, a second space would turn it into ". " and the letter would be lost:
+            // the edge of the bar right under a letter is the first letter of the next word.
+            reach = 1
+        } else {
+            return nil
+        }
         guard point.y <= above.visual.maxY + above.visual.height * 0.3 * reach else { return nil }
         likelyMovedFrom = s
         return above.index

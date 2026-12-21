@@ -7,7 +7,6 @@ struct KeyboardExtrasScreen: View {
     @State private var oneHanded = Prefs.oneHanded
     @State private var keySize = Prefs.keySize
     @State private var clipboard = Prefs.clipboardTray
-    @State private var diagnostics = Prefs.touchDiagnostics
     @State private var tone = Prefs.toneCheck
     @State private var replies = Prefs.replySuggestions
     @State private var emoji = Prefs.emojiSuggestions
@@ -16,7 +15,6 @@ struct KeyboardExtrasScreen: View {
     @State private var slimCount = Prefs.keyboardSizes.count
     @State private var edge = Prefs.edgeToEdge
     @State private var edgeLog = Prefs.edgeLog
-    @State private var health = KeyboardHealth.log
     @State private var blend = Prefs.blendEdges
     @State private var vignette = Prefs.vignette
     @State private var vignetteStrength = Prefs.vignetteStrength
@@ -89,32 +87,6 @@ struct KeyboardExtrasScreen: View {
             }
 
             Section {
-                Text("App build \(KeyboardHealth.build), keyboard last ran build \(KeyboardHealth.keyboardBuild ?? "unknown")")
-                    .font(.footnote)
-                if health.isEmpty {
-                    Text("Nothing yet. If the keyboard ever closes by itself, what it was doing shows here.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(health.reversed().enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.caption.monospaced()).textSelection(.enabled)
-                    }
-                }
-            } header: {
-                Text("Keyboard health")
-            } footer: {
-                Text("iOS doesn't send a crash report when a keyboard closes by itself, so Hushkeys notes what it was doing and how much memory it had. Newest first. Stays on this iPhone.")
-            }
-
-            Section {
-                Toggle("Touch diagnostics above the keys", isOn: $diagnostics)
-                    .onChange(of: diagnostics) { _, on in Prefs.touchDiagnostics = on }
-                NavigationLink("Touch log") { TouchLogScreen() }
-            } footer: {
-                Text("A test mode. Every press is written to the touch log, and the strip above the keys shows it live in place of suggestions: the key, how late it reached the keyboard (lag), how long your finger was down (held), where it landed from the key's middle (off, in keys across and rows down), and whether the app shows it. Lines marked MISS? typed nothing, came late, or went somewhere you might not have meant. Takes effect the next time the keyboard comes up. The log keeps the keys you pressed and the words autocorrect changed, stays on this iPhone, and never includes password fields.")
-            }
-
-            Section {
                 Toggle("Clipboard tray", isOn: $clipboard)
                     .onChange(of: clipboard) { _, on in Prefs.clipboardTray = on }
                 Toggle("Suggested replies", isOn: $replies)
@@ -135,10 +107,9 @@ struct KeyboardExtrasScreen: View {
                 Text("All on this iPhone. Replies and tone check use Apple Intelligence; translate only uses languages already downloaded to this iPhone for Apple's Translate. The clipboard tray keeps the last 20 things you copied, and skips passwords from password managers.")
             }
         }
-        .navigationTitle("Keys and helpers")
+        .navigationTitle("Keys, layout and helpers")
         .onAppear {
             edgeLog = Prefs.edgeLog
-            health = KeyboardHealth.log
         }
     }
 }

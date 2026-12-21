@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Touch diagnostics: a switch in the app (Keyboard extras) that puts a live line about every press in the
+/// Touch diagnostics: a switch in the app (Touch log and learning) that puts a live line about every press in the
 /// strip above the keys, in place of the suggestions. Off, nothing here runs and the keyboard looks as always.
 /// Kept apart from the keyboard's model so a press only redraws this strip.
 @MainActor
@@ -15,7 +15,7 @@ final class TouchDiagnostics: ObservableObject {
     fileprivate var pending: [String] = []
     fileprivate var flushTask: Task<Void, Never>?
 
-    /// Adds a line to the touch log (in the app: Keys and helpers, Touch log).
+    /// Adds a line to the touch log (in the app: Touch log and learning).
     func log(_ line: String) {
         pending.append(TouchLog.stamp() + "  " + line)
         guard flushTask == nil else { return }
@@ -45,7 +45,7 @@ final class TouchDiagnostics: ObservableObject {
 
 extension KeyboardModel {
     func diagnostic(_ line: String, problem: Bool, tally: KeyGridView.TapTally, checkApp: Bool) {
-        guard diagnosticsOn else { return }
+        guard touchLogOn else { return }
         let d = touchDiag
         // Nothing about a password field is shown or written down.
         if secure {
@@ -65,7 +65,7 @@ extension KeyboardModel {
         // A moment after the last press, check the app shows what the keyboard sent it.
         d.appCheck = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled, let self, self.diagnosticsOn, !self.secure else { return }
+            guard !Task.isCancelled, let self, self.touchLogOn, !self.secure else { return }
             let sent = self.proxy()?.documentContextBeforeInput ?? ""
             let shown = self.rawContext() ?? ""
             if sent == shown {
@@ -82,7 +82,7 @@ extension KeyboardModel {
 
     /// A line in the touch log about what happened to a word (never in a password field).
     func diagNote(_ text: String) {
-        guard diagnosticsOn, !secure else { return }
+        guard touchLogOn, !secure else { return }
         touchDiag.log("      " + text)
     }
 

@@ -89,7 +89,7 @@ extension KeyboardModel {
         let ownEmpty = ((proxy as? TypingProxy)?.lastEditLeftEmpty ?? false)
         if !proxy.hasText, !ownEmpty {
             undoPoints = []
-            if diagnosticsOn, learning { touchDiag.log("      undo ignored (\(byShake ? "shake" : "button")): the app emptied the field") }
+            if touchLogOn, learning { touchDiag.log("      undo ignored (\(byShake ? "shake" : "button")): the app emptied the field") }
             return
         }
         while let last = undoPoints.last, last == now { undoPoints.removeLast() }
@@ -101,7 +101,7 @@ extension KeyboardModel {
         for _ in 0..<remove { proxy.deleteBackward() }
         let back = String(target.dropFirst(shared))
         if !back.isEmpty { proxy.insertText(back) }
-        if diagnosticsOn, learning { touchDiag.log("      undo (\(byShake ? "shake" : "button")): removed \(remove) letters, typed back \(back.count)") }
+        if touchLogOn, learning { touchDiag.log("      undo (\(byShake ? "shake" : "button")): removed \(remove) letters, typed back \(back.count)") }
         lastCorrection = nil
         lastSwipe = nil
         lastInsertWasSwipe = false

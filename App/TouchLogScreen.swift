@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The touch log the keyboard writes while touch diagnostics is on: read it, copy it, share it or clear it.
+/// The touch log the keyboard writes (Keep a touch log, or touch diagnostics): read it, copy it, share it or clear it.
 struct TouchLogScreen: View {
     @State private var text = ""
     @State private var missesOnly = false
@@ -17,7 +17,7 @@ struct TouchLogScreen: View {
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
-                Text(shown.isEmpty ? "Nothing yet. Turn on Touch diagnostics, open the keyboard and type." : shown)
+                Text(shown.isEmpty ? "Nothing yet. Keep a touch log is on unless you turned it off: open the keyboard and type." : shown)
                     .font(.system(size: 11, design: .monospaced))
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
