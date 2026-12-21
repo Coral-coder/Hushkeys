@@ -86,6 +86,13 @@ extension KeyboardModel {
         touchDiag.log("      " + text)
     }
 
+    /// A line in the touch log that isn't about what was typed, so it goes in from password fields too.
+    func diagNoteAlways(_ text: String) {
+        guard touchLogOn else { return }
+        touchDiag.log(text)
+        touchDiag.flush()
+    }
+
     func resetDiagnostics() {
         touchDiag.log("--- counts reset")
         KeyGridView.tally = KeyGridView.TapTally()

@@ -15,14 +15,19 @@ enum KeyboardHealth {
     private static let logKey = "keyboardHealthLog"
 
     /// The keyboard is on screen. If the last time ended without `closed()`, that's recorded first.
-    static func opened(_ detail: String) {
+    /// Returns true when the keyboard before this one ended while it was still open (it crashed, or iOS
+    /// ended it for memory), without closing the normal way.
+    @discardableResult
+    static func opened(_ detail: String) -> Bool {
         defaults.set(build, forKey: keyboardBuildKey)
-        if defaults.bool(forKey: openKey) {
+        let endedOpen = defaults.bool(forKey: openKey)
+        if endedOpen {
             let last = defaults.string(forKey: lastKey) ?? "no note"
             append("Ended without warning. Last note: \(last)")
         }
         defaults.set(true, forKey: openKey)
         note("opened, build \(build), \(detail)")
+        return endedOpen
     }
 
     private static let keyboardBuildKey = "keyboardHealthBuild"

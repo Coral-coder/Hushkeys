@@ -127,6 +127,7 @@ final class KeyboardViewController: UIInputViewController {
         lastWarningNote = now
         let detail = model.healthDetail
         KeyboardHealth.queue.async { KeyboardHealth.appendNow("iOS warned it's short of memory, \(detail)") }
+        model.diagNoteAlways("--- iOS warned the keyboard it's short of memory, \(MicTrace.availableMB()) MB free")
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -232,6 +233,15 @@ struct Suggestion: Equatable {
 
 @MainActor
 final class KeyboardModel: ObservableObject {
+    /// Which keyboard this is since its process started, for the touch log: iOS sometimes makes a second
+    /// keyboard while the first is still up, and the log tells them apart.
+    nonisolated(unsafe) private static var made = 0
+    private(set) lazy var number: Int = {
+        KeyboardModel.made += 1
+        return KeyboardModel.made
+    }()
+    /// Set at each open when the keyboard before never closed normally (a crash, iOS ending it, or a second one).
+    private var previousEndedOpen = false
     enum MicState { case idle, waitingForApp, listening, transcribing }
 
     /// Dictation runs in the keyboard when it can (Full Access, mic allowed, speech model installed);
@@ -549,7 +559,7 @@ final class KeyboardModel: ObservableObject {
         fieldHadText = proxy()?.hasText ?? false
         rainHeld = false
         rainPauses = Prefs.rainPausesWhileTyping
-        KeyboardHealth.opened(healthDetail)
+        previousEndedOpen = KeyboardHealth.opened(healthDetail)
         Bridge.post(.keyboardShown)
         feedback.reload()
         corrector.learned.reload()
@@ -572,7 +582,10 @@ final class KeyboardModel: ObservableObject {
         touchLogOn = diagnosticsOn || Prefs.touchLog
         if touchLogOn {
             touchDiag.reset()
-            touchDiag.log("--- keyboard opened, build \(KeyboardHealth.build)")
+            if previousEndedOpen {
+                touchDiag.log("--- the keyboard before never closed normally (it crashed, iOS ended it, or iOS opened a second one)")
+            }
+            touchDiag.log("--- keyboard \(number) opened, build \(KeyboardHealth.build), \(MicTrace.availableMB()) MB free")
         }
         splitLandscape = Prefs.splitWanted
         oneHanded = Prefs.oneHanded
@@ -619,7 +632,8 @@ final class KeyboardModel: ObservableObject {
         if touchLogOn {
             // iOS or the app closed the keyboard while a word was half typed: the next letter may land nowhere.
             if !secure, !currentWord.isEmpty { touchDiag.log("      closed in the middle of \"\(currentWord)\"") }
-            touchDiag.log("--- keyboard closed: " + (KeyGridView.tally.summary ?? "no presses"))
+            touchDiag.log("--- keyboard \(number) closed, \(MicTrace.availableMB()) MB free: "
+                          + (KeyGridView.tally.summary ?? "no presses"))
             touchDiag.flush()
         }
         if let taps = KeyGridView.tally.summary {
