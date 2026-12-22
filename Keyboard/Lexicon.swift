@@ -19,11 +19,19 @@ final class Lexicon: @unchecked Sendable {
     /// How common each first letter is across the list (log10 of summed word use, a to z), worked out once.
     private let firstLetterOdds: [Float]
 
+    /// One word list per process. iOS can keep two keyboards alive at once, and each built its own copy.
+    nonisolated(unsafe) private static var loaded: Lexicon?
+    private static let loadLock = NSLock()
+
     static func load() -> Lexicon? {
+        loadLock.lock()
+        defer { loadLock.unlock() }
+        if let loaded { return loaded }
         guard let url = Bundle.main.url(forResource: "words_en", withExtension: "txt"),
               let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let lexicon = Lexicon(text: text)
         lexicon.bigrams = Bigrams.load()
+        loaded = lexicon
         return lexicon
     }
 

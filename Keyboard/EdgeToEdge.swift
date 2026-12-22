@@ -49,8 +49,8 @@ enum EdgeToEdge {
         }
         log.append(contentsOf: chinReport(controller: controller))
         log.append(contentsOf: DockTheming.apply(to: controller, background: themeColor))
-        // 4. Off switch: look for any method that tells iOS to drop the strip under the keys, and try it.
-        log.append(contentsOf: DockProbe.run(controller: controller))
+        // The old off-switch probe (DockProbe) is no longer run: it called private iOS setters on every open,
+        // found no switch, and could leave iOS's own keyboard views in a state that fails later.
         Prefs.edgeLog = log
     }
 

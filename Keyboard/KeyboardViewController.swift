@@ -585,7 +585,8 @@ final class KeyboardModel: ObservableObject {
             if previousEndedOpen {
                 touchDiag.log("--- the keyboard before never closed normally (it crashed, iOS ended it, or iOS opened a second one)")
             }
-            touchDiag.log("--- keyboard \(number) opened, build \(KeyboardHealth.build), \(MicTrace.availableMB()) MB free")
+            touchDiag.log("--- keyboard \(number) opened, build \(KeyboardHealth.build), \(MicTrace.availableMB()) MB free"
+                          + (Self.patchedMethods.isEmpty ? "" : ", patched: " + Self.patchedMethods.joined(separator: ", ")))
         }
         splitLandscape = Prefs.splitWanted
         oneHanded = Prefs.oneHanded

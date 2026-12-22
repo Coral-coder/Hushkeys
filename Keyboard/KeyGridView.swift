@@ -160,6 +160,12 @@ final class KeyGridView: UIView {
         var committed = false
         var cursorAnchor: CGFloat = 0
         var hold: DispatchWorkItem?
+        /// Cancels and lets go of the pending hold. The hold's work captures this state, so keeping the work
+        /// item after it ran or was cancelled kept every space and accent press alive for good.
+        func cancelHold() {
+            hold?.cancel()
+            hold = nil
+        }
         var repeatTimer: Timer?
         var repeats = 0
         let began = CACurrentMediaTime()
@@ -231,7 +237,9 @@ final class KeyGridView: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil { stopHeatLink(); liveHeat.removeAll(); clearSpots() }
+        // Off screen (closed, or an app switch): fingers iOS never reported lifting are dropped, so a stale
+        // press can't type later, keep a delete repeating, or stop swipes (which need exactly one finger).
+        if window == nil { cancelAllTouches(); stopHeatLink(); liveHeat.removeAll(); clearSpots() }
         guard window != nil, Theme.vfd else { return }
         // The screen's scale is known now, so the dot grid can be drawn at the right size.
         refreshColors()
@@ -525,7 +533,7 @@ final class KeyGridView: UIView {
             touches[id] = nil
         }
         for state in held {
-            state.hold?.cancel()
+            state.cancelHold()
             state.key = nil
         }
         popup.isHidden = true
@@ -958,7 +966,7 @@ final class KeyGridView: UIView {
             if config.writing, case .letter = keys[k].spec.kind {
                 // Writing: a finger on the pad starts a stroke, read as a letter when it lifts.
                 state.mode = .stroke
-                state.hold?.cancel()
+                state.cancelHold()
                 bringSubviewToFront(trail)
                 trail.begin(at: point)
                 continue
@@ -1047,7 +1055,7 @@ final class KeyGridView: UIView {
                     state.key = now
                     keys[now].view.setPressed(true)
                     showPopup(for: now)
-                    state.hold?.cancel()
+                    state.cancelHold()
                     if !Layouts.alternates(for: keys[now].spec.kind, shifted: config.shift != .off,
                                            language: config.language).isEmpty {
                         scheduleHold(state, after: 0.38) { [weak self] in self?.showAlternates(state) }
@@ -1085,7 +1093,7 @@ final class KeyGridView: UIView {
     override func touchesEnded(_ set: Set<UITouch>, with event: UIEvent?) {
         for touch in set {
             guard let state = touches.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
-            state.hold?.cancel()
+            state.cancelHold()
             state.repeatTimer?.invalidate()
             switch state.mode {
             case .tap:
@@ -1189,7 +1197,7 @@ final class KeyGridView: UIView {
 
     private func end(_ state: TouchState) {
         if state.mode == .cursor { keys.forEach { $0.view.alpha = 1 } }
-        state.hold?.cancel()
+        state.cancelHold()
         state.repeatTimer?.invalidate()
         if let k = state.key, keys.indices.contains(k) { keys[k].view.setPressed(false) }
     }
@@ -1202,7 +1210,7 @@ final class KeyGridView: UIView {
         Self.tally.typed += 1
         keys[k].view.setPressed(false)
         popup.isHidden = true
-        state.hold?.cancel()
+        state.cancelHold()
         let handled = CACurrentMediaTime()
         defer { if config.diagnostics { diagCommit(state, k, handled) } }
         switch keys[k].spec.kind {
@@ -1273,7 +1281,7 @@ final class KeyGridView: UIView {
     // MARK: Hold, repeat, swipe, cursor
 
     private func scheduleHold(_ state: TouchState, after delay: TimeInterval, _ action: @escaping () -> Void) {
-        state.hold?.cancel()
+        state.cancelHold()
         let item = DispatchWorkItem { MainActor.assumeIsolated { action() } }
         state.hold = item
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
@@ -1312,7 +1320,7 @@ final class KeyGridView: UIView {
     }
 
     private func enterSwipe(_ state: TouchState, at point: CGPoint) {
-        state.hold?.cancel()
+        state.cancelHold()
         state.mode = .swipe
         popup.isHidden = true
         if let k = state.key { keys[k].view.setPressed(false) }
@@ -1360,7 +1368,7 @@ final class KeyGridView: UIView {
 
     private func enterCursorMode(_ state: TouchState) {
         guard state.mode == .tap else { return }
-        state.hold?.cancel()
+        state.cancelHold()
         state.mode = .cursor
         Self.tally.spaceSlides += 1
         state.cursorAnchor = state.start.x
