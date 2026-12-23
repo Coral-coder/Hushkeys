@@ -5,8 +5,8 @@ struct TypingSettingsScreen: View {
     @State private var swipeTyping = Prefs.swipeTyping
     @State private var swipeSensitivity = Prefs.swipeSensitivity
     @State private var t9Keypad = Prefs.t9Keypad
-    @State private var autocorrect = Prefs.autocorrect
-    @State private var likelyKeys = Prefs.likelyKeys
+    @State private var autocorrectStrength = Prefs.autocorrectStrength
+    @State private var touchCorrection = Prefs.touchCorrection
     @State private var autoCapitalize = Prefs.autoCapitalize
     @State private var smartPredictions = Prefs.smartPredictions
     @State private var doubleSpace = Prefs.doubleSpacePeriod
@@ -39,15 +39,28 @@ struct TypingSettingsScreen: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Toggle("Autocorrect", isOn: $autocorrect)
-                    .onChange(of: autocorrect) { _, on in Prefs.autocorrect = on }
-                Toggle("Read words from where fingers land", isOn: $likelyKeys)
-                    .onChange(of: likelyKeys) { _, on in Prefs.likelyKeys = on }
-                if likelyKeys {
-                    Text("The letter likeliest to come next reaches a little past its edge, never into another key's middle. When you press space, the word is read from where each finger landed and fixed if a far likelier word fits. The touch log shows every change.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                Picker("Autocorrect", selection: $autocorrectStrength) {
+                    Text("Off").tag(0)
+                    Text("Light").tag(1)
+                    Text("Strong").tag(2)
                 }
+                .onChange(of: autocorrectStrength) { _, level in Prefs.autocorrectStrength = level }
+                Text(["Words stay exactly as typed. Fixes show above the keys to tap.",
+                      "Only fixes a word that isn't a word, and only when one fix is clear. Real words, your words, names and anything with a number stay as typed.",
+                      "Also swaps short rare words and joined words, as before. Anything with a number still stays as typed."][autocorrectStrength])
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Picker("Touch correction", selection: $touchCorrection) {
+                    Text("Off").tag(0)
+                    Text("Light").tag(1)
+                    Text("Strong").tag(2)
+                }
+                .onChange(of: touchCorrection) { _, level in Prefs.touchCorrection = level }
+                Text(["Every press types the key drawn under your finger.",
+                      "Letters follow where you usually aim, a little. Every other key is the one under your finger.",
+                      "Also lets the likeliest next letter reach past its edge, reads the space bar's and number row's edges as the key above or below, and fixes words from where your fingers landed."][touchCorrection])
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)
                     .onChange(of: smartPredictions) { _, on in Prefs.smartPredictions = on }
                 Toggle("Auto-capitalization", isOn: $autoCapitalize)

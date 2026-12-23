@@ -65,6 +65,16 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "likelyKeys") }
     }
 
+    /// Touch correction: how far a press may be read as another key than the one drawn under the finger.
+    /// 0 off (always the key drawn under the finger), 1 light (learned aim between letters only), 2 strong (also
+    /// likely next letters reaching past their edges, the space bar's and number row's edges, and words read
+    /// again from where fingers landed, which "Read words from where fingers land" used to switch). Its own
+    /// key, so the update starts everyone at off; saved calibration and heat maps are kept either way.
+    static var touchCorrection: Int {
+        get { min(2, max(0, defaults.object(forKey: "touchCorrection") as? Int ?? 0)) }
+        set { defaults.set(min(2, max(0, newValue)), forKey: "touchCorrection") }
+    }
+
     static var aimOverlay: Bool {
         get { defaults.object(forKey: "aimOverlay") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "aimOverlay") }

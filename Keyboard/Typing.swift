@@ -27,7 +27,8 @@ extension KeyboardModel: KeyGridHost {
             languageChoices: enabledLanguages.map(\.shortLabel),
             spaceLabel: spaceFlash,
             diagnostics: touchLogOn,
-            writing: writingOn && layer == .letters && !t9On && !isNumeric && language.allowsSwipe)
+            writing: writingOn && layer == .letters && !t9On && !isNumeric && language.allowsSwipe,
+            touchCorrection: touchCorrection)
     }
 
     /// The key rows for the current layer, built once per change of what they depend on.
@@ -71,7 +72,7 @@ extension KeyboardModel: KeyGridHost {
         let word = currentWord
         let taps = skippingCurrent && wordTaps?.count == word.count && !word.isEmpty ? wordTaps : nil
         return TypingContext(previous: before.last, previous2: before.count == 2 ? before.first : nil, taps: taps,
-                             readTouches: likelyKeys)
+                             readTouches: likelyKeys, light: autocorrectLevel < 2)
     }
 
     /// Reads the text around the cursor so suggestions lean towards what you're writing about.
@@ -606,7 +607,7 @@ extension KeyboardModel: KeyGridHost {
             lastCorrection = (span, join.word, separator)
             kept = join.word
             TypingStats.shared.autocorrected(secure: statsOff)
-        } else if !word.isEmpty, autocorrectOn, corrector.isEnglish, runFresh, let last = run.last,
+        } else if !word.isEmpty, autocorrectOn, !around.light, corrector.isEnglish, runFresh, let last = run.last,
                   let moved = apostropheShift(last, word, around) {
             // "He son" meant "He's on": the apostrophe was skipped and the space landed one letter early.
             let span = last + " " + word
@@ -736,7 +737,8 @@ extension KeyboardModel: KeyGridHost {
             guard joined.count >= 2, joined.count <= 24 else { continue }
             // The text before the pieces is what the joined word follows.
             let before = String(context.dropLast(span.count)).split(whereSeparator: { !$0.isLetter && $0 != "'" })
-            let ctx = TypingContext(previous: before.last.map { String($0) }, previous2: before.dropLast().last.map { String($0) })
+            let ctx = TypingContext(previous: before.last.map { String($0) }, previous2: before.dropLast().last.map { String($0) },
+                                    light: autocorrectLevel < 2)
             var candidate = ""
             var score = -Float.infinity
             if !noWord || joined.count < 3 {

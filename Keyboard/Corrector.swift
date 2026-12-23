@@ -187,12 +187,17 @@ final class Corrector {
     static let autocorrectFloor: Float = 3.0
     /// How far the best fix has to be ahead of the next one before autocorrect makes it on its own.
     static let autocorrectMargin: Float = 0.35
+    /// Light autocorrect: added to the floor, and the lead the best fix needs over the next one.
+    static let lightExtraFloor: Float = 0.5
+    static let lightMargin: Float = 0.7
 
     /// The fix autocorrect would make on the next space or punctuation, or nil to leave the word alone.
     func autocorrection(for word: String, _ context: TypingContext = TypingContext()) -> String? {
         lastFixFromTouches = false
         guard word.count >= 1 else { return nil }
         if let phrase = replacement(for: word) { return phrase }
+        // A word with a digit in it (PC4, DDR4) is a code or a model name: always as typed, at every strength.
+        if word.contains(where: { $0.isNumber }) { return nil }
         if !isEnglish {
             guard correctsSpelling, word.count >= 2, !isKnown(word) else { return nil }
             let reach = word.count <= 4 ? 1 : 2
@@ -209,7 +214,11 @@ final class Corrector {
         if word.lowercased() == "i'm" || word.lowercased() == "im" { return matchCase("I'm", like: word) }
         // A capitalised word in the middle of a sentence is most likely a name: leave it as typed.
         if context.previous != nil, let first = word.first, first.isUppercase { return nil }
-        if let fix = rareShortSlip(word, context) { return matchCase(fix, like: word) }
+        // Light: a word that's already a word (in the list, yours, a contact, or one Apple's checker takes) is
+        // never swapped for another, whether it's rare and short or the fingers landed off-centre.
+        if context.light {
+            if isKnown(word) { return nil }
+        } else if let fix = rareShortSlip(word, context) { return matchCase(fix, like: word) }
         if isKnown(word) {
             guard let fix = touchFix(word, context) else { return nil }
             lastFixFromTouches = true
@@ -218,11 +227,16 @@ final class Corrector {
         let options = ranked(for: word, context)
         // A long word with a letter or two missing is rarely anything but the word you meant, so it needs
         // less to go on than a short one ("delibrately", "keybord", "diagnostc" were left alone before).
-        let floor: Float = word.count >= 7 ? 2.0 : (word.count >= 5 ? 2.5 : Self.autocorrectFloor)
+        // Light asks for half a step more on the floor and twice the lead over the next fix (about five times
+        // as likely), so only a clear fix is made on its own; anything closer stays as typed, with the fixes
+        // in the suggestions.
+        let floor: Float = (word.count >= 7 ? 2.0 : (word.count >= 5 ? 2.5 : Self.autocorrectFloor))
+            + (context.light ? Self.lightExtraFloor : 0)
+        let margin: Float = context.light ? Self.lightMargin : Self.autocorrectMargin
         guard let best = options.first, best.score >= floor else { return checkerFix(word) }
         // A close call between two words is the context guessing, not a clear fix: leave the word for you
         // to pick from the suggestions instead of swapping it on the space.
-        if options.count > 1, best.score - options[1].score < Self.autocorrectMargin { return nil }
+        if options.count > 1, best.score - options[1].score < margin { return nil }
         return matchCase(best.word, like: word)
     }
 
@@ -671,6 +685,9 @@ struct TypingContext {
     var taps: [[Character: Float]]?
     /// Also read real words again from where the fingers landed (`Corrector.touchFix`).
     var readTouches = false
+    /// Light autocorrect (Typing settings): a word that's already a word stays as typed, and a typo is only
+    /// fixed when one fix is clearly ahead of the rest.
+    var light = false
 }
 
 /// The words in the text you're writing (and the last few hundred you typed this session), kept in memory

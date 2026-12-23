@@ -99,6 +99,10 @@ final class KeyGridView: UIView {
         var diagnostics = false
         /// Writing (Tools > Write): the letter keys make way for a pad you write one letter at a time on.
         var writing = false
+        /// Touch correction (Typing settings): 0 off, a press is always the key drawn under the finger; 1 light,
+        /// learned aim between letters only; 2 strong, also the likely next letter reaching past its edge, the
+        /// space bar's top edge under a letter, and the number row's lower edge going to the row below.
+        var touchCorrection = 0
     }
 
     private(set) var config = Config()
@@ -196,6 +200,7 @@ final class KeyGridView: UIView {
         var bottomTrim: CGFloat
         var bottomRowExtra: CGFloat
         var split: Bool
+        var touchCorrection: Int
     }
     private var laidOut: LayoutKey?
     /// The glass tint and corner each key was last given, so glass is only re-set when it really changes.
@@ -617,7 +622,7 @@ final class KeyGridView: UIView {
         let layoutKey = LayoutKey(size: bounds.size, rows: config.rows,
                                   numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
                                   keyGap: config.keyGap, bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
-                                  split: config.split)
+                                  split: config.split, touchCorrection: config.touchCorrection)
         guard layoutKey != laidOut else { return }
         laidOut = layoutKey
         let side: CGFloat = 3
@@ -666,9 +671,11 @@ final class KeyGridView: UIView {
                     hit.origin.x -= splitGap / 2; hit.size.width += splitGap / 2
                 }
                 if r == 0 { hit.size.height += hit.minY; hit.origin.y = 0 }
-                // Taps that land a little high on the top letter row are letters, not digits: the
-                // number row gives up the lower part of its touch area to the row below it.
-                let numberRowBias = config.numberRowHeight * 0.3
+                // Strong touch correction only: taps that land a little high on the top letter row are letters,
+                // not digits, so the number row gives up the lower part of its touch area to the row below it.
+                // That put the bottom of each drawn digit on the letter under it (a 4 typed as R), so below
+                // strong every key's touch area is the key as drawn, with the gaps shared.
+                let numberRowBias = config.touchCorrection >= 2 ? config.numberRowHeight * 0.3 : 0
                 if row.isNumberRow, r + 1 < config.rows.count { hit.size.height -= numberRowBias }
                 if r > 0, config.rows[r - 1].isNumberRow { hit.origin.y -= numberRowBias; hit.size.height += numberRowBias }
                 var visual = cell.insetBy(dx: gap / 2, dy: vgap / 2)
@@ -806,7 +813,11 @@ final class KeyGridView: UIView {
             // aim pointed that way. That redirect is gone; what was learned is kept and still shows as aim dots.
             // Touch calibration: if your taps usually land a little low or to one side, read this tap as if it
             // landed where you aimed. Only ever between letter keys, never onto space, shift or a digit.
-            if keys[i].spec.kind == .space { return landing && !config.writing ? letterOverSpace(i, at: point) ?? i : i }
+            // Touch correction off: the key drawn under the finger, always.
+            guard config.touchCorrection > 0 else { return i }
+            if keys[i].spec.kind == .space {
+                return landing && !config.writing && config.touchCorrection >= 2 ? letterOverSpace(i, at: point) ?? i : i
+            }
             guard case .letter = keys[i].spec.kind else { return i }
             // Half the learned offset, and never more than a sixth of a key, so a tap near an edge still types
             // the key it's on unless your aim is clearly off.
@@ -833,7 +844,8 @@ final class KeyGridView: UIView {
     /// never space, shift, delete or a digit. The letter shown can still be wrong; the whole word is read again
     /// from where every finger landed when you press space.
     private func likelier(than k: Int, at point: CGPoint) -> Int {
-        guard case .letter(let l) = keys[k].spec.kind, let own = Self.letterSlot(l) else { return k }
+        guard config.touchCorrection >= 2, case .letter(let l) = keys[k].spec.kind, let own = Self.letterSlot(l)
+        else { return k }
         let v = keys[k].visual
         if abs(point.x - v.midX) <= v.width * 0.3, abs(point.y - v.midY) <= v.height * 0.3 { return k }
         guard let odds = host?.letterOdds(), odds.count == 26 else { return k }
@@ -1252,7 +1264,7 @@ final class KeyGridView: UIView {
             host?.typeLetter(l, near: lettersNear(state.start))
         case .text(let t): host?.typeText(t)
         case .space:
-            host?.noteSpaceUnder(letterUnderSpace(k, at: state.start))
+            host?.noteSpaceUnder(config.touchCorrection >= 2 ? letterUnderSpace(k, at: state.start) : nil)
             host?.typeSpace()
             refreshAim()
         case .ret: host?.typeReturn(); refreshAim()

@@ -106,6 +106,21 @@ enum Prefs {
         set { defaults.set(newValue, forKey: "autocorrect") }
     }
 
+    /// Autocorrect strength: 0 off, 1 light (only a word that isn't a word, only when one fix is clearly
+    /// ahead; real words, your words, names and anything with a digit stay as typed), 2 strong (as it was up to
+    /// build 67). Starts at light, or at off for anyone who had switched autocorrect off.
+    static var autocorrectStrength: Int {
+        get {
+            if let saved = defaults.object(forKey: "autocorrectStrength") as? Int { return min(2, max(0, saved)) }
+            return autocorrect ? 1 : 0
+        }
+        set {
+            let level = min(2, max(0, newValue))
+            defaults.set(level, forKey: "autocorrectStrength")
+            autocorrect = level > 0
+        }
+    }
+
     /// Touch calibration for every key, not just letters: the number row, space, return, delete, shift and
     /// the 123 and symbol keys learn where you really hit them, and their borders follow a little.
     static var tuneAllKeys: Bool {

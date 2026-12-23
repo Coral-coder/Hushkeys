@@ -356,8 +356,11 @@ final class KeyboardModel: ObservableObject {
     var lastSlowNote: CFTimeInterval = 0
     @Published var aimOverlay = Prefs.aimOverlay
     @Published var heatAtFinger = Prefs.heatAtFinger
-    /// Likely next letters reach past their edges, and words are read from where the fingers landed.
-    var likelyKeys = Prefs.likelyKeys
+    /// Touch correction from Typing settings: 0 off, 1 light, 2 strong (see KeyGridView.Config).
+    @Published var touchCorrection = Prefs.touchCorrection
+    /// Strong touch correction: likely next letters reach past their edges, and words are read from where the
+    /// fingers landed.
+    var likelyKeys = Prefs.touchCorrection >= 2
     /// The next-letter odds for the word being typed, worked out once per word so far (see `letterOdds`).
     var letterOddsCache: (word: String, odds: [Float]?)?
     /// Touch diagnostics: a live line about every press above the keys, in place of suggestions (see TouchDiagnostics.swift).
@@ -408,8 +411,10 @@ final class KeyboardModel: ObservableObject {
     var firstQueuedAt: CFTimeInterval = 0
     var suggestionGeneration = 0
     var lastTopicRead: CFTimeInterval = 0
-    /// The autocorrect switch in the app, read when the keyboard comes up rather than on every key.
-    var autocorrectPref = Prefs.autocorrect
+    /// Autocorrect strength from Typing settings (0 off, 1 light, 2 strong), read when the keyboard comes up
+    /// rather than on every key.
+    var autocorrectLevel = Prefs.autocorrectStrength
+    var autocorrectPref = Prefs.autocorrectStrength > 0
     var secure = false
     var autocorrectOn = true
     var autoCapitalizeOn = true
@@ -573,11 +578,14 @@ final class KeyboardModel: ObservableObject {
         if t9On, let lexicon = corrector.lexicon { T9Index.shared.prepare(lexicon) {} }
         autoCapitalizeOn = Prefs.autoCapitalize
         doubleSpaceOn = Prefs.doubleSpacePeriod
-        autocorrectPref = Prefs.autocorrect
+        autocorrectLevel = Prefs.autocorrectStrength
+        autocorrectPref = autocorrectLevel > 0
         heatOverlay = Prefs.heatOverlay
         aimOverlay = Prefs.aimOverlay
         heatAtFinger = Prefs.heatAtFinger
-        likelyKeys = Prefs.likelyKeys
+        let touchLevel = Prefs.touchCorrection
+        if touchCorrection != touchLevel { touchCorrection = touchLevel }
+        likelyKeys = touchLevel >= 2
         letterOddsCache = nil
         diagnosticsOn = Prefs.touchDiagnostics
         touchLogOn = diagnosticsOn || Prefs.touchLog
@@ -595,6 +603,7 @@ final class KeyboardModel: ObservableObject {
             if t9On { setup.append("T9 keypad on") }
             if writingOn { setup.append("Write on") }
             if Prefs.splitWanted { setup.append("split on") }
+            setup.append("touch correction \(["off", "light", "strong"][touchLevel]), autocorrect \(["off", "light", "strong"][autocorrectLevel])")
             touchDiag.log("--- " + setup.joined(separator: ", "))
         }
         splitLandscape = Prefs.splitWanted
