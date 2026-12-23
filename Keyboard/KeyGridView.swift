@@ -685,6 +685,36 @@ final class KeyGridView: UIView {
         refreshWriting()
         refreshOverlays(reload: false)
         refreshColors()
+        noteLayout()
+    }
+
+    /// Touch log, on every new layout (size, rows or key size changed: folding, opening, turning the phone): how
+    /// wide the keys were laid out, where that sits on the screen, and every key whose touch area doesn't hold the
+    /// middle of the key as drawn (there should never be one).
+    private func noteLayout() {
+        guard config.diagnostics else { return }
+        var line = "keys laid out \(Int(bounds.width))x\(Int(bounds.height)) pt"
+        if let window {
+            let inWindow = convert(bounds, to: window)
+            line += ", x \(Int(inWindow.minX)) to \(Int(inWindow.maxX)) of a \(Int(window.bounds.width)) pt window"
+            if let screen = window.windowScene?.screen {
+                let onScreen = convert(bounds, to: screen.coordinateSpace)
+                line += ", x \(Int(onScreen.minX)) to \(Int(onScreen.maxX)) of a \(Int(screen.bounds.width))x\(Int(screen.bounds.height)) pt screen"
+            }
+        } else {
+            line += ", not on screen yet"
+        }
+        var wrong: [String] = []
+        for i in keys.indices {
+            let middle = CGPoint(x: keys[i].visual.midX, y: keys[i].visual.midY)
+            let owner = keys.firstIndex(where: { $0.hit.contains(middle) })
+            if owner != i { wrong.append("\(diagName(i)) drawn over \(diagName(owner))'s touch area") }
+        }
+        if wrong.isEmpty {
+            diag(line + "; every key's touch area matches where it's drawn", problem: false)
+        } else {
+            diag(line + "; MISMATCH: " + wrong.joined(separator: ", "), problem: true)
+        }
     }
 
     /// Tints each key's glass from the theme. Only touches a key whose tint or corner changed, so typing stays
@@ -974,6 +1004,9 @@ final class KeyGridView: UIView {
             state.key = k
             let kind = keys[k].spec.kind
             if config.diagnostics {
+                // Where the finger landed in the keys' own space, so a log shows a finger that lands on one key
+                // as drawn but is read on another.
+                state.notes.append("finger at x \(Int(point.x)) y \(Int(point.y)) of \(Int(bounds.width))x\(Int(bounds.height))")
                 if let from = likelyMovedFrom {
                     state.notes.append("likelier next letter than \(diagName(from))")
                 } else if let under = keys.firstIndex(where: { $0.hit.contains(point) }) {
