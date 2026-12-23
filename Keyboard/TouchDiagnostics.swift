@@ -86,6 +86,31 @@ extension KeyboardModel {
         touchDiag.log("      " + text)
     }
 
+    /// After a backspace, 0.6 s on: whether the text before the cursor got shorter. When it got longer instead,
+    /// or stayed the same, the log says which way the backspace went, how many characters came in, what kind
+    /// (capitals, small letters, other) and how many characters Hushkeys itself typed meanwhile, so text from
+    /// somewhere else shows up as such. Counts and kinds only, never the text. A normal backspace adds no line.
+    func diagDelete(_ path: String, before: String, typedBefore: Int) {
+        guard touchLogOn, !secure else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard let self, self.touchLogOn, !self.secure else { return }
+            let now = self.rawContext() ?? ""
+            guard !now.isEmpty, now.count >= before.count else { return }
+            let ours = TypingProxy.insertedCharacters - typedBefore
+            let shared = zip(before, now).prefix(while: { $0 == $1 }).count
+            var capitals = 0, small = 0, other = 0
+            for c in now.dropFirst(shared) {
+                if c.isUppercase { capitals += 1 } else if c.isLetter { small += 1 } else { other += 1 }
+            }
+            let counts = "\(before.count) to \(now.count) characters before the cursor"
+            let kinds = "\(capitals) capitals, \(small) small letters and \(other) other new since the press"
+            self.touchDiag.log("MISS? backspace (\(path)) didn't shorten the text: \(counts), \(kinds); "
+                               + "Hushkeys typed \(ours) characters meanwhile")
+            self.touchDiag.flush()
+        }
+    }
+
     /// A line in the touch log that isn't about what was typed, so it goes in from password fields too.
     func diagNoteAlways(_ text: String) {
         guard touchLogOn else { return }

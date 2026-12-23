@@ -21,6 +21,9 @@ final class TypingProxy: NSObject, UITextDocumentProxy {
     private(set) var lastEditLeftEmpty = false
     /// Something was typed into the field since `takeWrote()` last asked.
     private var wrote = false
+    /// Characters this keyboard has put into fields since it started. The touch log compares it before and after
+    /// a backspace, to tell text Hushkeys typed from text that came from somewhere else.
+    private(set) static var insertedCharacters = 0
     /// An app that never catches up within this long is trusted again, so nothing old lingers.
     private static let patience: CFTimeInterval = 2.5
 
@@ -85,6 +88,7 @@ final class TypingProxy: NSObject, UITextDocumentProxy {
     func insertText(_ text: String) {
         let before = documentContextBeforeInput ?? ""
         base.insertText(text)
+        Self.insertedCharacters += text.count
         record(before + text)
         if !text.isEmpty { wrote = true }
     }
@@ -107,6 +111,7 @@ final class TypingProxy: NSObject, UITextDocumentProxy {
 
     func setMarkedText(_ markedText: String, selectedRange: NSRange) {
         forget()
+        Self.insertedCharacters += markedText.count
         base.setMarkedText(markedText, selectedRange: selectedRange)
     }
 

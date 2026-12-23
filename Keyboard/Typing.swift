@@ -429,9 +429,15 @@ extension KeyboardModel: KeyGridHost {
     func deleteBackward(word: Bool) {
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
+            // Which way this backspace went, for the touch log's check that the text got shorter.
+            var path = word ? "word" : "letter"
+            let logStart = self.touchLogOn ? (self.rawContext() ?? "") : ""
+            let typedStart = TypingProxy.insertedCharacters
+            defer { if self.touchLogOn { self.diagDelete(path, before: logStart, typedBefore: typedStart) } }
             TypingStats.shared.backspace(secure: self.statsOff)
             self.heat("delete")
             if self.composeDelete() {
+                path = "composing"
                 self.lastSpaceAt = nil
                 self.refresh()
                 return
@@ -440,6 +446,7 @@ extension KeyboardModel: KeyGridHost {
             self.t9DropIfMoved()
             // T9: backspace takes back the last key press, and the word follows.
             if self.t9Active {
+                path = "T9"
                 if !word, self.t9Digits.count > 1, self.t9Digits != "1" {
                     self.t9Digits.removeLast()
                     self.t9Choices = self.t9Words(self.t9Digits)
@@ -459,6 +466,7 @@ extension KeyboardModel: KeyGridHost {
             }
             // Backspace right after an autocorrect puts back what you typed, and remembers it.
             if !word, let fix = self.lastCorrection, self.context.hasSuffix(fix.replacement + fix.separator) {
+                path = "undo autocorrect"
                 for _ in 0..<(fix.replacement.count + fix.separator.count) { proxy.deleteBackward() }
                 proxy.insertText(fix.original)
                 self.diagNote("backspace undid autocorrect: \"\(fix.replacement)\" back to \"\(fix.original)\"")
@@ -474,6 +482,7 @@ extension KeyboardModel: KeyGridHost {
             // stays, so the next swipe or tap carries straight on.
             if !word, self.lastInsertWasSwipe, let swipe = self.lastSwipe, !swipe.word.isEmpty,
                self.swipedWordIsBeforeCursor(swipe.word) {
+                path = "swiped word"
                 for _ in 0..<swipe.word.count { proxy.deleteBackward() }
                 self.wordTaps = nil
                 self.wordTapOffsets = nil

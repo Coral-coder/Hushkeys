@@ -150,6 +150,7 @@ final class KeyboardViewController: UIInputViewController {
             if width > 0, wide != model.wideScreen {
                 model.wideScreen = wide
                 KeyboardHealth.appendNow("keyboard is \(Int(width)) pt wide: \(wide ? "big-screen layout" : "phone layout")")
+                model.diagNoteAlways("--- keyboard is \(Int(width)) pt wide: \(wide ? "big-screen layout" : "phone layout")")
             }
         }
     }
@@ -587,6 +588,14 @@ final class KeyboardModel: ObservableObject {
             }
             touchDiag.log("--- keyboard \(number) opened, build \(KeyboardHealth.build), \(MicTrace.availableMB()) MB free"
                           + (Self.patchedMethods.isEmpty ? "" : ", patched: " + Self.patchedMethods.joined(separator: ", ")))
+            // What decides the layout, so a log from any phone says which keys it had.
+            var setup: [String] = [DuoScreen.isDuo ? "\(DuoScreen.modelName) (Duo)" : DuoScreen.modelName]
+            let languages: String = Prefs.enabledLanguages.joined(separator: " ")
+            setup.append("languages \(languages), on \(Prefs.currentLanguage)")
+            if t9On { setup.append("T9 keypad on") }
+            if writingOn { setup.append("Write on") }
+            if Prefs.splitWanted { setup.append("split on") }
+            touchDiag.log("--- " + setup.joined(separator: ", "))
         }
         splitLandscape = Prefs.splitWanted
         oneHanded = Prefs.oneHanded
