@@ -98,6 +98,9 @@ extension KeyboardModel {
             let now = self.rawContext() ?? ""
             guard !now.isEmpty, now.count >= before.count else { return }
             let ours = TypingProxy.insertedCharacters - typedBefore
+            // A key typed after the backspace (the letter that replaced the one deleted) has its own line, and
+            // made the counts come out even: only text that came from somewhere else is worth a line here.
+            guard ours == 0 else { return }
             let shared = zip(before, now).prefix(while: { $0 == $1 }).count
             var capitals = 0, small = 0, other = 0
             for c in now.dropFirst(shared) {

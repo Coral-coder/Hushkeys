@@ -75,6 +75,22 @@ extension Prefs {
         set { defaults.set(min(2, max(0, newValue)), forKey: "touchCorrection") }
     }
 
+    /// Keys that warp to how you type (KeyWarp): on unless you turn it off.
+    static var adaptiveKeys: Bool {
+        get { defaults.object(forKey: "adaptiveKeys") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "adaptiveKeys") }
+    }
+
+    /// Each letter's learned width (1 is normal), kept apart for the big-screen layout (the unfolded Duo) and
+    /// the phone layout.
+    static func keyWeights(wide: Bool) -> [String: Double] {
+        defaults.dictionary(forKey: wide ? "keyWeightsWide" : "keyWeights") as? [String: Double] ?? [:]
+    }
+
+    static func setKeyWeights(_ weights: [String: Double], wide: Bool) {
+        defaults.set(weights, forKey: wide ? "keyWeightsWide" : "keyWeights")
+    }
+
     static var aimOverlay: Bool {
         get { defaults.object(forKey: "aimOverlay") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "aimOverlay") }

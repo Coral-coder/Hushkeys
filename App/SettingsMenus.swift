@@ -7,6 +7,7 @@ struct TypingSettingsScreen: View {
     @State private var t9Keypad = Prefs.t9Keypad
     @State private var autocorrectStrength = Prefs.autocorrectStrength
     @State private var touchCorrection = Prefs.touchCorrection
+    @State private var adaptiveKeys = Prefs.adaptiveKeys
     @State private var autoCapitalize = Prefs.autoCapitalize
     @State private var smartPredictions = Prefs.smartPredictions
     @State private var doubleSpace = Prefs.doubleSpacePeriod
@@ -59,6 +60,11 @@ struct TypingSettingsScreen: View {
                 Text(["Every press types the key drawn under your finger.",
                       "Letters follow where you usually aim, a little. Every other key is the one under your finger.",
                       "Also lets the likeliest next letter reach past its edge, reads the space bar's and number row's edges as the key above or below, and fixes words from where your fingers landed."][touchCorrection])
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Toggle("Keys warp to how you type", isOn: $adaptiveKeys)
+                    .onChange(of: adaptiveKeys) { _, on in Prefs.adaptiveKeys = on }
+                Text("A letter you miss and fix with the key beside it grows a little, and that neighbour shrinks, as you type. Each key's touch area is the key you see. Folded and unfolded learn apart.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)

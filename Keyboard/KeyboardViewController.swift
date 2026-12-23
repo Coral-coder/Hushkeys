@@ -150,6 +150,7 @@ final class KeyboardViewController: UIInputViewController {
             if width > 0, wide != model.wideScreen {
                 model.wideScreen = wide
                 KeyboardHealth.appendNow("keyboard is \(Int(width)) pt wide: \(wide ? "big-screen layout" : "phone layout")")
+                model.reloadKeyWarp()
                 model.diagNoteAlways("--- keyboard is \(Int(width)) pt wide: \(wide ? "big-screen layout" : "phone layout")")
             }
         }
@@ -358,6 +359,10 @@ final class KeyboardModel: ObservableObject {
     @Published var heatAtFinger = Prefs.heatAtFinger
     /// Touch correction from Typing settings: 0 off, 1 light, 2 strong (see KeyGridView.Config).
     @Published var touchCorrection = Prefs.touchCorrection
+    /// Keys that warp to how you type (KeyWarp), and the letter widths showing now (empty: all normal).
+    var adaptiveKeys = Prefs.adaptiveKeys
+    let keyWarp = KeyWarp()
+    @Published var keyWeights: [String: CGFloat] = [:]
     /// Strong touch correction: likely next letters reach past their edges, and words are read from where the
     /// fingers landed.
     var likelyKeys = Prefs.touchCorrection >= 2
@@ -586,6 +591,8 @@ final class KeyboardModel: ObservableObject {
         let touchLevel = Prefs.touchCorrection
         if touchCorrection != touchLevel { touchCorrection = touchLevel }
         likelyKeys = touchLevel >= 2
+        adaptiveKeys = Prefs.adaptiveKeys
+        reloadKeyWarp()
         letterOddsCache = nil
         diagnosticsOn = Prefs.touchDiagnostics
         touchLogOn = diagnosticsOn || Prefs.touchLog

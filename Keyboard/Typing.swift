@@ -28,7 +28,8 @@ extension KeyboardModel: KeyGridHost {
             spaceLabel: spaceFlash,
             diagnostics: touchLogOn,
             writing: writingOn && layer == .letters && !t9On && !isNumeric && language.allowsSwipe,
-            touchCorrection: touchCorrection)
+            touchCorrection: touchCorrection,
+            keyWeights: keyWeights)
     }
 
     /// The key rows for the current layer, built once per change of what they depend on.
@@ -302,12 +303,14 @@ extension KeyboardModel: KeyGridHost {
             }
             proxy.insertText(self.shift == .off ? letter : self.language.shifted(letter))
             if self.shift == .on { self.shift = .off; self.autoShifted = false }
+            self.noteWarpTyped(letter)
             self.clearWordState()
             self.refresh()
         }
     }
 
     func typeText(_ text: String) {
+        keyWarp.forget()
         afterListening { [weak self] in
             guard let self, let proxy = self.proxy() else { return }
             TypingStats.shared.keystroke(secure: self.statsOff)
@@ -348,6 +351,7 @@ extension KeyboardModel: KeyGridHost {
     }
 
     func typeSpace() {
+        keyWarp.forget()
         let under = spaceUnder
         spaceUnder = nil
         afterListening { [weak self] in
@@ -497,6 +501,8 @@ extension KeyboardModel: KeyGridHost {
                 self.wordTaps = nil
                 self.wordTapOffsets = nil
             } else {
+                // A letter typed and deleted straight away may be a miss its neighbour should catch (KeyWarp).
+                self.keyWarp.deleting(self.context.last)
                 proxy.deleteBackward()
                 if var taps = self.wordTaps, taps.count == self.currentWord.count + 1 {
                     taps.removeLast()
@@ -840,12 +846,16 @@ extension KeyboardModel: KeyGridHost {
         for item in ordered.prefix(3) {
             if CFAbsoluteTimeGetCurrent() > slowDeadline { break }
             let left = String(letters[..<item.cut]), right = String(letters[item.cut...])
+            // The fixed side has to be one slip from what was typed there, as the doc above says. A fix that
+            // reached further could take letters from the other side again ("absoletly" split as "a" and
+            // "bsoletly", then "bsoletly" fixed to "absolutely", typed "a absolutely").
             if item.leftOK {
                 if let fix = corrector.autocorrection(for: right, TypingContext(previous: left.lowercased())),
-                   !fix.contains(" "), isWholeWord(fix) {
+                   !fix.contains(" "), isWholeWord(fix), Corrector.distance(fix.lowercased(), right.lowercased()) <= 1 {
                     consider(left, fix, left: left, penalty: 1.5)
                 }
-            } else if let fix = corrector.autocorrection(for: left, around), !fix.contains(" "), isWholeWord(fix) {
+            } else if let fix = corrector.autocorrection(for: left, around), !fix.contains(" "), isWholeWord(fix),
+                      Corrector.distance(fix.lowercased(), left.lowercased()) <= 1 {
                 consider(fix, right, left: left, penalty: 1.5)
             }
         }

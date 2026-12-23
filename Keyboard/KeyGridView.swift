@@ -103,6 +103,8 @@ final class KeyGridView: UIView {
         /// learned aim between letters only; 2 strong, also the likely next letter reaching past its edge, the
         /// space bar's top edge under a letter, and the number row's lower edge going to the row below.
         var touchCorrection = 0
+        /// Learned letter widths (KeyWarp), 1 being normal. Each row keeps its width; empty, every key is normal.
+        var keyWeights: [String: CGFloat] = [:]
     }
 
     private(set) var config = Config()
@@ -201,6 +203,7 @@ final class KeyGridView: UIView {
         var bottomRowExtra: CGFloat
         var split: Bool
         var touchCorrection: Int
+        var keyWeights: [String: CGFloat]
     }
     private var laidOut: LayoutKey?
     /// The glass tint and corner each key was last given, so glass is only re-set when it really changes.
@@ -622,7 +625,8 @@ final class KeyGridView: UIView {
         let layoutKey = LayoutKey(size: bounds.size, rows: config.rows,
                                   numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
                                   keyGap: config.keyGap, bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
-                                  split: config.split, touchCorrection: config.touchCorrection)
+                                  split: config.split, touchCorrection: config.touchCorrection,
+                                  keyWeights: config.keyWeights)
         guard layoutKey != laidOut else { return }
         laidOut = layoutKey
         let side: CGFloat = 3
@@ -644,8 +648,9 @@ final class KeyGridView: UIView {
             let count = row.keys.count
             var cells: [CGRect] = []
             var placement: [Int] = []   // -1 left half, 1 right half, 0 spans the middle
-            for spec in row.keys {
-                var cell = CGRect(x: x, y: y, width: spec.width * unit, height: height)
+            let widths = Self.warpedWidths(row, config.keyWeights)
+            for (n, _) in row.keys.enumerated() {
+                var cell = CGRect(x: x, y: y, width: widths[n] * unit, height: height)
                 x += cell.width
                 var where_ = -1
                 if splitGap > 0 {
@@ -722,6 +727,29 @@ final class KeyGridView: UIView {
         } else {
             diag(line + "; MISMATCH: " + wrong.joined(separator: ", "), problem: true)
         }
+    }
+
+    /// A row's key widths with the learned letter widths (KeyWarp) applied: only the letters change, and they're
+    /// scaled back so the letters take the same room as before, so shift, delete and the row stay where they are.
+    private static func warpedWidths(_ row: RowSpec, _ weights: [String: CGFloat]) -> [CGFloat] {
+        let base = row.keys.map(\.width)
+        guard !weights.isEmpty, !row.isNumberRow else { return base }
+        var widths = base
+        var letterBase: CGFloat = 0
+        var letterWarped: CGFloat = 0
+        for (n, spec) in row.keys.enumerated() {
+            guard case .letter(let l) = spec.kind else { continue }
+            let w = spec.width * (weights[l.lowercased()] ?? 1)
+            widths[n] = w
+            letterBase += spec.width
+            letterWarped += w
+        }
+        guard letterBase > 0, letterWarped > 0 else { return base }
+        let scale = letterBase / letterWarped
+        for (n, spec) in row.keys.enumerated() {
+            if case .letter = spec.kind { widths[n] *= scale }
+        }
+        return widths
     }
 
     /// Tints each key's glass from the theme. Only touches a key whose tint or corner changed, so typing stays
