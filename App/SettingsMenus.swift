@@ -17,6 +17,7 @@ struct TypingSettingsScreen: View {
     @State private var contextHours = Prefs.contextHours
     @State private var realWordFixBar = Prefs.realWordFixBar
     @State private var typoCutoff = Prefs.typoCutoff
+    @State private var squareHitWeight = Prefs.squareHitWeight
     @State private var autoCapitalize = Prefs.autoCapitalize
     @State private var smartPredictions = Prefs.smartPredictions
     @State private var doubleSpace = Prefs.doubleSpacePeriod
@@ -90,6 +91,15 @@ struct TypingSettingsScreen: View {
                 }
                 .onChange(of: realWordFixBar) { _, value in Prefs.realWordFixBar = value }
                 Text("How much likelier the fix has to be, with the word after it, before a real word you typed changes (fir correction to for correction). Your own words, names and anything with a number never change.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Picker("Square hits", selection: $squareHitWeight) {
+                    Text("Don't count").tag(0.0)
+                    Text("Count some").tag(0.75)
+                    Text("Count strongly").tag(1.5)
+                }
+                .onChange(of: squareHitWeight) { _, value in Prefs.squareHitWeight = value }
+                Text("A letter your finger hit squarely (against where you usually hit that key) is most likely the one you meant, so autocorrect is slower to change it. A tap off the key's middle is more likely a slip.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Picker("Typo model", selection: $typoCutoff) {

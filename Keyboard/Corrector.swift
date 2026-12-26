@@ -195,9 +195,43 @@ final class Corrector {
     /// Typing settings: how much likelier, as a power of ten, a fix has to be before the word after it changes a
     /// real word you typed.
     var realWordBar: Float = 2
+    /// Typing settings: how much a letter your finger hit squarely counts against changing it (0 off). A square
+    /// hit is most likely the letter you meant; a tap off its key's middle is more likely a slip.
+    var squareWeight: Float = 1.5
+    /// Fixes you backed out of this session (what you typed -> the fix, lowercase): never made again until the
+    /// keyboard closes.
+    private var undone: [String: Set<String>] = [:]
 
-    /// The fix autocorrect would make on the next space or punctuation, or nil to leave the word alone.
+    func rejectFix(typed: String, fix: String) {
+        let t = typed.lowercased(), f = fix.lowercased()
+        guard t != f else { return }
+        undone[t, default: []].insert(f)
+    }
+
+    func clearUndone() { undone = [:] }
+
+    private func wasUndone(_ typed: String, _ fix: String) -> Bool {
+        undone[typed.lowercased()]?.contains(fix.lowercased()) == true
+    }
+
+    /// How much each typed letter's own tap counts against changing it: the weight in full for a tap on its
+    /// key's middle (where you usually hit that key, from calibration), nothing from about half a key off.
+    private func squareCosts(_ letters: [Character], _ taps: [[Character: Float]]?) -> [Float] {
+        guard let taps, squareWeight > 0, taps.count == letters.count else { return [Float](repeating: 0, count: letters.count) }
+        return letters.indices.map { i in
+            let hit = taps[i][letters[i]] ?? 1
+            return squareWeight * max(0, 1 - hit / 0.45)
+        }
+    }
+
+    /// The fix autocorrect would make on the next space or punctuation, or nil to leave the word alone. A fix you
+    /// backed out of this session isn't made again.
     func autocorrection(for word: String, _ context: TypingContext = TypingContext()) -> String? {
+        guard let fix = autocorrectionCandidate(for: word, context) else { return nil }
+        return wasUndone(word, fix) ? nil : fix
+    }
+
+    private func autocorrectionCandidate(for word: String, _ context: TypingContext) -> String? {
         lastFixFromTouches = false
         guard word.count >= 1 else { return nil }
         if let phrase = replacement(for: word) { return phrase }
@@ -282,6 +316,7 @@ final class Corrector {
         guard best.score >= floor else { return nil }
         if scored.count > 1, best.score - scored[1].score < margin { return nil }
         if real, best.score < score(lower, context) + lift(lower) + realWordBar { return nil }
+        if wasUndone(typed, best.word) { return nil }
         return matchCase(best.word, like: typed)
     }
 
@@ -541,6 +576,8 @@ final class Corrector {
 
         let letters = Array(lower)
         let alphabet = Array("abcdefghijklmnopqrstuvwxyz")
+        // A letter hit squarely was most likely meant: changing it, or dropping it, costs more.
+        let square = squareCosts(letters, taps)
         for i in 0..<letters.count {
             // Worked out once per letter, not once per other key.
             let near = taps == nil ? Self.neighbours(letters[i]) : []
@@ -554,24 +591,24 @@ final class Corrector {
                 } else {
                     penalty = near.contains(c) ? 0.9 : 2.2
                 }
-                offer(String(copy), penalty: penalty)
+                offer(String(copy), penalty: penalty + square[i])
             }
             // Extra letter.
             var dropped = letters
             dropped.remove(at: i)
-            if !dropped.isEmpty { offer(String(dropped), penalty: 1.3) }
+            if !dropped.isEmpty { offer(String(dropped), penalty: 1.3 + square[i]) }
             // Swapped letters.
             if i + 1 < letters.count, letters[i] != letters[i + 1] {
                 var swapped = letters
                 swapped.swapAt(i, i + 1)
-                offer(String(swapped), penalty: 1.0)
+                offer(String(swapped), penalty: 1.0 + (square[i] + square[i + 1]) / 2)
             }
         }
         // Several slipped keys in one word, like "shiwubg" for "showing": every word of the same length,
         // costed by how far each tap was from that word's key compared with the key that was hit.
-        if let taps { offerSpatial(letters, taps: taps, offer: offer) }
+        if let taps { offerSpatial(letters, taps: taps, square: square, offer: offer) }
         // One or two missing letters, alone or with a slipped key: "worin" for "working", "tb" for "the".
-        offerGapped(letters, taps: taps, offer: offer)
+        offerGapped(letters, taps: taps, square: square, offer: offer)
         // Missing letter.
         for i in 0...letters.count {
             for c in alphabet {
@@ -613,7 +650,7 @@ final class Corrector {
         return Int(a) - 97
     }
 
-    private func offerSpatial(_ letters: [Character], taps: [[Character: Float]],
+    private func offerSpatial(_ letters: [Character], taps: [[Character: Float]], square: [Float],
                               offer: (String, Float) -> Void) {
         guard letters.count >= 3 else { return }
         let typed = letters.compactMap(Self.slot)
@@ -622,7 +659,7 @@ final class Corrector {
         let cost: [[Float]] = letters.indices.map { i in
             let hit = taps[i][letters[i]] ?? 0
             var row = [Float](repeating: .infinity, count: 26)
-            for (c, d) in taps[i] { if let k = Self.slot(c) { row[k] = max(0, 1.1 * (d * d - hit * hit)) } }
+            for (c, d) in taps[i] { if let k = Self.slot(c) { row[k] = max(0, 1.1 * (d * d - hit * hit)) + square[i] } }
             row[typed[i]] = 0
             return row
         }
@@ -645,7 +682,7 @@ final class Corrector {
     /// Words one or two letters longer than what was typed: letters your finger never registered, with up to
     /// one more slipped key. Costed letter by letter (a missing letter 1.1, a slipped key by how near the
     /// finger was, an extra letter 1.3) and only kept under 3, so a fix needs a clear match.
-    private func offerGapped(_ letters: [Character], taps: [[Character: Float]]?,
+    private func offerGapped(_ letters: [Character], taps: [[Character: Float]]?, square: [Float],
                              offer: (String, Float) -> Void) {
         let n = letters.count
         guard n >= 2, n <= 14 else { return }
@@ -658,7 +695,7 @@ final class Corrector {
             sub[i * 26 + typed[i]] = 0
             if let taps {
                 for (c, d) in taps[i] where c != letters[i] {
-                    if let k = Self.slot(c) { sub[i * 26 + k] = min(2.6, 0.3 + 1.1 * d * d) }
+                    if let k = Self.slot(c) { sub[i * 26 + k] = min(2.6, 0.3 + 1.1 * d * d) + square[i] }
                 }
             } else {
                 for c in Self.neighbours(letters[i]) { if let k = Self.slot(c) { sub[i * 26 + k] = 0.9 } }

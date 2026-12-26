@@ -341,6 +341,7 @@ extension KeyboardModel: KeyGridHost {
         for _ in 0..<word.count { proxy.deleteBackward() }
         proxy.insertText(fix)
         lastCorrection = (word, fix, "")
+        noteFix(word, fix)
         TypingStats.shared.autocorrected(secure: statsOff)
         diagNote("a pause changed \"\(word)\" to \"\(fix)\"")
         refresh()
@@ -485,6 +486,7 @@ extension KeyboardModel: KeyGridHost {
                 return
             }
             self.fragmentRun = []
+            self.noteBackingIntoFix()
             self.t9DropIfMoved()
             // T9: backspace takes back the last key press, and the word follows.
             if self.t9Active {
@@ -512,6 +514,7 @@ extension KeyboardModel: KeyGridHost {
                 for _ in 0..<(fix.replacement.count + fix.separator.count) { proxy.deleteBackward() }
                 proxy.insertText(fix.original)
                 self.diagNote("backspace undid autocorrect: \"\(fix.replacement)\" back to \"\(fix.original)\"")
+                self.rejectFixes(fix.original, fix.replacement)
                 // A single word goes on the "leave it alone" list; a joined or split fix just goes back.
                 if !fix.original.contains(" ") { self.corrector.learned.approve(fix.original) }
                 self.lastCorrection = nil
@@ -633,6 +636,39 @@ extension KeyboardModel: KeyGridHost {
         return (held.word, fix)
     }
 
+    /// A fix autocorrect just made (what you typed -> what it became). The last 8 are kept until the keyboard
+    /// closes, so backing up into one of them counts as undoing it.
+    private func noteFix(_ original: String, _ fix: String) {
+        guard !original.contains(" "), !fix.contains(" "), original.lowercased() != fix.lowercased() else { return }
+        recentFixes.append((original, fix))
+        if recentFixes.count > 8 { recentFixes.removeFirst() }
+    }
+
+    /// Backing up into a word autocorrect changed: you're changing it, so that change isn't made again for the
+    /// rest of the session (until the keyboard closes).
+    private func noteBackingIntoFix() {
+        guard !recentFixes.isEmpty else { return }
+        let lastWord = String(context.reversed().prefix(while: { $0.isLetter || $0 == "'" || $0 == "’" }).reversed())
+        guard !lastWord.isEmpty,
+              let hit = recentFixes.lastIndex(where: { $0.fix.lowercased() == lastWord.lowercased() }) else { return }
+        let undone = recentFixes.remove(at: hit)
+        rejectFixes(undone.original, undone.fix)
+    }
+
+    /// Records an undone fix, word by word where a fix spans two words ("fir correction" -> "for correction").
+    private func rejectFixes(_ original: String, _ fix: String) {
+        let typed = original.split(separator: " "), fixed = fix.split(separator: " ")
+        guard typed.count == fixed.count else { return }
+        for (t, f) in zip(typed, fixed) where t.lowercased() != f.lowercased() {
+            corrector.rejectFix(typed: String(t), fix: String(f))
+            diagNote("won't change \"\(t)\" to \"\(f)\" again until the keyboard closes")
+        }
+        let pairs = zip(typed, fixed).map { (String($0.0).lowercased(), String($0.1).lowercased()) }
+        recentFixes.removeAll { pair in
+            pairs.contains { $0.0 == pair.original.lowercased() && $0.1 == pair.fix.lowercased() }
+        }
+    }
+
     /// Ends the word being typed with `separator`, fixing it first when autocorrect is sure.
     /// Besides single-word fixes, it mends the two messes fast typing makes: a stray space inside a word
     /// ("b uh ild" -> "build") and words run together ("shiwubgmy" -> "showing my"). Backspace right after
@@ -729,6 +765,8 @@ extension KeyboardModel: KeyGridHost {
                 lastCorrection = (mended.typed + " " + after.original, mended.fix + " " + after.replacement, after.separator)
             }
         }
+        if let mended { noteFix(mended.typed, mended.fix) }
+        if let fix = lastCorrection, !fix.original.contains(" ") { noteFix(fix.original, fix.replacement) }
         if let fix = lastCorrection {
             let why = fromTouches ? "where your fingers landed" : "autocorrect"
             diagNote("\(why) changed \"\(fix.original)\" to \"\(fix.replacement)\"")

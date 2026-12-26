@@ -432,6 +432,8 @@ final class KeyboardModel: ObservableObject {
     var lastCorrection: (original: String, replacement: String, separator: String)?
     /// The last word, left as typed, waiting for the word after it (see mendHeldWord).
     var heldWord: (word: String, before: String?, before2: String?, taps: [[Character: Float]]?, at: Date)?
+    /// Fixes made lately (typed -> fix), so backing up into one counts as undoing it (see noteBackingIntoFix).
+    var recentFixes: [(original: String, fix: String)] = []
     /// Seconds without typing before the word being typed is fixed in place, 0 for never (Typing settings).
     var pauseFixSeconds = Prefs.pauseFixSeconds
     /// The wait for that pause, started by each letter typed.
@@ -599,6 +601,7 @@ final class KeyboardModel: ObservableObject {
         pauseFixSeconds = Prefs.pauseFixSeconds
         corrector.typoCutoff = Float(Prefs.typoCutoff)
         corrector.realWordBar = Float(Prefs.realWordFixBar)
+        corrector.squareWeight = Float(Prefs.squareHitWeight)
         corrector.topic.keepHours = Prefs.contextHours
         corrector.topic.restore()
         heatOverlay = Prefs.heatOverlay
@@ -675,6 +678,9 @@ final class KeyboardModel: ObservableObject {
         rainHoldTask?.cancel()
         pauseFixTask?.cancel()
         corrector.topic.save()
+        // The session ends with the keyboard: fixes backed out of may be made again next time.
+        corrector.clearUndone()
+        recentFixes = []
         quickReplies = nil
         quickReplyAsked = nil
         if touchLogOn {

@@ -94,6 +94,13 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "realWordFixBar") }
     }
 
+    /// How much a letter hit squarely on its key counts against autocorrect changing it: 0 off, 0.75 some,
+    /// 1.5 strong (a square hit is about 30 times less likely to be called a slip). 1.5 unless changed.
+    static var squareHitWeight: Double {
+        get { defaults.object(forKey: "squareHitWeight") as? Double ?? 1.5 }
+        set { defaults.set(newValue, forKey: "squareHitWeight") }
+    }
+
     /// Where the typo model starts calling a word unusual, in bits per letter from the median real word:
     /// -0.5 flags more words, 0 is the median, 0.5 flags fewer. 0 unless changed.
     static var typoCutoff: Double {
