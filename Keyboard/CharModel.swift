@@ -93,9 +93,10 @@ final class CharModel: @unchecked Sendable {
         return all.reduce(0, +) / Float(all.count)
     }
 
-    /// True when the word's letters are more surprising than the median real word's.
-    func looksLikeTypo(_ word: String) -> Bool {
+    /// True when the word's letters are more surprising than the median real word's, moved by `cutoff` bits
+    /// per letter (Typing settings: below zero flags more words, above flags fewer).
+    func looksLikeTypo(_ word: String, cutoff: Float = 0) -> Bool {
         guard let value = perplexity(of: word) else { return false }
-        return value > median
+        return value > median + cutoff
     }
 }

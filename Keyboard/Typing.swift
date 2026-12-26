@@ -306,7 +306,41 @@ extension KeyboardModel: KeyGridHost {
             self.noteWarpTyped(letter)
             self.clearWordState()
             self.refresh()
+            self.schedulePauseFix()
         }
+    }
+
+    /// Fix while typing: once you stop for the pause set in Typing settings (1 second unless changed), the word
+    /// being typed takes the fix autocorrect would make on the space, in place, with no space added, at the same
+    /// strength and with the same rules (real words, your words, names and anything with a number stay as typed
+    /// on Light). Backspace right after puts it back as typed.
+    private func schedulePauseFix() {
+        pauseFixTask?.cancel()
+        pauseFixTask = nil
+        let wait = pauseFixSeconds
+        guard wait > 0, autocorrectOn, learning, corrector.isEnglish, !t9On, !writingOn, layer == .letters,
+              !lastInsertWasSwipe else { return }
+        let word = currentWord
+        guard word.count >= 2 else { return }
+        pauseFixTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self else { return }
+            self.fixOnPause(word)
+        }
+    }
+
+    private func fixOnPause(_ word: String) {
+        pauseFixTask = nil
+        // Only the word that was being typed, still right before the cursor, with nothing typed since.
+        guard let proxy = proxy(), currentWord == word, context.hasSuffix(word) else { return }
+        let around = typingContext()
+        guard let fix = corrector.autocorrection(for: word, around), fix != word, !fix.contains(" ") else { return }
+        for _ in 0..<word.count { proxy.deleteBackward() }
+        proxy.insertText(fix)
+        lastCorrection = (word, fix, "")
+        TypingStats.shared.autocorrected(secure: statsOff)
+        diagNote("a pause changed \"\(word)\" to \"\(fix)\"")
+        refresh()
     }
 
     func typeText(_ text: String) {
@@ -561,7 +595,6 @@ extension KeyboardModel: KeyGridHost {
 
     func clearWordState() {
         lastCorrection = nil
-        heldWord = nil
         lastSwipe = nil
         lastInsertWasSwipe = false
         swipeContextBefore = nil
@@ -585,8 +618,9 @@ extension KeyboardModel: KeyGridHost {
            joinedFix(word, run: fragmentRun, gapLetter: fragmentGapLetter, around) != nil { return nil }
         // The word after it as it will stand: its own fix, when it gets one.
         let next = (corrector.isListed(word.lowercased()) ? nil : corrector.autocorrection(for: word, around)) ?? word
+        // Where each letter's tap landed against where you usually hit that key (touch calibration) goes with it.
         guard let fix = corrector.followOnFix(for: held.word, TypingContext(previous: held.before, previous2: held.before2,
-                                                                            light: around.light),
+                                                                            taps: held.taps, light: around.light),
                                               next: next.lowercased()), fix != held.word else { return nil }
         for _ in 0..<(word.count + 1 + held.word.count) { proxy.deleteBackward() }
         proxy.insertText(fix + " " + word)
@@ -711,7 +745,7 @@ extension KeyboardModel: KeyGridHost {
         }
         // A word left as typed waits for the word after it (see mendHeldWord).
         if separator == " ", lastCorrection == nil, !word.isEmpty, autocorrectOn, corrector.isEnglish {
-            heldWord = (word: word, before: previous, before2: around.previous2, at: Date())
+            heldWord = (word: word, before: previous, before2: around.previous2, taps: around.taps, at: Date())
         } else {
             heldWord = nil
         }

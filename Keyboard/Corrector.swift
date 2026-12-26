@@ -190,6 +190,11 @@ final class Corrector {
     /// Light autocorrect: added to the floor, and the lead the best fix needs over the next one.
     static let lightExtraFloor: Float = 0.5
     static let lightMargin: Float = 0.7
+    /// Typing settings: where the letter model calls a word unusual, in bits per letter from the median real word.
+    var typoCutoff: Float = 0
+    /// Typing settings: how much likelier, as a power of ten, a fix has to be before the word after it changes a
+    /// real word you typed.
+    var realWordBar: Float = 2
 
     /// The fix autocorrect would make on the next space or punctuation, or nil to leave the word alone.
     func autocorrection(for word: String, _ context: TypingContext = TypingContext()) -> String? {
@@ -247,15 +252,15 @@ final class Corrector {
     /// word. The word after it has to lift the fix (the pair is listed and likelier than the next word on its
     /// own), and the fix has to clear the same floor and lead as a fix made on the space at this strength. A real
     /// word (in the list, or one Apple's checker takes) changes only when the fix, with the word after it, is at
-    /// least a hundred times likelier than the word as typed, the same bar a fix read from where the fingers
-    /// landed has to clear.
+    /// least a hundred times likelier than the word as typed (the same bar a fix read from where the fingers
+    /// landed has to clear; Typing settings can make it ten or a thousand).
     func followOnFix(for typed: String, _ context: TypingContext, next: String) -> String? {
         guard isEnglish, correctsSpelling, typed.count >= 2, !typed.contains(where: { $0.isNumber }),
               let lexicon, let letters = lexicon.letters, let bigrams = lexicon.bigrams else { return nil }
         if context.previous != nil, let first = typed.first, first.isUppercase { return nil }
         let lower = typed.lowercased()
         guard replacement(for: typed) == nil, !learned.knows(lower), !systemWords.contains(lower),
-              letters.looksLikeTypo(typed), let nextIndex = lexicon.index(of: next) else { return nil }
+              letters.looksLikeTypo(typed, cutoff: typoCutoff), let nextIndex = lexicon.index(of: next) else { return nil }
         let real = isKnown(typed)
         // log10 of how likely the next word is on its own, on the pairs' scale.
         let alone = lexicon.zipf[nextIndex] - 9
@@ -276,7 +281,7 @@ final class Corrector {
         let margin: Float = context.light ? Self.lightMargin : Self.autocorrectMargin
         guard best.score >= floor else { return nil }
         if scored.count > 1, best.score - scored[1].score < margin { return nil }
-        if real, best.score < score(lower, context) + lift(lower) + 2.0 { return nil }
+        if real, best.score < score(lower, context) + lift(lower) + realWordBar { return nil }
         return matchCase(best.word, like: typed)
     }
 
@@ -730,16 +735,74 @@ struct TypingContext {
     var light = false
 }
 
-/// The words in the text you're writing (and the last few hundred you typed this session), kept in memory
-/// only, so completions and predictions lean towards your subject.
+/// The words in the text you're writing, and the ones you typed in the last 24 hours (Typing settings), so
+/// completions, predictions and the typo model lean towards your subject. The recent words are kept on the
+/// phone in a locked file (iOS's complete file protection: unreadable while the phone is locked), never from
+/// password fields, links, email addresses or number fields, and dropped once they're older than the hours set.
+/// Only words of three letters or more that aren't everyday words ("the", "and") are kept. Separate from the
+/// words Hushkeys learns from you (learned-words.json), which this never touches.
 @MainActor
 final class TopicCache {
     private var document: [String: Int] = [:]
     /// All the counts in `document` added up, kept with it: `share(of:)` runs for every word scored.
     private var documentTotal = 0
     private var recent: [String] = []
+    /// When each word in `recent` was typed.
+    private var recentTimes: [Date] = []
     private var recentCounts: [String: Int] = [:]
     private var lastText = ""
+    /// Hours a recent word is kept (Typing settings).
+    var keepHours = 24
+    private var unsaved = 0
+    /// Most recent words kept, so a very long day can't grow without end.
+    private static let cap = 5000
+
+    private struct Saved: Codable {
+        var words: [String]
+        var times: [Double]
+    }
+
+    private static var url: URL? {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Bridge.appGroup)?
+            .appendingPathComponent("recent-context.json")
+    }
+
+    /// Reads the recent words back from the locked file, dropping any older than the hours set. Nothing is read
+    /// while the phone is locked (iOS won't open the file), and the words stay as they were.
+    func restore() {
+        guard let url = Self.url, let data = try? Data(contentsOf: url),
+              let saved = try? JSONDecoder().decode(Saved.self, from: data),
+              saved.words.count == saved.times.count else { expire(); return }
+        recent = saved.words
+        recentTimes = saved.times.map { Date(timeIntervalSince1970: $0) }
+        recentCounts = [:]
+        for word in recent { recentCounts[word, default: 0] += 1 }
+        expire()
+    }
+
+    /// Writes the recent words to the locked file, if any came in since the last write.
+    func save() {
+        guard unsaved > 0, let url = Self.url else { return }
+        let saved = Saved(words: recent, times: recentTimes.map(\.timeIntervalSince1970))
+        guard let data = try? JSONEncoder().encode(saved) else { return }
+        // Only counted as saved when the write went through (it can't while the phone is locked).
+        if (try? data.write(to: url, options: [.atomic, .completeFileProtection])) != nil { unsaved = 0 }
+    }
+
+    /// Drops words older than the hours set, and the oldest past the cap.
+    private func expire() {
+        let oldest = Date().addingTimeInterval(-Double(max(keepHours, 1)) * 3600)
+        var drop = 0
+        while drop < recent.count, recentTimes[drop] < oldest || recent.count - drop > Self.cap { drop += 1 }
+        guard drop > 0 else { return }
+        for word in recent.prefix(drop) {
+            recentCounts[word, default: 1] -= 1
+            if recentCounts[word] == 0 { recentCounts[word] = nil }
+        }
+        recent.removeFirst(drop)
+        recentTimes.removeFirst(drop)
+        unsaved += 1
+    }
 
     /// Very common words ("the", "and") say nothing about the subject.
     private func meaningful(_ lower: String, lexicon: Lexicon?) -> Bool {
@@ -766,12 +829,13 @@ final class TopicCache {
         let lower = word.lowercased()
         guard meaningful(lower, lexicon: lexicon) else { return }
         recent.append(lower)
+        recentTimes.append(Date())
         recentCounts[lower, default: 0] += 1
-        if recent.count > 300 {
-            let old = recent.removeFirst()
-            recentCounts[old, default: 1] -= 1
-            if recentCounts[old] == 0 { recentCounts[old] = nil }
+        unsaved += 1
+        if recent.count > Self.cap || recentTimes.first.map({ Date().timeIntervalSince($0) > Double(keepHours) * 3600 }) == true {
+            expire()
         }
+        if unsaved >= 20 { save() }
     }
 
     func share(of lower: String) -> Float {

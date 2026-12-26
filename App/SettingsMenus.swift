@@ -8,6 +8,10 @@ struct TypingSettingsScreen: View {
     @State private var autocorrectStrength = Prefs.autocorrectStrength
     @State private var touchCorrection = Prefs.touchCorrection
     @State private var adaptiveKeys = Prefs.adaptiveKeys
+    @State private var pauseFixSeconds = Prefs.pauseFixSeconds
+    @State private var contextHours = Prefs.contextHours
+    @State private var realWordFixBar = Prefs.realWordFixBar
+    @State private var typoCutoff = Prefs.typoCutoff
     @State private var autoCapitalize = Prefs.autoCapitalize
     @State private var smartPredictions = Prefs.smartPredictions
     @State private var doubleSpace = Prefs.doubleSpacePeriod
@@ -60,6 +64,43 @@ struct TypingSettingsScreen: View {
                 Text(["Every press types the key drawn under your finger.",
                       "Letters follow where you usually aim, a little. Every other key is the one under your finger.",
                       "Also lets the likeliest next letter reach past its edge, reads the space bar's and number row's edges as the key above or below, and fixes words from where your fingers landed."][touchCorrection])
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Picker("Fix while typing", selection: $pauseFixSeconds) {
+                    Text("Off").tag(0.0)
+                    Text("After 0.5 s").tag(0.5)
+                    Text("After 1 s").tag(1.0)
+                    Text("After 1.5 s").tag(1.5)
+                    Text("After 2 s").tag(2.0)
+                    Text("After 3 s").tag(3.0)
+                }
+                .onChange(of: pauseFixSeconds) { _, value in Prefs.pauseFixSeconds = value }
+                Text("When you stop typing this long, the word you're on gets the fix it would get on the space, without a space. Backspace right after puts it back.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Picker("Real word fixed by the next word", selection: $realWordFixBar) {
+                    Text("10 times likelier").tag(1)
+                    Text("100 times likelier").tag(2)
+                    Text("1000 times likelier").tag(3)
+                }
+                .onChange(of: realWordFixBar) { _, value in Prefs.realWordFixBar = value }
+                Text("How much likelier the fix has to be, with the word after it, before a real word you typed changes (fir correction to for correction). Your own words, names and anything with a number never change.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Picker("Typo model", selection: $typoCutoff) {
+                    Text("Flags more words").tag(-0.5)
+                    Text("Median").tag(0.0)
+                    Text("Flags fewer words").tag(0.5)
+                }
+                .onChange(of: typoCutoff) { _, value in Prefs.typoCutoff = value }
+                Text("Where the letter model calls a word unusual enough to look at again once the next word is in. Median: more surprising than the median real word.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Stepper(value: $contextHours, in: 1...168) {
+                    Text("Keep recent typing for \(contextHours) h")
+                }
+                .onChange(of: contextHours) { _, value in Prefs.contextHours = value }
+                Text("Words you typed lately, kept on the phone in a file that can't be read while the phone is locked, so fixes and suggestions follow what you're writing about. Never from passwords, links or email addresses. Older words are deleted.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle("Keys warp to how you type", isOn: $adaptiveKeys)

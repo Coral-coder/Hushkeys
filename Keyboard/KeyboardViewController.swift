@@ -426,7 +426,11 @@ final class KeyboardModel: ObservableObject {
     var doubleSpaceOn = true
     var lastCorrection: (original: String, replacement: String, separator: String)?
     /// The last word, left as typed, waiting for the word after it (see mendHeldWord).
-    var heldWord: (word: String, before: String?, before2: String?, at: Date)?
+    var heldWord: (word: String, before: String?, before2: String?, taps: [[Character: Float]]?, at: Date)?
+    /// Seconds without typing before the word being typed is fixed in place, 0 for never (Typing settings).
+    var pauseFixSeconds = Prefs.pauseFixSeconds
+    /// The wait for that pause, started by each letter typed.
+    var pauseFixTask: Task<Void, Never>?
     var lastSwipe: (word: String, options: [String])?
     /// The last word of a sentence still being swiped without lifting: as typed, its readings with their costs,
     /// and the two words before it. The next word can still change it (see `swiped`).
@@ -587,6 +591,11 @@ final class KeyboardModel: ObservableObject {
         doubleSpaceOn = Prefs.doubleSpacePeriod
         autocorrectLevel = Prefs.autocorrectStrength
         autocorrectPref = autocorrectLevel > 0
+        pauseFixSeconds = Prefs.pauseFixSeconds
+        corrector.typoCutoff = Float(Prefs.typoCutoff)
+        corrector.realWordBar = Float(Prefs.realWordFixBar)
+        corrector.topic.keepHours = Prefs.contextHours
+        corrector.topic.restore()
         heatOverlay = Prefs.heatOverlay
         aimOverlay = Prefs.aimOverlay
         heatAtFinger = Prefs.heatAtFinger
@@ -655,6 +664,8 @@ final class KeyboardModel: ObservableObject {
 
     func keyboardWillDisappear() {
         rainHoldTask?.cancel()
+        pauseFixTask?.cancel()
+        corrector.topic.save()
         quickReplies = nil
         quickReplyAsked = nil
         if touchLogOn {

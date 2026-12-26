@@ -75,6 +75,32 @@ extension Prefs {
         set { defaults.set(min(2, max(0, newValue)), forKey: "touchCorrection") }
     }
 
+    /// Seconds without typing before the word being typed is fixed in place (0 is off). 1 unless you change it.
+    static var pauseFixSeconds: Double {
+        get { defaults.object(forKey: "pauseFixSeconds") as? Double ?? 1.0 }
+        set { defaults.set(newValue, forKey: "pauseFixSeconds") }
+    }
+
+    /// Hours of recent typing kept, in a locked file on the phone, for the typo model's context. 24 unless changed.
+    static var contextHours: Int {
+        get { defaults.object(forKey: "contextHours") as? Int ?? 24 }
+        set { defaults.set(newValue, forKey: "contextHours") }
+    }
+
+    /// How much likelier (as a power of ten) a fix has to be before the word after it changes a real word you
+    /// typed: 1 is ten times, 2 a hundred, 3 a thousand. 2 unless changed.
+    static var realWordFixBar: Int {
+        get { defaults.object(forKey: "realWordFixBar") as? Int ?? 2 }
+        set { defaults.set(newValue, forKey: "realWordFixBar") }
+    }
+
+    /// Where the typo model starts calling a word unusual, in bits per letter from the median real word:
+    /// -0.5 flags more words, 0 is the median, 0.5 flags fewer. 0 unless changed.
+    static var typoCutoff: Double {
+        get { defaults.object(forKey: "typoCutoff") as? Double ?? 0 }
+        set { defaults.set(newValue, forKey: "typoCutoff") }
+    }
+
     /// Keys that warp to how you type (KeyWarp): on unless you turn it off.
     static var adaptiveKeys: Bool {
         get { defaults.object(forKey: "adaptiveKeys") as? Bool ?? true }
