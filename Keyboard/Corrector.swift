@@ -240,29 +240,34 @@ final class Corrector {
         return matchCase(best.word, like: word)
     }
 
-    /// A word left as typed because no fix was clearly ahead ("mund", "keybkurd"), looked at again once the
-    /// word after it is in: the fix it takes is the one that the word after it makes clearly the likeliest.
-    /// Only a word that isn't a word (not in the list, not yours, not a contact or text replacement, not one
-    /// Apple's checker takes), isn't capitalised mid-sentence, has no digit, and that the pretrained letter model
-    /// finds more surprising than the median real word. The word after it has to lift the fix (the pair is
-    /// listed and likelier than the next word on its own), and the fix has to clear the same floor and lead as
-    /// a fix made on the space at this strength.
+    /// A word left as typed ("mund", "keybkurd", or a real word like "fir" in "fir correction"), looked at again
+    /// once the word after it is in: the fix it takes is the one that the word after it makes clearly the
+    /// likeliest. Never one of your own words, a contact or text replacement, a word capitalised mid-sentence or
+    /// one with a digit, and only a word the pretrained letter model finds more surprising than the median real
+    /// word. The word after it has to lift the fix (the pair is listed and likelier than the next word on its
+    /// own), and the fix has to clear the same floor and lead as a fix made on the space at this strength. A real
+    /// word (in the list, or one Apple's checker takes) changes only when the fix, with the word after it, is at
+    /// least a hundred times likelier than the word as typed, the same bar a fix read from where the fingers
+    /// landed has to clear.
     func followOnFix(for typed: String, _ context: TypingContext, next: String) -> String? {
         guard isEnglish, correctsSpelling, typed.count >= 2, !typed.contains(where: { $0.isNumber }),
               let lexicon, let letters = lexicon.letters, let bigrams = lexicon.bigrams else { return nil }
         if context.previous != nil, let first = typed.first, first.isUppercase { return nil }
-        guard replacement(for: typed) == nil, letters.looksLikeTypo(typed), !isKnown(typed),
-              let nextIndex = lexicon.index(of: next) else { return nil }
+        let lower = typed.lowercased()
+        guard replacement(for: typed) == nil, !learned.knows(lower), !systemWords.contains(lower),
+              letters.looksLikeTypo(typed), let nextIndex = lexicon.index(of: next) else { return nil }
+        let real = isKnown(typed)
         // log10 of how likely the next word is on its own, on the pairs' scale.
         let alone = lexicon.zipf[nextIndex] - 9
+        // How much the word after it lifts a word: listed followers that don't include it count a little against.
+        func lift(_ word: String) -> Float {
+            guard let first = lexicon.index(of: word), bigrams.knows(first) else { return 0 }
+            return bigrams.logProbability(of: nextIndex, after: first).map { min(3, $0 - alone) } ?? -1
+        }
         var scored: [(word: String, score: Float, lift: Float)] = []
         for option in ranked(for: typed, context).prefix(8) {
-            var lift: Float = 0
-            if let first = lexicon.index(of: option.word), bigrams.knows(first) {
-                // Listed followers that don't include the next word count a little against the fix.
-                lift = bigrams.logProbability(of: nextIndex, after: first).map { min(3, $0 - alone) } ?? -1
-            }
-            scored.append((option.word, option.score + lift, lift))
+            let up = lift(option.word)
+            scored.append((option.word, option.score + up, up))
         }
         scored.sort { $0.score > $1.score }
         guard let best = scored.first, best.lift > 0 else { return nil }
@@ -271,6 +276,7 @@ final class Corrector {
         let margin: Float = context.light ? Self.lightMargin : Self.autocorrectMargin
         guard best.score >= floor else { return nil }
         if scored.count > 1, best.score - scored[1].score < margin { return nil }
+        if real, best.score < score(lower, context) + lift(lower) + 2.0 { return nil }
         return matchCase(best.word, like: typed)
     }
 

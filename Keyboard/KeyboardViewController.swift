@@ -425,8 +425,8 @@ final class KeyboardModel: ObservableObject {
     var autoCapitalizeOn = true
     var doubleSpaceOn = true
     var lastCorrection: (original: String, replacement: String, separator: String)?
-    /// The last word, left as typed though it isn't a word, waiting for the word after it (see mendHeldWord).
-    var heldWord: (word: String, before: String?, at: Date)?
+    /// The last word, left as typed, waiting for the word after it (see mendHeldWord).
+    var heldWord: (word: String, before: String?, before2: String?, at: Date)?
     var lastSwipe: (word: String, options: [String])?
     /// The last word of a sentence still being swiped without lifting: as typed, its readings with their costs,
     /// and the two words before it. The next word can still change it (see `swiped`).

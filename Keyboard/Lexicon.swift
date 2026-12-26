@@ -282,6 +282,30 @@ final class LearnedStore {
         dirty = true
     }
 
+    /// Takes back one `note`, for a word the word after it then fixed: the slip isn't counted as a word of yours.
+    func unnote(_ word: String, after previous: String?, before previous2: String? = nil) {
+        let key = word.lowercased()
+        func lower(_ value: inout [String: Int], _ k: String) -> Bool {
+            guard let count = value[k], count > 0 else { return false }
+            if count == 1 { value[k] = nil } else { value[k] = count - 1 }
+            return true
+        }
+        guard lower(&saved.counts, key) else { return }
+        totalCount = max(0, totalCount - 1)
+        if saved.counts[key] == nil { saved.forms[key] = nil }
+        let before = (previous ?? Self.start).lowercased()
+        if lower(&saved.pairs[before, default: [:]], key) { pairTotals[before] = max(0, (pairTotals[before] ?? 1) - 1) }
+        if saved.pairs[before]?.isEmpty == true { saved.pairs[before] = nil }
+        if let previous, let previous2 {
+            let tripleKey = previous2.lowercased() + " " + previous.lowercased()
+            if lower(&saved.triples[tripleKey, default: [:]], key) {
+                tripleTotals[tripleKey] = max(0, (tripleTotals[tripleKey] ?? 1) - 1)
+            }
+            if saved.triples[tripleKey]?.isEmpty == true { saved.triples[tripleKey] = nil }
+        }
+        dirty = true
+    }
+
     /// You undid an autocorrect: keep this word as typed from now on.
     func approve(_ word: String) {
         let key = word.lowercased()

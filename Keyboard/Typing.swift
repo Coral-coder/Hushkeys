@@ -569,9 +569,10 @@ extension KeyboardModel: KeyGridHost {
         lastSpaceWasAuto = false
     }
 
-    /// The word before the one being finished was left as typed (no fix was clearly ahead) and isn't a word:
+    /// The word before the one being finished was left as typed (no fix was clearly ahead, or it's a real word):
     /// now that the word after it is in, it takes the fix that word makes clearly the likeliest ("I dont mund
-    /// them": "mund" becomes "mind"). See Corrector.followOnFix for when. Returns what was typed and its fix.
+    /// them": "mund" becomes "mind"; "fir correction": "for"). See Corrector.followOnFix for when. Returns what
+    /// was typed and its fix.
     private func mendHeldWord(_ word: String) -> (typed: String, fix: String)? {
         guard let held = heldWord else { return nil }
         heldWord = nil
@@ -584,10 +585,14 @@ extension KeyboardModel: KeyGridHost {
            joinedFix(word, run: fragmentRun, gapLetter: fragmentGapLetter, around) != nil { return nil }
         // The word after it as it will stand: its own fix, when it gets one.
         let next = (corrector.isListed(word.lowercased()) ? nil : corrector.autocorrection(for: word, around)) ?? word
-        guard let fix = corrector.followOnFix(for: held.word, TypingContext(previous: held.before, light: around.light),
+        guard let fix = corrector.followOnFix(for: held.word, TypingContext(previous: held.before, previous2: held.before2,
+                                                                            light: around.light),
                                               next: next.lowercased()), fix != held.word else { return nil }
         for _ in 0..<(word.count + 1 + held.word.count) { proxy.deleteBackward() }
         proxy.insertText(fix + " " + word)
+        // The slip was counted as a word of yours when it went in: count the fix instead.
+        corrector.learned.unnote(held.word, after: held.before, before: held.before2)
+        corrector.learned.note(fix, after: held.before, before: held.before2)
         return (held.word, fix)
     }
 
@@ -598,7 +603,7 @@ extension KeyboardModel: KeyGridHost {
     private func commitWord(separator: String, spaceUnder: Character? = nil) {
         guard let proxy = proxy() else { return }
         let word = currentWord
-        // The word before, left as typed and no word at all, may be fixed now from this one (before anything
+        // The word before, left as typed, may be fixed now from this one (before anything
         // else reads the text, so the rest of this works on the fixed text).
         let mended = mendHeldWord(word)
         let around = typingContext()
@@ -704,9 +709,9 @@ extension KeyboardModel: KeyGridHost {
         } else {
             fragmentRun = []
         }
-        // A word left as typed that isn't a word waits for the word after it (see mendHeldWord).
+        // A word left as typed waits for the word after it (see mendHeldWord).
         if separator == " ", lastCorrection == nil, !word.isEmpty, autocorrectOn, corrector.isEnglish {
-            heldWord = (word: word, before: previous, at: Date())
+            heldWord = (word: word, before: previous, before2: around.previous2, at: Date())
         } else {
             heldWord = nil
         }
