@@ -101,6 +101,36 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "typoCutoff") }
     }
 
+    /// Goo keys: the furthest a key grows or shrinks, as a share of its width. 0.5 unless changed.
+    static var gooLimit: Double {
+        get { defaults.object(forKey: "gooLimit") as? Double ?? 0.5 }
+        set { defaults.set(newValue, forKey: "gooLimit") }
+    }
+
+    /// Goo keys: the letter the model expects next swells. On unless turned off.
+    static var gooNextLetter: Bool {
+        get { defaults.object(forKey: "gooNextLetter") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "gooNextLetter") }
+    }
+
+    /// Goo keys: a swelling key's glass melts into its neighbours. On unless turned off.
+    static var gooMelt: Bool {
+        get { defaults.object(forKey: "gooMelt") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "gooMelt") }
+    }
+
+    /// Goo keys: swelling keys get rounder and shrinking ones squarer. On unless turned off.
+    static var gooRound: Bool {
+        get { defaults.object(forKey: "gooRound") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "gooRound") }
+    }
+
+    /// Goo keys: keys you miss grow and stay grown. On unless turned off.
+    static var gooMisses: Bool {
+        get { defaults.object(forKey: "gooMisses") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "gooMisses") }
+    }
+
     /// Keys that warp to how you type (KeyWarp): on unless you turn it off.
     static var adaptiveKeys: Bool {
         get { defaults.object(forKey: "adaptiveKeys") as? Bool ?? true }

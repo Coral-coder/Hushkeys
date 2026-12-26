@@ -1,18 +1,21 @@
 import UIKit
 
-/// Keys that warp to how you type, live (asked for Dec 23): a letter you meant but missed grows a little, and
-/// the letter you hit instead gives up the same width. A miss is only counted from what you did: a letter
-/// typed, deleted straight away and replaced by the key right beside it in the same row. Each step is small
-/// and every letter stays within 15% of its normal width, so every key stays easy to hit; each row keeps its
-/// width, and a key's touch area is always the key as drawn (KeyGridView lays out both from the same box).
-/// The folded and unfolded Duo (and any other phone) learn separately. Kept in the App Group, so updates
-/// keep it. A switch in Typing settings turns it off; off, every key is its normal width again.
+/// Keys that warp to how you type, live, like goo (asked for Dec 23 and Dec 26). Two things move them:
+/// - Misses: a letter you meant but missed grows a little, and the letter you hit instead gives up the same
+///   width. A miss is only counted from what you did: a letter typed, deleted straight away and replaced by the
+///   key right beside it in the same row. Kept in the App Group, so updates keep it; the folded and unfolded
+///   Duo (and any other phone) learn separately.
+/// - The next letter: after each key, the letters the pretrained letter model expects next swell and the
+///   unlikely ones shrink, from the word typed so far (English letters only; not in passwords or links).
+/// Every letter stays within the limit set in Typing settings (50% unless changed); each row keeps its width,
+/// and a key's touch area is always the key as drawn (KeyGridView lays out both from the same box). A press
+/// already down keeps its key. Switches in Typing settings turn either part, or both, off.
 @MainActor
 final class KeyWarp {
     /// How much one miss moves a key, as a share of its normal width.
     static let step: Double = 0.03
-    /// The furthest a key grows or shrinks from its normal width.
-    static let limit: Double = 0.15
+    /// The furthest a key grows or shrinks from its normal width (Typing settings, 50% unless changed).
+    var limit: Double = 0.5
     /// How soon the delete has to follow the letter, and the replacing letter the delete.
     private static let deleteWindow: CFTimeInterval = 2
     private static let replaceWindow: CFTimeInterval = 3
@@ -53,8 +56,8 @@ final class KeyWarp {
         deleted = nil
         guard now - miss.at < Self.replaceWindow, miss.letter != lower,
               Self.besideEachOther(miss.letter, lower, rows) else { return false }
-        weights[lower] = min(1 + Self.limit, (weights[lower] ?? 1) + Self.step)
-        weights[miss.letter] = max(1 - Self.limit, (weights[miss.letter] ?? 1) - Self.step)
+        weights[lower] = min(1 + limit, (weights[lower] ?? 1) + Self.step)
+        weights[miss.letter] = max(1 - limit, (weights[miss.letter] ?? 1) - Self.step)
         Prefs.setKeyWeights(weights, wide: wide)
         return true
     }
@@ -73,13 +76,40 @@ final class KeyWarp {
 extension KeyboardModel {
     /// Loads the widths for the layout showing now (folded and unfolded learn apart) and shows them.
     func reloadKeyWarp() {
+        keyWarp.limit = min(0.9, max(0.05, Prefs.gooLimit))
         keyWarp.load(wide: wideScreen)
-        let shown = adaptiveKeys ? keyWarp.gridWeights : [:]
-        if keyWeights != shown { keyWeights = shown }
+        refreshGooKeys()
     }
 
     func noteWarpTyped(_ letter: String) {
-        guard adaptiveKeys, layer == .letters, !t9On, !writingOn else { keyWarp.forget(); return }
-        if keyWarp.typed(letter, rows: language.keyRows) { keyWeights = keyWarp.gridWeights }
+        guard adaptiveKeys, gooMisses, layer == .letters, !t9On, !writingOn else { keyWarp.forget(); return }
+        _ = keyWarp.typed(letter, rows: language.keyRows)
+    }
+
+    /// The widths shown now: each letter's learned width from misses times its swell for the next letter, kept
+    /// within the limit, in steps of 1% so a change too small to see doesn't lay the keys out again.
+    func refreshGooKeys() {
+        guard adaptiveKeys, layer == .letters, !t9On, !writingOn else {
+            if !keyWeights.isEmpty { keyWeights = [:] }
+            return
+        }
+        let limit = keyWarp.limit
+        var shown: [String: CGFloat] = [:]
+        if gooMisses { for (letter, weight) in keyWarp.weights { shown[letter] = CGFloat(weight) } }
+        if gooNextLetter, learning, corrector.isEnglish, !lastInsertWasSwipe,
+           let odds = corrector.lexicon?.letters?.nextLetterOdds(after: currentWord.replacingOccurrences(of: "’", with: "'")) {
+            for (i, p) in odds.enumerated() {
+                let letter = String(Character(UnicodeScalar(UInt8(97 + i))))
+                // Even odds (1 in 26) leave a key as it is; likelier letters swell, unlikely ones shrink.
+                let swell = Double(pow(max(p, 1e-6) * 26, 0.25))
+                shown[letter] = CGFloat(Double(shown[letter] ?? 1) * swell)
+            }
+        }
+        for (letter, weight) in shown {
+            let kept = min(1 + limit, max(1 - limit, Double(weight)))
+            shown[letter] = CGFloat((kept * 100).rounded() / 100)
+        }
+        shown = shown.filter { $0.value != 1 }
+        if keyWeights != shown { keyWeights = shown }
     }
 }

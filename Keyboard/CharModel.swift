@@ -87,6 +87,32 @@ final class CharModel: @unchecked Sendable {
         return out
     }
 
+    /// How likely each letter a to z is to come next after `prefix` (the word typed so far, empty at the start of
+    /// a word), adding up to 1 over the letters. Nil for anything but letters and apostrophes.
+    func nextLetterOdds(after prefix: String) -> [Float]? {
+        var history: [UInt32] = [1]
+        for scalar in prefix.lowercased().unicodeScalars {
+            switch scalar.value {
+            case 97...122: history.append(scalar.value - 95)
+            case 39, 0x2019: history.append(28)
+            default: return nil
+            }
+        }
+        var context = history.suffix(4)
+        while true {
+            if let row = row(of: Self.key(context)) {
+                let base = data.startIndex + rowsOffset + row * 28
+                var odds = (0..<26).map { exp2(-Float(data[base + $0]) / 8) }
+                let total = odds.reduce(0, +)
+                guard total > 0 else { return nil }
+                for i in odds.indices { odds[i] /= total }
+                return odds
+            }
+            guard !context.isEmpty else { return nil }
+            context = context.dropFirst()
+        }
+    }
+
     /// The word's average surprise per letter, in bits.
     func perplexity(of word: String) -> Float? {
         guard let all = surprises(of: word) else { return nil }

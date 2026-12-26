@@ -361,6 +361,11 @@ final class KeyboardModel: ObservableObject {
     @Published var touchCorrection = Prefs.touchCorrection
     /// Keys that warp to how you type (KeyWarp), and the letter widths showing now (empty: all normal).
     var adaptiveKeys = Prefs.adaptiveKeys
+    /// Goo keys (Typing settings): the likely next letter swells; missed keys grow.
+    var gooNextLetter = Prefs.gooNextLetter
+    var gooMisses = Prefs.gooMisses
+    var gooMelt = Prefs.gooMelt
+    var gooRound = Prefs.gooRound
     let keyWarp = KeyWarp()
     @Published var keyWeights: [String: CGFloat] = [:]
     /// Strong touch correction: likely next letters reach past their edges, and words are read from where the
@@ -603,6 +608,10 @@ final class KeyboardModel: ObservableObject {
         if touchCorrection != touchLevel { touchCorrection = touchLevel }
         likelyKeys = touchLevel >= 2
         adaptiveKeys = Prefs.adaptiveKeys
+        gooNextLetter = Prefs.gooNextLetter
+        gooMisses = Prefs.gooMisses
+        gooMelt = Prefs.gooMelt
+        gooRound = Prefs.gooRound
         reloadKeyWarp()
         letterOddsCache = nil
         diagnosticsOn = Prefs.touchDiagnostics

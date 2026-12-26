@@ -8,6 +8,11 @@ struct TypingSettingsScreen: View {
     @State private var autocorrectStrength = Prefs.autocorrectStrength
     @State private var touchCorrection = Prefs.touchCorrection
     @State private var adaptiveKeys = Prefs.adaptiveKeys
+    @State private var gooLimit = Prefs.gooLimit
+    @State private var gooNextLetter = Prefs.gooNextLetter
+    @State private var gooMisses = Prefs.gooMisses
+    @State private var gooMelt = Prefs.gooMelt
+    @State private var gooRound = Prefs.gooRound
     @State private var pauseFixSeconds = Prefs.pauseFixSeconds
     @State private var contextHours = Prefs.contextHours
     @State private var realWordFixBar = Prefs.realWordFixBar
@@ -105,7 +110,21 @@ struct TypingSettingsScreen: View {
                     .foregroundStyle(.secondary)
                 Toggle("Keys warp to how you type", isOn: $adaptiveKeys)
                     .onChange(of: adaptiveKeys) { _, on in Prefs.adaptiveKeys = on }
-                Text("A letter you miss and fix with the key beside it grows a little, and that neighbour shrinks, as you type. Each key's touch area is the key you see. Folded and unfolded learn apart.")
+                if adaptiveKeys {
+                    Toggle("Likely next letter swells", isOn: $gooNextLetter)
+                        .onChange(of: gooNextLetter) { _, on in Prefs.gooNextLetter = on }
+                    Toggle("Keys you miss grow", isOn: $gooMisses)
+                        .onChange(of: gooMisses) { _, on in Prefs.gooMisses = on }
+                    Toggle("Swelling keys melt together", isOn: $gooMelt)
+                        .onChange(of: gooMelt) { _, on in Prefs.gooMelt = on }
+                    Toggle("Swelling keys get rounder", isOn: $gooRound)
+                        .onChange(of: gooRound) { _, on in Prefs.gooRound = on }
+                    Stepper(value: $gooLimit, in: 0.05...0.9, step: 0.05) {
+                        Text("Grow or shrink up to \(Int((gooLimit * 100).rounded()))%")
+                    }
+                    .onChange(of: gooLimit) { _, value in Prefs.gooLimit = value }
+                }
+                Text("After each key, the letters likely to come next swell and the unlikely ones shrink. A letter you miss and fix with the key beside it grows and stays grown, and that neighbour shrinks. Each key's touch area is the key you see. Folded and unfolded learn apart.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)

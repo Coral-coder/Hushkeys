@@ -105,6 +105,12 @@ final class KeyGridView: UIView {
         var touchCorrection = 0
         /// Learned letter widths (KeyWarp), 1 being normal. Each row keeps its width; empty, every key is normal.
         var keyWeights: [String: CGFloat] = [:]
+        /// Goo keys (Typing settings): a swelling key's glass melts into its neighbours; swelling keys get
+        /// rounder and shrinking ones squarer. Both off, every key keeps the theme's look.
+        var gooMelt = false
+        var gooRound = false
+        /// The furthest a key grows or shrinks (KeyWarp's limit), which a full melt or full rounding matches.
+        var gooLimit: CGFloat = 0.5
     }
 
     private(set) var config = Config()
@@ -117,6 +123,8 @@ final class KeyGridView: UIView {
         let view: KeyView
         /// The key's Liquid Glass, drawn in `glassContainer` behind the key's label.
         let glass: UIVisualEffectView
+        /// Goo keys: this key's corner radius, or nil for the theme's.
+        var corner: CGFloat?
     }
 
     private var keys: [Placed] = []
@@ -204,12 +212,19 @@ final class KeyGridView: UIView {
         var split: Bool
         var touchCorrection: Int
         var keyWeights: [String: CGFloat]
+        var gooMelt: Bool
+        var gooRound: Bool
+        var gooLimit: CGFloat
     }
     private var laidOut: LayoutKey?
     /// The glass tint and corner each key was last given, so glass is only re-set when it really changes.
     /// Re-setting a glass effect makes it fade back in, which looked like keys vanishing.
     private var glassTints: [UIColor?] = []
     private var glassRadius: Double = -1
+    /// Each key's glass corner as last set (goo keys round some), so a corner is only set when it changes.
+    private var glassCorners: [Double] = []
+    /// The glass container's merge distance as last set: 0 (keys never melt together) unless goo melting is on.
+    private var glassSpacing: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -626,7 +641,8 @@ final class KeyGridView: UIView {
                                   numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
                                   keyGap: config.keyGap, bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
                                   split: config.split, touchCorrection: config.touchCorrection,
-                                  keyWeights: config.keyWeights)
+                                  keyWeights: config.keyWeights, gooMelt: config.gooMelt, gooRound: config.gooRound,
+                                  gooLimit: config.gooLimit)
         guard layoutKey != laidOut else { return }
         laidOut = layoutKey
         let side: CGFloat = 3
@@ -689,7 +705,24 @@ final class KeyGridView: UIView {
                 keys[index].visual = visual
                 keys[index].hit = hit
                 keys[index].view.frame = keys[index].visual
-                keys[index].glass.frame = keys[index].visual
+                // Goo keys: how big this key is against its normal width shapes it. Its glass reaches into the
+                // gap toward its neighbours (never past its own touch area) until it melts into theirs, and its
+                // corners round as it swells or square up as it shrinks.
+                let swell = row.keys[i].width > 0 ? widths[i] / row.keys[i].width : 1
+                let reach = max(-1, min(1, (swell - 1) / max(config.gooLimit, 0.05)))
+                var glassFrame = visual
+                if config.gooMelt, reach > 0.01 {
+                    glassFrame = glassFrame.insetBy(dx: -reach * max(0, gap / 2 - 0.5), dy: 0)
+                }
+                keys[index].glass.frame = glassFrame
+                if config.gooRound, abs(reach) > 0.01 {
+                    let base = Theme.keyCorner
+                    let round = min(visual.width, visual.height) / 2
+                    keys[index].corner = reach > 0 ? base + max(0, round - base) * reach : base * (1 + 0.7 * reach)
+                } else {
+                    keys[index].corner = nil
+                }
+                keys[index].view.corner = keys[index].corner
                 index += 1
             }
             y += height
@@ -764,10 +797,24 @@ final class KeyGridView: UIView {
         if glassContainer.frame != bounds { glassContainer.frame = bounds }
         if glassContainer.isHidden != !Theme.glass { glassContainer.isHidden = !Theme.glass }
         guard Theme.glass else { return }
+        // Goo melting: glass closer than this to its neighbour runs into it. Below the gap between keys, so only
+        // a swelling key's glass, which reaches into the gap, melts. Off, nothing melts (as always before).
+        let spacing: CGFloat = config.gooMelt ? config.keyGap * 0.8 : 0
+        if spacing != glassSpacing {
+            glassSpacing = spacing
+            let containerEffect = UIGlassContainerEffect()
+            containerEffect.spacing = spacing
+            glassContainer.effect = containerEffect
+        }
         let radius = Double(Theme.keyCorner)
         if glassTints.count != keys.count { glassTints = Array(repeating: nil, count: keys.count); glassRadius = -1 }
         let cornersChanged = radius != glassRadius
         glassRadius = radius
+        if glassCorners.count < keys.count {
+            glassCorners += Array(repeating: -1, count: keys.count - glassCorners.count)
+        } else if glassCorners.count > keys.count {
+            glassCorners.removeLast(glassCorners.count - keys.count)
+        }
         for (i, key) in keys.enumerated() {
             let tint = glassTint(for: key.spec.kind)
             if key.glass.effect == nil || !Self.same(glassTints[i], tint) {
@@ -776,7 +823,11 @@ final class KeyGridView: UIView {
                 key.glass.effect = effect
                 glassTints[i] = tint
             }
-            if cornersChanged { key.glass.cornerConfiguration = .corners(radius: .fixed(radius)) }
+            let corner = key.corner.map { Double($0) } ?? radius
+            if cornersChanged || glassCorners[i] != corner {
+                key.glass.cornerConfiguration = .corners(radius: .fixed(corner))
+                glassCorners[i] = corner
+            }
         }
     }
 
@@ -1600,8 +1651,19 @@ final class KeyView: UIView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
+    /// Goo keys: this key's own corner radius, or nil for the theme's.
+    var corner: CGFloat? {
+        didSet {
+            guard corner != oldValue else { return }
+            layer.cornerRadius = cornerSize
+            heatLayer.cornerRadius = cornerSize
+            refreshShadow()
+        }
+    }
+    var cornerSize: CGFloat { corner ?? Theme.keyCorner }
+
     func configure(kind: KeyKind, config: KeyGridView.Config, numberRow: Bool) {
-        layer.cornerRadius = Theme.keyCorner
+        layer.cornerRadius = cornerSize
         layer.shadowOpacity = Theme.keyBorders && !Theme.glass ? 1 : 0
         special = kind.isSpecial
         action = false
@@ -1756,7 +1818,7 @@ final class KeyView: UIView {
     func refreshShadow() {
         guard !(Theme.glow && layer.shadowRadius > 0), !Theme.vfd else { return }
         layer.shadowColor = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor
-        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: Theme.keyCorner).cgPath
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: cornerSize).cgPath
     }
 
     override func layoutSubviews() {
@@ -1764,7 +1826,7 @@ final class KeyView: UIView {
         label.frame = bounds.insetBy(dx: 2, dy: 0)
         icon.frame = bounds
         heatLayer.frame = bounds
-        heatLayer.cornerRadius = Theme.keyCorner
+        heatLayer.cornerRadius = cornerSize
         dots.frame = bounds
         renderVFD()
         refreshShadow()

@@ -29,7 +29,10 @@ extension KeyboardModel: KeyGridHost {
             diagnostics: touchLogOn,
             writing: writingOn && layer == .letters && !t9On && !isNumeric && language.allowsSwipe,
             touchCorrection: touchCorrection,
-            keyWeights: keyWeights)
+            keyWeights: keyWeights,
+            gooMelt: adaptiveKeys && gooMelt,
+            gooRound: adaptiveKeys && gooRound,
+            gooLimit: CGFloat(keyWarp.limit))
     }
 
     /// The key rows for the current layer, built once per change of what they depend on.
@@ -1057,6 +1060,7 @@ extension KeyboardModel: KeyGridHost {
     /// working between every pair of keys, so the next key is never kept waiting behind it.
     func refresh() {
         updateAutoShift()
+        refreshGooKeys()
         let now = CACurrentMediaTime()
         let fast = now - lastRefreshCall < 0.15
         lastRefreshCall = now
