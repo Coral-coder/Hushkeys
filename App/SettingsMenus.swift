@@ -118,7 +118,7 @@ struct TypingSettingsScreen: View {
                 Text("Words you typed lately, kept on the phone in a file that can't be read while the phone is locked, so fixes and suggestions follow what you're writing about. Never from passwords, links or email addresses. Older words are deleted.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Toggle("Keys warp to how you type", isOn: $adaptiveKeys)
+                Toggle("Touch areas warp to how you type", isOn: $adaptiveKeys)
                     .onChange(of: adaptiveKeys) { _, on in Prefs.adaptiveKeys = on }
                 if adaptiveKeys {
                     Toggle("Likely next letter swells", isOn: $gooNextLetter)
@@ -134,7 +134,7 @@ struct TypingSettingsScreen: View {
                     }
                     .onChange(of: gooLimit) { _, value in Prefs.gooLimit = value }
                 }
-                Text("After each key, the letters likely to come next swell and the unlikely ones shrink. A letter you miss and fix with the key beside it grows and stays grown, and that neighbour shrinks. Each key's touch area is the key you see. Folded and unfolded learn apart.")
+                Text("The keys you see stay put. After each key, the touch areas of the letters likely to come next grow and the unlikely ones shrink. A letter you miss and fix with the key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. Melting and rounding still follow the touch areas. Folded and unfolded learn apart.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)

@@ -664,9 +664,10 @@ final class KeyGridView: UIView {
             let count = row.keys.count
             var cells: [CGRect] = []
             var placement: [Int] = []   // -1 left half, 1 right half, 0 spans the middle
+            // Keys are drawn at their normal widths and never move; only the touch areas warp (KeyWarp).
             let widths = Self.warpedWidths(row, config.keyWeights)
-            for (n, _) in row.keys.enumerated() {
-                var cell = CGRect(x: x, y: y, width: widths[n] * unit, height: height)
+            for spec in row.keys {
+                var cell = CGRect(x: x, y: y, width: spec.width * unit, height: height)
                 x += cell.width
                 var where_ = -1
                 if splitGap > 0 {
@@ -681,8 +682,18 @@ final class KeyGridView: UIView {
                 cells.append(cell)
                 placement.append(where_)
             }
+            // The touch cells: the same row laid out with the warped widths, each key on the side of the split
+            // its drawn key is on.
+            var touchCells: [CGRect] = []
+            var tx = side + row.indent * unit
+            for n in row.keys.indices {
+                var cell = CGRect(x: tx, y: y, width: widths[n] * unit, height: height)
+                tx += cell.width
+                if placement[n] == 0 { cell.size.width += splitGap } else if placement[n] == 1 { cell.origin.x += splitGap }
+                touchCells.append(cell)
+            }
             for (i, cell) in cells.enumerated() {
-                var hit = cell
+                var hit = touchCells[i]
                 // No dead space: the outer keys reach the edges, and every key reaches its neighbours.
                 if i == 0 { hit.size.width += hit.minX; hit.origin.x = 0 }
                 if i == count - 1 { hit.size.width = bounds.width - hit.minX }
@@ -705,7 +716,7 @@ final class KeyGridView: UIView {
                 keys[index].visual = visual
                 keys[index].hit = hit
                 keys[index].view.frame = keys[index].visual
-                // Goo keys: how big this key is against its normal width shapes it. Its glass reaches into the
+                // Goo keys: how big this key's touch area is against its normal width shapes it. Its glass reaches into the
                 // gap toward its neighbours (never past its own touch area) until it melts into theirs, and its
                 // corners round as it swells or square up as it shrinks.
                 let swell = row.keys[i].width > 0 ? widths[i] / row.keys[i].width : 1
@@ -757,6 +768,9 @@ final class KeyGridView: UIView {
         }
         if wrong.isEmpty {
             diag(line + "; every key's touch area matches where it's drawn", problem: false)
+        } else if !config.keyWeights.isEmpty {
+            // Touch areas warp and drawn keys don't, so a key's middle can sit in a neighbour's grown touch area.
+            diag(line + "; touch areas warped: " + wrong.joined(separator: ", "), problem: false)
         } else {
             diag(line + "; MISMATCH: " + wrong.joined(separator: ", "), problem: true)
         }
