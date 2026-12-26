@@ -16,6 +16,8 @@ final class Lexicon: @unchecked Sendable {
     private let byEnds: [Int: [Int32]]
     /// Which words tend to follow which. Set once, by load().
     private(set) var bigrams: Bigrams?
+    /// The pretrained letter model, for spotting typos. Set once, by load().
+    private(set) var letters: CharModel?
     /// How common each first letter is across the list (log10 of summed word use, a to z), worked out once.
     private let firstLetterOdds: [Float]
 
@@ -31,6 +33,7 @@ final class Lexicon: @unchecked Sendable {
               let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let lexicon = Lexicon(text: text)
         lexicon.bigrams = Bigrams.load()
+        lexicon.letters = CharModel.load()
         loaded = lexicon
         return lexicon
     }

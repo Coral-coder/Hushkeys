@@ -1,5 +1,11 @@
 Hushkeys language data: notices
 
+charlm_en.dat
+  A letter model built from SymSpell's English word counts (frequency_dictionary_en_82_765.txt in
+  symspellpy, https://github.com/mammothb/symspellpy, MIT License), which are derived from Google Books
+  Ngram data, https://books.google.com/ngrams, Creative Commons Attribution 3.0. Modified: the counts were
+  turned into smoothed next-letter odds and stored as a binary table (Design/charlm/make_charlm.py).
+
 zh_hans_pinyin.dat and zh_hant_pinyin.dat
   Built from rime-pinyin-simp (pinyin_simp.dict.yaml), https://github.com/rime/rime-pinyin-simp,
   Apache License 2.0; itself derived from the Android Open Source Project's PinyinIME dictionary

@@ -561,11 +561,34 @@ extension KeyboardModel: KeyGridHost {
 
     func clearWordState() {
         lastCorrection = nil
+        heldWord = nil
         lastSwipe = nil
         lastInsertWasSwipe = false
         swipeContextBefore = nil
         t9Reset()
         lastSpaceWasAuto = false
+    }
+
+    /// The word before the one being finished was left as typed (no fix was clearly ahead) and isn't a word:
+    /// now that the word after it is in, it takes the fix that word makes clearly the likeliest ("I dont mund
+    /// them": "mund" becomes "mind"). See Corrector.followOnFix for when. Returns what was typed and its fix.
+    private func mendHeldWord(_ word: String) -> (typed: String, fix: String)? {
+        guard let held = heldWord else { return nil }
+        heldWord = nil
+        guard !word.isEmpty, autocorrectOn, learning, corrector.isEnglish,
+              word.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }), Date().timeIntervalSince(held.at) < 30,
+              let proxy = proxy(), context.hasSuffix(held.word + " " + word) else { return nil }
+        let around = typingContext()
+        // A stray space inside a word is mended by joining the pieces instead (commitWord does that).
+        if let at = fragmentRunAt, Date().timeIntervalSince(at) < 4, !fragmentRun.isEmpty,
+           joinedFix(word, run: fragmentRun, gapLetter: fragmentGapLetter, around) != nil { return nil }
+        // The word after it as it will stand: its own fix, when it gets one.
+        let next = (corrector.isListed(word.lowercased()) ? nil : corrector.autocorrection(for: word, around)) ?? word
+        guard let fix = corrector.followOnFix(for: held.word, TypingContext(previous: held.before, light: around.light),
+                                              next: next.lowercased()), fix != held.word else { return nil }
+        for _ in 0..<(word.count + 1 + held.word.count) { proxy.deleteBackward() }
+        proxy.insertText(fix + " " + word)
+        return (held.word, fix)
     }
 
     /// Ends the word being typed with `separator`, fixing it first when autocorrect is sure.
@@ -575,6 +598,9 @@ extension KeyboardModel: KeyGridHost {
     private func commitWord(separator: String, spaceUnder: Character? = nil) {
         guard let proxy = proxy() else { return }
         let word = currentWord
+        // The word before, left as typed and no word at all, may be fixed now from this one (before anything
+        // else reads the text, so the rest of this works on the fixed text).
+        let mended = mendHeldWord(word)
         let around = typingContext()
         let previous = around.previous
         var kept = word
@@ -652,6 +678,15 @@ extension KeyboardModel: KeyGridHost {
                 TouchCalibration.shared.learn(word: word, taps: Self.aims(word, spots))
             }
         }
+        if let mended {
+            diagNote("the word after it changed \"\(mended.typed)\" to \"\(mended.fix)\"")
+            TypingStats.shared.autocorrected(secure: statsOff)
+            // Backspace right after puts back both words as typed. A joined fix already took the fixed word in.
+            let after = lastCorrection ?? (original: word, replacement: word, separator: separator)
+            if !after.original.contains(" ") {
+                lastCorrection = (mended.typed + " " + after.original, mended.fix + " " + after.replacement, after.separator)
+            }
+        }
         if let fix = lastCorrection {
             let why = fromTouches ? "where your fingers landed" : "autocorrect"
             diagNote("\(why) changed \"\(fix.original)\" to \"\(fix.replacement)\"")
@@ -668,6 +703,12 @@ extension KeyboardModel: KeyGridHost {
             fragmentRunAt = Date()
         } else {
             fragmentRun = []
+        }
+        // A word left as typed that isn't a word waits for the word after it (see mendHeldWord).
+        if separator == " ", lastCorrection == nil, !word.isEmpty, autocorrectOn, corrector.isEnglish {
+            heldWord = (word: word, before: previous, at: Date())
+        } else {
+            heldWord = nil
         }
         lastSwipe = nil
         lastInsertWasSwipe = false
