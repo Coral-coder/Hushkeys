@@ -25,8 +25,6 @@ struct KeyboardMapsScreen: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                InfoLabel("Map", "Heat map shows how often you press each key. Calibration shows where your finger really lands on each letter. This only changes which picture this screen shows.")
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 Picker("Map", selection: $mode) {
                     ForEach(Mode.allCases) { Text($0.title).tag($0) }
                 }
@@ -93,9 +91,7 @@ struct KeyboardMapsScreen: View {
                 ThermalMap.draw(in: &context, size: size, taps: map.taps, showCounts: showCounts)
             }
             ThermalLegend()
-            Toggle(isOn: $showCounts) {
-                InfoLabel("Show counts on keys", "When on, each key in the picture shows how many times you've pressed it instead of its letter. Only changes this picture. Off each time you open this screen.")
-            }
+            Toggle("Show counts on keys", isOn: $showCounts)
                 .font(.subheadline)
         }
         .modifier(GlassCard(dark: dark))
@@ -166,14 +162,10 @@ struct KeyboardMapsScreen: View {
                     }
                 }
             }
-            Toggle(isOn: $tuneAll) {
-                InfoLabel("Tune every key, not just letters", "When on, the number row, space, return, delete, shift and the 123 and symbol keys also learn where you really hit them, and their borders follow a little. Off, only letters are tuned. On by default.")
-            }
+            Toggle("Tune every key, not just letters", isOn: $tuneAll)
                 .font(.subheadline)
                 .onChange(of: tuneAll) { _, on in Prefs.tuneAllKeys = on }
-            Toggle(isOn: $exaggerate) {
-                InfoLabel("Make arrows 3 times longer", "Each arrow runs from a key's middle to where you hit it on average. When on, the arrows are drawn 3 times longer so small drifts are easy to see. Only changes this picture. On each time you open this screen.")
-            }
+            Toggle("Make arrows 3 times longer", isOn: $exaggerate)
                 .font(.subheadline)
         }
         .modifier(GlassCard(dark: dark))

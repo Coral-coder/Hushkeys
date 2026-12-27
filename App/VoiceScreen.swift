@@ -31,9 +31,7 @@ struct VoiceScreen: View {
     var body: some View {
         List {
             Section {
-                Toggle(isOn: $blend) {
-                    InfoLabel("Blend two speech models", "When on, the keyboard mic listens with two of Apple's speech models at once, and where they disagree the version that reads more like your writing wins. Off, it uses Apple's dictation model alone. On by default. It turns itself off if the keyboard closes while starting it.")
-                }
+                Toggle("Blend two speech models", isOn: $blend)
                     .onChange(of: blend) { _, on in
                         Prefs.blendSpeechModels = on
                         if on { Prefs.blendStoodDown = false; Prefs.blendStarting = false }
@@ -54,13 +52,9 @@ struct VoiceScreen: View {
                 } else {
                     LabeledContent("Apple's newer model", value: "Not on this iPhone")
                 }
-                Toggle(isOn: $accent) {
-                    InfoLabel("Tune for my accent", "When on, the dictation model is told to expect an accent and its own way of saying things. On by default.")
-                }
+                Toggle("Tune for my accent", isOn: $accent)
                     .onChange(of: accent) { _, on in Prefs.accentHint = on }
-                Toggle(isOn: $personal) {
-                    InfoLabel("Learn from what I type", "When on, Hushkeys builds a speech model from how you type, on this iPhone, and dictation uses it. Turning it on builds it right away. On by default.")
-                }
+                Toggle("Learn from what I type", isOn: $personal)
                     .onChange(of: personal) { _, on in
                         Prefs.personalSpeechModel = on
                         if on { Task { await rebuild() } }
@@ -84,18 +78,14 @@ struct VoiceScreen: View {
             }
 
             Section {
-                Toggle(isOn: $onlyMine) {
-                    InfoLabel("Only type my voice", "When on, Hushkeys checks who spoke when you finish talking and types only the parts that sound like you. It can only be turned on once your voice is learned. Off by default.")
-                }
+                Toggle("Only type my voice", isOn: $onlyMine)
                     .disabled(!enrolled)
                     .onChange(of: onlyMine) { _, on in
                         Prefs.onlyMyVoice = on
                         if on { Task { try? await VoiceFilter.shared.prepare() } }
                     }
-                Picker(selection: $match) {
+                Picker("Match", selection: $match) {
                     ForEach(VoiceMatch.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    InfoLabel("Match", "How closely a voice must sound like yours to be typed. Strict leaves out more people but may miss you on a bad mic, Relaxed does the opposite, and Normal is in between. Normal is the default.")
                 }
                 .disabled(!enrolled)
                 .onChange(of: match) { _, value in Prefs.voiceMatchRaw = value.rawValue }
