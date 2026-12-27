@@ -26,14 +26,7 @@ struct LanguagesScreen: View {
 
             Section {
                 ForEach(KeyboardLanguages.all) { language in
-                    Toggle(isOn: binding(for: language.id)) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            InfoLabel(language.name, Self.info(language))
-                            Text(language.nativeName + " · " + Self.detail(language))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    Toggle(isOn: binding(for: language.id)) { row(language) }
                         .disabled(enabled == [language.id])
                 }
             } header: {
@@ -63,21 +56,6 @@ struct LanguagesScreen: View {
         case .direct:
             if language.isEnglish { return "autocorrect, swipe and predictions" }
             return language.spellCheck == nil ? "layout" : "layout and spelling"
-        }
-    }
-
-    /// What the (i) beside a language says: what turning it on does, and how that language types.
-    private static func info(_ language: KeyboardLanguage) -> String {
-        let base = "When on, \(language.name) is on the keyboard. With more than one language on, the language key beside the space bar switches between them. The last language left on can't be turned off."
-        switch language.input {
-        case .hangul: return base + " Syllables build as you type."
-        case .kana: return base + " You type romaji, it turns into kana, and kanji candidates are offered."
-        case .pinyinSimplified, .pinyinTraditional: return base + " You type pinyin and pick from the candidates."
-        case .direct:
-            if language.isEnglish { return base + " It has autocorrect, swipe typing and predictions." }
-            return language.spellCheck == nil
-                ? base + " It has its own layout, with no spelling dictionary."
-                : base + " It has its own layout, and spelling uses Apple's dictionary on this iPhone."
         }
     }
 

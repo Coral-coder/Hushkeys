@@ -58,9 +58,7 @@ struct ThemeScreen: View {
 
             if selected != "vfd" {
                 Section {
-                    Toggle(isOn: $glass) {
-                        InfoLabel("Glass keys", "When on, keys use iOS's Liquid Glass and the theme's colour turns see-through. Off, keys are flat colours. On by default.")
-                    }
+                    Toggle("Glass keys", isOn: $glass)
                         .onChange(of: glass) { _, on in Prefs.glassKeys = on }
                 } footer: {
                     Text("Keys use iOS's Liquid Glass, and the theme's colour turns see-through so it blends with the glass around the keyboard.")
@@ -84,9 +82,7 @@ struct ThemeScreen: View {
 
             if (shownMedia?.count ?? 0) > 1 || (current.texture == ThemeTexture.caustics.rawValue && shownMedia == nil) {
                 Section {
-                    Toggle(isOn: $animate) {
-                        InfoLabel("Moving background", "When on, your GIF or the pool ripples play behind the keys. Off, they hold still, which saves a little battery. One switch covers every moving background. On by default.")
-                    }
+                    Toggle("Moving background", isOn: $animate)
                         .onChange(of: animate) { _, on in Prefs.themeAnimation = on }
                 } footer: {
                     Text("Your GIF or the pool ripples play behind the keys. They hold still in Low Power Mode and with Reduce Motion on.")
@@ -95,9 +91,7 @@ struct ThemeScreen: View {
 
             if current.space == true {
                 Section {
-                    Toggle(isOn: $animate) {
-                        InfoLabel("Twinkling stars", "When on, stars twinkle slowly behind the keys. Off, they hold still, which saves a little battery. One switch covers every moving background. On by default.")
-                    }
+                    Toggle("Twinkling stars", isOn: $animate)
                         .onChange(of: animate) { _, on in Prefs.themeAnimation = on }
                 } footer: {
                     Text("Stars twinkle slowly behind the keys. They hold still in Low Power Mode and with Reduce Motion on.")
@@ -106,13 +100,9 @@ struct ThemeScreen: View {
 
             if current.rain == true {
                 Section {
-                    Toggle(isOn: $animate) {
-                        InfoLabel("Digital rain", "When on, green characters fall behind the keys. Off, the rain stops, which saves a little battery. One switch covers every moving background. On by default.")
-                    }
+                    Toggle("Digital rain", isOn: $animate)
                         .onChange(of: animate) { _, on in Prefs.themeAnimation = on }
-                    Toggle(isOn: $rainPauses) {
-                        InfoLabel("Pause rain while typing", "When on, the rain holds still while you type and starts again a second after you stop. It can only be changed while Digital rain is on. Off by default.")
-                    }
+                    Toggle("Pause rain while typing", isOn: $rainPauses)
                         .onChange(of: rainPauses) { _, on in Prefs.rainPausesWhileTyping = on }
                         .disabled(!animate)
                 } footer: {
@@ -136,12 +126,10 @@ struct ThemeScreen: View {
                         }
                     }
                     .padding(.vertical, 6)
-                    ColorPicker(selection: Binding(
+                    ColorPicker("Custom glow", selection: Binding(
                         get: { Color(uiColor: UIColor(hex: vfdBase)) },
                         set: { vfdBase = String(UIColor($0).hexString.prefix(7)) }
-                    ), supportsOpacity: false) {
-                        InfoLabel("Custom glow", "Pick any colour for the display, not just the ones above. Text and the dim dots follow it. Amber is the default.")
-                    }
+                    ), supportsOpacity: false)
                 } header: {
                     Text("Display colour")
                 } footer: {
@@ -181,9 +169,7 @@ struct ThemeScreen: View {
     @ViewBuilder
     private var backgroundSection: some View {
         Section {
-            Toggle(isOn: $backgroundOn) {
-                InfoLabel("Use my picture", "When on, your own picture or GIF shows behind the keys in whichever theme you pick, and the keys keep the theme's colours. It turns on by itself when you choose a picture, and can't be changed until you have one. Off by default.")
-            }
+            Toggle("Use my picture", isOn: $backgroundOn)
                 .disabled(backgroundMedia == nil)
             let pickTitle = backgroundMedia == nil ? "Choose from Photos" : "Change from Photos"
             PhotosPicker(selection: $backgroundItem, matching: .images, preferredItemEncoding: .current) {
@@ -207,7 +193,7 @@ struct ThemeScreen: View {
             }
             if let media = backgroundMedia {
                 VStack(alignment: .leading) {
-                    InfoLabel("Darken or lighten picture", "Veils your picture so the letters stay readable: darker when the theme's letters are light, lighter when they're dark. Left is the least veil and right the most. Default is the middle.")
+                    Text("Darken or lighten picture")
                     Slider(value: $backgroundDim, in: 0...0.8)
                 }
                 Text(media.count > 1 ? "Animated, \(media.count) frames." : "Still picture.")
@@ -274,24 +260,20 @@ struct ThemeScreen: View {
     @ViewBuilder
     private var poolSection: some View {
         Section {
-            ColorPicker(selection: Binding(
+            ColorPicker("Water colour", selection: Binding(
                 get: { Color(uiColor: UIColor(hex: look.water)) },
                 set: { look.water = String(UIColor($0).hexString.prefix(7)) }
-            ), supportsOpacity: false) {
-                InfoLabel("Water colour", "The colour of the pool floor under the rippling light.")
-            }
+            ), supportsOpacity: false)
             VStack(alignment: .leading) {
-                InfoLabel("Water brightness", "How bright the pool floor is. Lower is darker and higher is brighter than the colour you picked.")
+                Text("Water brightness")
                 Slider(value: $look.waterBrightness, in: 0.2...1.6)
             }
-            ColorPicker(selection: Binding(
+            ColorPicker("Light colour", selection: Binding(
                 get: { Color(uiColor: UIColor(hex: look.light)) },
                 set: { look.light = String(UIColor($0).hexString.prefix(7)) }
-            ), supportsOpacity: false) {
-                InfoLabel("Light colour", "The colour of the rippling light on the pool floor.")
-            }
+            ), supportsOpacity: false)
             VStack(alignment: .leading) {
-                InfoLabel("Light brightness", "How bright the rippling light is, from none at the left to full at the right.")
+                Text("Light brightness")
                 Slider(value: $look.lightBrightness, in: 0...1)
             }
             Button("Back to the original look") { look = .standard }
@@ -389,7 +371,6 @@ struct ThemeScreen: View {
     @ViewBuilder
     private var customEditor: some View {
         Section("Background") {
-            InfoLabel("Background", "What's behind the keys in your theme. System uses iOS's own keyboard backdrop, Colour is one colour, Gradient is two colours from top to bottom, Texture is a drawn pattern, and Photo is a picture you choose.")
             Picker("Background", selection: backgroundKind) {
                 ForEach(BackgroundKind.allCases) { Text($0.rawValue).tag($0) }
             }
@@ -398,24 +379,16 @@ struct ThemeScreen: View {
             case .system:
                 Text("Uses iOS's own keyboard backdrop.").font(.footnote).foregroundStyle(.secondary)
             case .color:
-                ColorPicker(selection: optionalColor(\.background, fallback: "#2C2C2E"), supportsOpacity: false) {
-                    InfoLabel("Colour", "The one colour behind the keys.")
-                }
+                ColorPicker("Colour", selection: optionalColor(\.background, fallback: "#2C2C2E"), supportsOpacity: false)
             case .gradient:
-                ColorPicker(selection: optionalColor(\.background, fallback: "#2C2C2E"), supportsOpacity: false) {
-                    InfoLabel("Top", "The colour at the top of the gradient behind the keys.")
-                }
-                ColorPicker(selection: optionalColor(\.backgroundEnd, fallback: "#5E5CE6"), supportsOpacity: false) {
-                    InfoLabel("Bottom", "The colour at the bottom of the gradient behind the keys.")
-                }
+                ColorPicker("Top", selection: optionalColor(\.background, fallback: "#2C2C2E"), supportsOpacity: false)
+                ColorPicker("Bottom", selection: optionalColor(\.backgroundEnd, fallback: "#5E5CE6"), supportsOpacity: false)
             case .texture:
-                Picker(selection: Binding(
+                Picker("Texture", selection: Binding(
                     get: { custom.texture ?? ThemeTexture.deck.rawValue },
                     set: { custom.texture = $0 }
                 )) {
                     ForEach(ThemeTexture.allCases) { Text($0.title).tag($0.rawValue) }
-                } label: {
-                    InfoLabel("Texture", "Which drawn pattern sits behind the keys. Ship deck is the first pick.")
                 }
             case .photo:
                 PhotosPicker(selection: $photoItem, matching: .images) {
@@ -423,7 +396,7 @@ struct ThemeScreen: View {
                 }
                 if let photoError { Text(photoError).font(.footnote).foregroundStyle(.red) }
                 VStack(alignment: .leading) {
-                    InfoLabel("Darken photo", "How much your photo is darkened so the letters stay readable, from not at all at the left to the most at the right.")
+                    Text("Darken photo")
                     Slider(value: $custom.photoDim, in: 0...0.8)
                 }
                 Text("Only you pick the photo, and it's copied into Hushkeys' own storage on this phone. Hushkeys never sees the rest of your library.")
@@ -432,38 +405,20 @@ struct ThemeScreen: View {
         }
 
         Section("Keys") {
-            ColorPicker(selection: color(\.key)) {
-                InfoLabel("Letter keys", "The colour of the letter keys. It can be see-through.")
-            }
-            ColorPicker(selection: color(\.special)) {
-                InfoLabel("Other keys", "The colour of the keys that aren't letters. It can be see-through.")
-            }
-            ColorPicker(selection: color(\.label), supportsOpacity: false) {
-                InfoLabel("Letters", "The colour of the letters on the keys.")
-            }
-            ColorPicker(selection: color(\.secondary)) {
-                InfoLabel("Hints and icons", "The colour of the smaller hints and icons on the keys. It can be see-through.")
-            }
-            ColorPicker(selection: color(\.action), supportsOpacity: false) {
-                InfoLabel("Accent (Send, Go, picks)", "The colour of the Send and Go key and of picked items.")
-            }
-            ColorPicker(selection: color(\.actionLabel), supportsOpacity: false) {
-                InfoLabel("Text on the accent", "The colour of the text on the accent colour, like the word on the Send key.")
-            }
-            ColorPicker(selection: color(\.trail)) {
-                InfoLabel("Swipe trail", "The colour of the line drawn behind your finger when you swipe to type. It can be see-through.")
-            }
-            ColorPicker(selection: color(\.shadow)) {
-                InfoLabel("Key shadow", "The colour of the shadow under each key. It can be see-through.")
-            }
+            ColorPicker("Letter keys", selection: color(\.key))
+            ColorPicker("Other keys", selection: color(\.special))
+            ColorPicker("Letters", selection: color(\.label), supportsOpacity: false)
+            ColorPicker("Hints and icons", selection: color(\.secondary))
+            ColorPicker("Accent (Send, Go, picks)", selection: color(\.action), supportsOpacity: false)
+            ColorPicker("Text on the accent", selection: color(\.actionLabel), supportsOpacity: false)
+            ColorPicker("Swipe trail", selection: color(\.trail))
+            ColorPicker("Key shadow", selection: color(\.shadow))
         }
 
         Section("Shape") {
-            Toggle(isOn: $custom.keyBorders) {
-                InfoLabel("Key outlines", "When on, each key is drawn as a shape. Off draws no key shapes, only the letters.")
-            }
+            Toggle("Key outlines", isOn: $custom.keyBorders)
             VStack(alignment: .leading) {
-                InfoLabel("Corner roundness", "How round the key corners are, from square at the left to the roundest at the right.")
+                Text("Corner roundness")
                 Slider(value: $custom.keyCorner, in: 0...16, step: 1)
             }
         }

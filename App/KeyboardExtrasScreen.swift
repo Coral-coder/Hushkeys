@@ -30,25 +30,16 @@ struct KeyboardExtrasScreen: View {
             }
 
             Section {
-                Toggle(isOn: $split) {
-                    InfoLabel(DuoScreen.isDuo ? "Split keyboard when sideways or open" : "Split keyboard when sideways",
-                              DuoScreen.isDuo
-                                ? "When on, the keys split down the middle when the phone is sideways or open. Off by default on the Duo."
-                                : "When on, the keys split down the middle when the phone is sideways. On by default.")
-                }
+                Toggle(DuoScreen.isDuo ? "Split keyboard when sideways or open" : "Split keyboard when sideways", isOn: $split)
                     .onChange(of: split) { _, on in Prefs.splitWanted = on }
-                Picker(selection: $oneHanded) {
+                Picker("One-handed", selection: $oneHanded) {
                     ForEach(OneHanded.allCases) { Text($0.title).tag($0) }
-                } label: {
-                    InfoLabel("One-handed", "Left hand or Right hand narrows the keys and moves them to that side, with buttons on the other side to switch sides or go back to full width. It only applies with the phone upright. Off by default.")
                 }
                 .onChange(of: oneHanded) { _, value in Prefs.oneHanded = value }
-                Picker(selection: $keySize) {
+                Picker("Key size", selection: $keySize) {
                     Text("Standard").tag(0)
                     Text("Bigger").tag(1)
                     Text("Biggest").tag(2)
-                } label: {
-                    InfoLabel("Key size", "How big the keys are. Bigger and Biggest make the rows taller and the gaps between keys narrower. Standard is the default.")
                 }
                 .onChange(of: keySize) { _, value in Prefs.keySize = value }
                 LabeledContent("Slim keyboard", value: slimCount == 0 ? "Nowhere yet" : "\(slimCount) place\(slimCount == 1 ? "" : "s")")
@@ -65,17 +56,11 @@ struct KeyboardExtrasScreen: View {
             }
 
             Section {
-                Toggle(isOn: $edge) {
-                    InfoLabel("Draw over the top and bottom strips", "When on, the theme draws past the keys, over the strips iOS adds above and below them. It's an experiment: turn it off if anything looks wrong. On by default.")
-                }
+                Toggle("Draw over the top and bottom strips", isOn: $edge)
                     .onChange(of: edge) { _, on in Prefs.edgeToEdge = on }
-                Toggle(isOn: $blend) {
-                    InfoLabel("Fade into the strips", "When on, the theme fades into the strips iOS draws above and below the keyboard, so there's no hard edge. On by default.")
-                }
+                Toggle("Fade into the strips", isOn: $blend)
                     .onChange(of: blend) { _, on in Prefs.blendEdges = on }
-                Toggle(isOn: $vignette) {
-                    InfoLabel("Vignette", "When on, the theme fades out toward the keyboard's edges and corners in a soft oval. The Soft to Strong slider sets how much. On by default.")
-                }
+                Toggle("Vignette", isOn: $vignette)
                     .onChange(of: vignette) { _, on in Prefs.vignette = on }
                 if vignette {
                     HStack {
@@ -102,30 +87,18 @@ struct KeyboardExtrasScreen: View {
             }
 
             Section {
-                Toggle(isOn: $clipboard) {
-                    InfoLabel("Clipboard tray", "When on, the keyboard keeps the last 20 things you copied, on this iPhone only, and skips passwords from password managers. It needs Full Access. Suggested replies in the suggestion bar use it too. On by default.")
-                }
+                Toggle("Clipboard tray", isOn: $clipboard)
                     .onChange(of: clipboard) { _, on in Prefs.clipboardTray = on }
-                Toggle(isOn: $replies) {
-                    InfoLabel("Suggested replies", "When on, the keyboard offers replies made by Apple Intelligence on this iPhone, in the pull-up panel, and in the suggestion bar when the box is empty and you copied a message in the last five minutes. On by default.")
-                }
+                Toggle("Suggested replies", isOn: $replies)
                     .onChange(of: replies) { _, on in Prefs.replySuggestions = on }
-                Toggle(isOn: $tone) {
-                    InfoLabel("Tone check", "When on, the keyboard flags a message that may read sharper than you mean and offers a softer version. Uses Apple Intelligence on this iPhone. On by default.")
-                }
+                Toggle("Tone check", isOn: $tone)
                     .onChange(of: tone) { _, on in Prefs.toneCheck = on }
-                Toggle(isOn: $emoji) {
-                    InfoLabel("Emoji for words", "When on, the suggestion bar offers an emoji for words like lol or pizza. On by default.")
-                }
+                Toggle("Emoji for words", isOn: $emoji)
                     .onChange(of: emoji) { _, on in Prefs.emojiSuggestions = on }
-                Toggle(isOn: $shake) {
-                    InfoLabel("Shake to undo", "When on, shaking the phone takes back the last thing the keyboard typed. On by default.")
-                }
+                Toggle("Shake to undo", isOn: $shake)
                     .onChange(of: shake) { _, on in Prefs.shakeToUndo = on }
-                Picker(selection: $translate) {
+                Picker("Translate to", selection: $translate) {
                     ForEach(QuickTranslatorLanguages.list, id: \.code) { Text($0.name).tag($0.code) }
-                } label: {
-                    InfoLabel("Translate to", "The language quick translate in the keyboard turns your text into. German by default. It only works for languages already downloaded to this iPhone for Apple's Translate.")
                 }
                 .onChange(of: translate) { _, code in Prefs.translateTarget = code }
             } header: {
@@ -148,17 +121,11 @@ struct OverlayToggles: View {
     @State private var atFinger = Prefs.heatAtFinger
 
     var body: some View {
-        Toggle(isOn: $heat) {
-            InfoLabel("Live heat map", "When on, each key is tinted by how often you press it, live as you type, in the theme's colours. Off by default.")
-        }
+        Toggle("Live heat map", isOn: $heat)
             .onChange(of: heat) { _, on in Prefs.heatOverlay = on }
-        Toggle(isOn: $atFinger) {
-            InfoLabel("Heat where the finger lands", "When on, the heat map glows at the spots where your finger landed instead of filling the whole key. It only shows while Live heat map is on. Off by default.")
-        }
+        Toggle("Heat where the finger lands", isOn: $atFinger)
             .onChange(of: atFinger) { _, on in Prefs.heatAtFinger = on }
-        Toggle(isOn: $aim) {
-            InfoLabel("Live calibration dots", "When on, each letter shows a dot where you really hit it, and the dot moves as calibration learns. Off by default.")
-        }
+        Toggle("Live calibration dots", isOn: $aim)
             .onChange(of: aim) { _, on in Prefs.aimOverlay = on }
     }
 }
