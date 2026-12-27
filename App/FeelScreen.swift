@@ -15,18 +15,23 @@ struct FeelScreen: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Haptics", isOn: $haptics)
+                Toggle(isOn: $haptics) {
+                    InfoLabel("Haptics", "When on, every key press gives a small tap you can feel. Off, the keys don't tap. On by default.")
+                }
                     .onChange(of: haptics) { _, on in Prefs.haptics = on; if on { buzz() } }
                 if haptics {
+                    InfoLabel("Feel", "The kind of tap each key gives: Soft, Light, Medium or Firm. Light is the default.")
                     Picker("Feel", selection: $feel) {
                         ForEach(HapticFeel.allCases) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: feel) { _, value in Prefs.hapticFeel = value; buzz() }
-                    LabeledContent("Strength") {
+                    LabeledContent {
                         Slider(value: $strength, in: 0.2...1) { editing in
                             if !editing { Prefs.hapticStrength = strength; buzz() }
                         }
+                    } label: {
+                        InfoLabel("Strength", "How hard each tap is, from faint at the left to strongest at the right. It's saved when you let go of the slider.")
                     }
                 }
             } header: {
@@ -34,23 +39,31 @@ struct FeelScreen: View {
             }
 
             Section {
-                Toggle("Key sounds", isOn: $sounds)
+                Toggle(isOn: $sounds) {
+                    InfoLabel("Key sounds", "When on, keys click as you type. The click follows your phone's volume, and the silent switch mutes it. On by default.")
+                }
                     .onChange(of: sounds) { _, on in Prefs.sounds = on; if on { click() } }
                 if sounds {
-                    Picker("Sound", selection: $sound) {
+                    Picker(selection: $sound) {
                         ForEach(KeySound.allCases) { Text($0.title).tag($0) }
+                    } label: {
+                        InfoLabel("Sound", "Which click the keys make. Classic is Apple's own keyboard click and is the default. The other sounds are made on the phone, and only they let you set volume and pitch.")
                     }
                     .onChange(of: sound) { _, value in Prefs.keySound = value; click() }
                     if sound != .classic {
-                        LabeledContent("Volume") {
+                        LabeledContent {
                             Slider(value: $volume, in: 0.1...1) { editing in
                                 if !editing { Prefs.keySoundVolume = volume; click() }
                             }
+                        } label: {
+                            InfoLabel("Volume", "How loud the click is, as a share of your phone's volume, from 10 to 100 percent. Default is 70 percent.")
                         }
-                        LabeledContent("Pitch") {
+                        LabeledContent {
                             Slider(value: $pitch, in: 0.5...2) { editing in
                                 if !editing { Prefs.keySoundPitch = pitch; click() }
                             }
+                        } label: {
+                            InfoLabel("Pitch", "How high or low the click is. The left end is an octave lower and the right end an octave higher. Default is the sound's own pitch.")
                         }
                     }
                     Button("Play a sample") { click() }
