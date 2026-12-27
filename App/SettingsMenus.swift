@@ -19,6 +19,12 @@ struct TypingSettingsScreen: View {
     @State private var realWordFixBar = Prefs.realWordFixBar
     @State private var typoCutoff = Prefs.typoCutoff
     @State private var squareHitWeight = Prefs.squareHitWeight
+    @State private var aimWeight = Prefs.aimWeight
+    @State private var gooShrinkLimit = Prefs.gooShrinkLimit
+    @State private var aimShiftShare = Prefs.aimShiftShare
+    @State private var aimShiftCap = Prefs.aimShiftCap
+    @State private var fixesToContext = Prefs.fixesToContext
+    @State private var besideTouching = Prefs.besideTouching
     @State private var ownWordUses = Prefs.ownWordUses
     @State private var fixDigitInWord = Prefs.fixDigitInWord
     @State private var autoCapitalize = Prefs.autoCapitalize
@@ -105,6 +111,15 @@ struct TypingSettingsScreen: View {
                 Text("A letter your finger hit squarely (against where you usually hit that key) is most likely the one you meant, so autocorrect is slower to change it. A tap off the key's middle is more likely a slip.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                Picker("Where you usually hit each key", selection: $aimWeight) {
+                    Text("Counts as before").tag(1.0)
+                    Text("Counts heavily").tag(1.5)
+                    Text("Counts most").tag(2.0)
+                }
+                .onChange(of: aimWeight) { _, value in Prefs.aimWeight = value }
+                Text("Every tap is measured from the spot you usually hit on each key. The heavier this counts, the more where your finger landed decides what you meant, against how likely the words are.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                 Picker("New words become yours after", selection: $ownWordUses) {
                     Text("2 uses").tag(2)
                     Text("3 uses").tag(3)
@@ -147,11 +162,30 @@ struct TypingSettingsScreen: View {
                     Toggle("Show touch areas as shadows", isOn: $touchAreaShadows)
                         .onChange(of: touchAreaShadows) { _, on in Prefs.touchAreaShadows = on }
                     Stepper(value: $gooLimit, in: 0.05...0.9, step: 0.05) {
-                        Text("Grow or shrink up to \(Int((gooLimit * 100).rounded()))%")
+                        Text("Grow up to \(Int((gooLimit * 100).rounded()))%")
                     }
                     .onChange(of: gooLimit) { _, value in Prefs.gooLimit = value }
+                    Stepper(value: $gooShrinkLimit, in: 0.05...0.9, step: 0.05) {
+                        Text("Shrink up to \(Int((gooShrinkLimit * 100).rounded()))%")
+                    }
+                    .onChange(of: gooShrinkLimit) { _, value in Prefs.gooShrinkLimit = value }
+                    Stepper(value: $aimShiftShare, in: 0...1, step: 0.1) {
+                        Text("Likely key moves \(Int((aimShiftShare * 100).rounded()))% toward your spot")
+                    }
+                    .onChange(of: aimShiftShare) { _, value in Prefs.aimShiftShare = value }
+                    Stepper(value: $aimShiftCap, in: 0.05...0.5, step: 0.05) {
+                        Text("At most \(Int((aimShiftCap * 100).rounded()))% of the key")
+                    }
+                    .onChange(of: aimShiftCap) { _, value in Prefs.aimShiftCap = value }
+                    Toggle("A fix of a predicted key teaches context", isOn: $fixesToContext)
+                        .onChange(of: fixesToContext) { _, on in Prefs.fixesToContext = on }
+                    Picker("Keys beside the one you hit", selection: $besideTouching) {
+                        Text("Every key touching it").tag(true)
+                        Text("Left and right only").tag(false)
+                    }
+                    .onChange(of: besideTouching) { _, value in Prefs.besideTouching = value }
                 }
-                Text("After each key, the touch areas of the letters likely to come next grow from their middles and the unlikely ones shrink, and a bigger touch area takes the overlap. Likely next letter swells: the keys you see swell with them and melt together. Off, the keys you see stay put and the touch areas still swell. A letter you miss and fix with the key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. Each key's shadow shows how big its touch area is. Folded and unfolded learn apart.")
+                Text("After each key, the touch areas of the letters likely to come next grow from their middles and the unlikely ones shrink, and a bigger touch area takes the overlap. The likelier a letter, the further its touch area moves toward the spot you usually hit on it. Likely next letter swells: the keys you see swell and move with them and melt together. Off, the keys you see stay put and the touch areas still change. A letter you miss and fix with a key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. When the key you hit had grown because it was predicted, that fix is the prediction's mistake: nothing grows, and after those same letters the key you meant becomes likelier next time. Each key's shadow shows its touch area. Folded and unfolded learn apart.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)

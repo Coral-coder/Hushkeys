@@ -31,6 +31,7 @@ extension KeyboardModel: KeyGridHost {
             touchCorrection: touchCorrection,
             keyWeights: keyWeights,
             gooLook: gooLook,
+            keyShifts: keyShifts,
             gooMelt: adaptiveKeys && gooMelt,
             gooRound: adaptiveKeys && gooRound,
             gooLimit: CGFloat(keyWarp.limit),
