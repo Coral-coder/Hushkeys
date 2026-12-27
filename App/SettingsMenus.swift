@@ -40,7 +40,9 @@ struct TypingSettingsScreen: View {
     var body: some View {
         List {
             Section {
-                Toggle("Tune itself as I type", isOn: $autoTune)
+                Toggle(isOn: $autoTune) {
+                    InfoLabel("Tune itself as I type", "On, every 300 letters Hushkeys looks at how often you backed out of a fix, fixed a key that was predicted, or fixed a key you missed, and moves one setting a small step that way. Each change shows on this screen and in the touch log. Off by default.")
+                }
                     .onChange(of: autoTune) { _, on in Prefs.autoTune = on }
                     .confirmationDialog("Put every setting back to its default too?", isPresented: $askSettingsReset,
                                         titleVisibility: .visible) {
@@ -78,11 +80,13 @@ struct TypingSettingsScreen: View {
                 Text("Tune itself as I type: every 300 letters, Hushkeys looks at how often you backed out of a fix, fixed a key that was predicted, or fixed a key you missed, and moves one setting a small step that way, such as how far keys grow, how heavily your usual spot counts, or the touch correction and autocorrect strength. Each change shows in these settings and in the touch log. Off, your settings stay as you set them. Everything stays on this iPhone.")
             }
             Section("Typing") {
-                Toggle("Swipe typing", isOn: $swipeTyping)
+                Toggle(isOn: $swipeTyping) {
+                    InfoLabel("Swipe typing", "On, sliding your finger across the letters types a whole word. Off, every touch is a tap. On by default.")
+                }
                     .onChange(of: swipeTyping) { _, on in Prefs.swipeTyping = on }
                 if swipeTyping {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Swipe sensitivity")
+                        InfoLabel("Swipe sensitivity", "How long a slide has to be before it counts as a swipe. Firm needs a longer slide, so taps that slip stay taps. Light reads a swipe sooner.")
                         Slider(value: $swipeSensitivity, in: 0...1) {
                             Text("Swipe sensitivity")
                         } minimumValueLabel: {
@@ -96,17 +100,21 @@ struct TypingSettingsScreen: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Toggle("T9 keypad", isOn: $t9Keypad)
+                Toggle(isOn: $t9Keypad) {
+                    InfoLabel("T9 keypad", "Letters on a phone keypad: press each key once and Hushkeys picks the word. The circle key steps to the next word.")
+                }
                     .onChange(of: t9Keypad) { _, on in Prefs.t9Keypad = on }
                 if t9Keypad {
                     Text("Letters on a phone keypad: press each key once and Hushkeys picks the word. The circle key steps to the next word.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                Picker("Autocorrect", selection: $autocorrectStrength) {
+                Picker(selection: $autocorrectStrength) {
                     Text("Off").tag(0)
                     Text("Light").tag(1)
                     Text("Strong").tag(2)
+                } label: {
+                    InfoLabel("Autocorrect", "Off: words stay as typed and fixes show above the keys to tap. Light: only a word that isn't a word gets fixed, and only when one fix is clear. Strong: also swaps short rare words and joined words. Anything with a number stays as typed.")
                 }
                 .onChange(of: autocorrectStrength) { _, level in Prefs.autocorrectStrength = level }
                 Text(["Words stay exactly as typed. Fixes show above the keys to tap.",
@@ -114,10 +122,12 @@ struct TypingSettingsScreen: View {
                       "Also swaps short rare words and joined words, as before. Anything with a number still stays as typed."][autocorrectStrength])
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Picker("Touch correction", selection: $touchCorrection) {
+                Picker(selection: $touchCorrection) {
                     Text("Off").tag(0)
                     Text("Light").tag(1)
                     Text("Strong").tag(2)
+                } label: {
+                    InfoLabel("Touch correction", "Off: every press types the key drawn under your finger. Light: letters follow where you usually aim, a little. Strong: also lets the likeliest next letter reach past its edge and reads the space bar's and number row's edges as the key above or below. Off by default.")
                 }
                 .onChange(of: touchCorrection) { _, level in Prefs.touchCorrection = level }
                 Text(["Every press types the key drawn under your finger.",
@@ -125,118 +135,154 @@ struct TypingSettingsScreen: View {
                       "Also lets the likeliest next letter reach past its edge, reads the space bar's and number row's edges as the key above or below, and fixes words from where your fingers landed."][touchCorrection])
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Picker("Fix while typing", selection: $pauseFixSeconds) {
+                Picker(selection: $pauseFixSeconds) {
                     Text("Off").tag(0.0)
                     Text("After 0.5 s").tag(0.5)
                     Text("After 1 s").tag(1.0)
                     Text("After 1.5 s").tag(1.5)
                     Text("After 2 s").tag(2.0)
                     Text("After 3 s").tag(3.0)
+                } label: {
+                    InfoLabel("Fix while typing", "When you stop typing this long, the word you're on gets the fix it would get on the space, without a space. Backspace right after puts it back. 1 s by default.")
                 }
                 .onChange(of: pauseFixSeconds) { _, value in Prefs.pauseFixSeconds = value }
                 Text("When you stop typing this long, the word you're on gets the fix it would get on the space, without a space. Backspace right after puts it back.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Picker("Real word fixed by the next word", selection: $realWordFixBar) {
+                Picker(selection: $realWordFixBar) {
                     Text("10 times likelier").tag(1)
                     Text("100 times likelier").tag(2)
                     Text("1000 times likelier").tag(3)
+                } label: {
+                    InfoLabel("Real word fixed by the next word", "How much likelier the fix has to be, with the word after it, before a real word you typed changes. Your own words, names and anything with a number never change. 100 times by default.")
                 }
                 .onChange(of: realWordFixBar) { _, value in Prefs.realWordFixBar = value }
                 Text("How much likelier the fix has to be, with the word after it, before a real word you typed changes (fir correction to for correction). Your own words, names and anything with a number never change.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Picker("Square hits", selection: $squareHitWeight) {
+                Picker(selection: $squareHitWeight) {
                     Text("Don't count").tag(0.0)
                     Text("Count some").tag(0.75)
                     Text("Count strongly").tag(1.5)
+                } label: {
+                    InfoLabel("Square hits", "A letter your finger hit squarely, against where you usually hit that key, is most likely the one you meant, so autocorrect is slower to change it. A tap off the key's middle is more likely a slip.")
                 }
                 .onChange(of: squareHitWeight) { _, value in Prefs.squareHitWeight = value }
                 Text("A letter your finger hit squarely (against where you usually hit that key) is most likely the one you meant, so autocorrect is slower to change it. A tap off the key's middle is more likely a slip.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Picker("Where you usually hit each key", selection: $aimWeight) {
+                Picker(selection: $aimWeight) {
                     Text("Counts as before").tag(1.0)
                     Text("Counts heavily").tag(1.5)
                     Text("Counts most").tag(2.0)
+                } label: {
+                    InfoLabel("Where you usually hit each key", "Every tap is measured from the spot you usually hit on each key. The heavier this counts, the more where your finger landed decides what you meant, against how likely the words are. Counts heavily by default.")
                 }
                 .onChange(of: aimWeight) { _, value in Prefs.aimWeight = value }
                 Text("Every tap is measured from the spot you usually hit on each key. The heavier this counts, the more where your finger landed decides what you meant, against how likely the words are.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Picker("New words become yours after", selection: $ownWordUses) {
+                Picker(selection: $ownWordUses) {
                     Text("2 uses").tag(2)
                     Text("3 uses").tag(3)
                     Text("5 uses").tag(5)
                     Text("10 uses").tag(10)
+                } label: {
+                    InfoLabel("New words become yours after", "A word the dictionary doesn't have is left alone once you've typed it this many times without fixing it. A word you put back after autocorrect changed it is yours right away. 5 uses by default.")
                 }
                 .onChange(of: ownWordUses) { _, value in Prefs.ownWordUses = value }
                 Text("A word the dictionary doesn't have is left alone once you've typed it this many times without fixing it. A word you put back after autocorrect changed it is yours right away.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Toggle("Fix a number typed inside a word", isOn: $fixDigitInWord)
+                Toggle(isOn: $fixDigitInWord) {
+                    InfoLabel("Fix a number typed inside a word", "On, one digit typed between letters becomes the letter under it on the number row when that makes a real word, so b3cause becomes because. On by default.")
+                }
                     .onChange(of: fixDigitInWord) { _, on in Prefs.fixDigitInWord = on }
-                Picker("Typo model", selection: $typoCutoff) {
+                Picker(selection: $typoCutoff) {
                     Text("Flags more words").tag(-0.5)
                     Text("Median").tag(0.0)
                     Text("Flags fewer words").tag(0.5)
+                } label: {
+                    InfoLabel("Typo model", "How unusual the letter model has to find a word before it looks at it again once the next word is in. Median by default.")
                 }
                 .onChange(of: typoCutoff) { _, value in Prefs.typoCutoff = value }
                 Text("Where the letter model calls a word unusual enough to look at again once the next word is in. Median: more surprising than the median real word.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Stepper(value: $contextHours, in: 1...168) {
-                    Text("Keep recent typing for \(contextHours) h")
+                    InfoLabel("Keep recent typing for \(contextHours) h", "How long words you typed lately are kept, so fixes and suggestions follow what you're writing about. They stay on the phone in a file that can't be read while it's locked, and never come from passwords, links or email addresses. 24 h by default.")
                 }
                 .onChange(of: contextHours) { _, value in Prefs.contextHours = value }
                 Text("Words you typed lately, kept on the phone in a file that can't be read while the phone is locked, so fixes and suggestions follow what you're writing about. Never from passwords, links or email addresses. Older words are deleted.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Toggle("Touch areas warp to how you type", isOn: $adaptiveKeys)
+                Toggle(isOn: $adaptiveKeys) {
+                    InfoLabel("Touch areas warp to how you type", "On, each letter's touch area grows or shrinks from its middle with the letter likely to come next and with your misses, and a bigger touch area takes the overlap. Off, every touch area is the key as drawn. On by default.")
+                }
                     .onChange(of: adaptiveKeys) { _, on in Prefs.adaptiveKeys = on }
                 if adaptiveKeys {
-                    Toggle("Likely next letter swells", isOn: $gooNextLetter)
+                    Toggle(isOn: $gooNextLetter) {
+                        InfoLabel("Likely next letter swells", "On, the keys you see swell and move with their touch areas and melt together. Off, the keys stay put and only the touch areas change. On by default.")
+                    }
                         .onChange(of: gooNextLetter) { _, on in Prefs.gooNextLetter = on }
-                    Toggle("Keys you miss grow", isOn: $gooMisses)
+                    Toggle(isOn: $gooMisses) {
+                        InfoLabel("Keys you miss grow", "On, a letter you type, delete and replace with a key beside it makes the key you meant grow a step and the one you hit shrink, and that stays. On by default.")
+                    }
                         .onChange(of: gooMisses) { _, on in Prefs.gooMisses = on }
-                    Toggle("Swelling keys melt together", isOn: $gooMelt)
+                    Toggle(isOn: $gooMelt) {
+                        InfoLabel("Swelling keys melt together", "On, a swelling key's glass merges with its neighbours'. On by default.")
+                    }
                         .onChange(of: gooMelt) { _, on in Prefs.gooMelt = on }
-                    Toggle("Swelling keys get rounder", isOn: $gooRound)
+                    Toggle(isOn: $gooRound) {
+                        InfoLabel("Swelling keys get rounder", "On, a swelling key's corners round toward a pill and a shrinking key's square up. On by default.")
+                    }
                         .onChange(of: gooRound) { _, on in Prefs.gooRound = on }
-                    Toggle("Show touch areas as shadows", isOn: $touchAreaShadows)
+                    Toggle(isOn: $touchAreaShadows) {
+                        InfoLabel("Show touch areas as shadows", "On, each key casts a soft shadow the size and place of its touch area. On by default.")
+                    }
                         .onChange(of: touchAreaShadows) { _, on in Prefs.touchAreaShadows = on }
                     Stepper(value: $gooLimit, in: 0.05...0.9, step: 0.05) {
-                        Text("Grow up to \(Int((gooLimit * 100).rounded()))%")
+                        InfoLabel("Grow up to \(Int((gooLimit * 100).rounded()))%", "The most a letter's touch area grows from its middle, as a share of its size. 50% by default.")
                     }
                     .onChange(of: gooLimit) { _, value in Prefs.gooLimit = value }
                     Stepper(value: $gooShrinkLimit, in: 0.05...0.9, step: 0.05) {
-                        Text("Shrink up to \(Int((gooShrinkLimit * 100).rounded()))%")
+                        InfoLabel("Shrink up to \(Int((gooShrinkLimit * 100).rounded()))%", "The most a less likely letter's touch area shrinks from its middle, as a share of its size. 25% by default.")
                     }
                     .onChange(of: gooShrinkLimit) { _, value in Prefs.gooShrinkLimit = value }
                     Stepper(value: $aimShiftShare, in: 0...1, step: 0.1) {
-                        Text("Likely key moves \(Int((aimShiftShare * 100).rounded()))% toward your spot")
+                        InfoLabel("Likely key moves \(Int((aimShiftShare * 100).rounded()))% toward your spot", "How far the likeliest next letter's touch area moves toward the spot you usually hit on that key, as a share of that distance. The likelier the letter, the closer it gets to this. 50% by default.")
                     }
                     .onChange(of: aimShiftShare) { _, value in Prefs.aimShiftShare = value }
                     Stepper(value: $aimShiftCap, in: 0.05...0.5, step: 0.05) {
-                        Text("At most \(Int((aimShiftCap * 100).rounded()))% of the key")
+                        InfoLabel("At most \(Int((aimShiftCap * 100).rounded()))% of the key", "The furthest that move can go, as a share of the key's size. 25% by default.")
                     }
                     .onChange(of: aimShiftCap) { _, value in Prefs.aimShiftCap = value }
-                    Toggle("A fix of a predicted key teaches context", isOn: $fixesToContext)
+                    Toggle(isOn: $fixesToContext) {
+                        InfoLabel("A fix of a predicted key teaches context", "On, when the key you hit had grown because it was predicted and you fix it with a key beside it, no key grows or shrinks. Instead, after those same letters, the key you meant becomes likelier next time. Off, it counts as an ordinary miss. On by default.")
+                    }
                         .onChange(of: fixesToContext) { _, on in Prefs.fixesToContext = on }
-                    Picker("Keys beside the one you hit", selection: $besideTouching) {
+                    Picker(selection: $besideTouching) {
                         Text("Every key touching it").tag(true)
                         Text("Left and right only").tag(false)
+                    } label: {
+                        InfoLabel("Keys beside the one you hit", "Which keys count as beside the one you hit when you fix a letter: every key touching it, rows above and below too, or only the keys to its left and right. Every key touching it by default.")
                     }
                     .onChange(of: besideTouching) { _, value in Prefs.besideTouching = value }
                 }
                 Text("After each key, the touch areas of the letters likely to come next grow from their middles and the unlikely ones shrink, and a bigger touch area takes the overlap. The likelier a letter, the further its touch area moves toward the spot you usually hit on it. Likely next letter swells: the keys you see swell and move with them and melt together. Off, the keys you see stay put and the touch areas still change. A letter you miss and fix with a key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. When the key you hit had grown because it was predicted, that fix is the prediction's mistake: nothing grows, and after those same letters the key you meant becomes likelier next time. Each key's shadow shows its touch area. Folded and unfolded learn apart.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)
+                Toggle(isOn: $smartPredictions) {
+                    InfoLabel("Smart predictions (Apple Intelligence)", "On, Apple Intelligence on this iPhone suggests next words where it's available. Off by default.")
+                }
                     .onChange(of: smartPredictions) { _, on in Prefs.smartPredictions = on }
-                Toggle("Auto-capitalization", isOn: $autoCapitalize)
+                Toggle(isOn: $autoCapitalize) {
+                    InfoLabel("Auto-capitalization", "On, the first letter of a sentence is a capital. On by default.")
+                }
                     .onChange(of: autoCapitalize) { _, on in Prefs.autoCapitalize = on }
-                Toggle("Double space for a full stop", isOn: $doubleSpace)
+                Toggle(isOn: $doubleSpace) {
+                    InfoLabel("Double space for a full stop", "On, two spaces in a row type a full stop and a space. On by default.")
+                }
                     .onChange(of: doubleSpace) { _, on in Prefs.doubleSpacePeriod = on }
             }
             Section {
@@ -267,8 +313,10 @@ struct DictationSettingsScreen: View {
     var body: some View {
         List {
             Section("When the keyboard opens") {
-                Picker("Microphone", selection: $startListening) {
+                Picker(selection: $startListening) {
                     ForEach(StartListening.allCases) { Text($0.title).tag($0) }
+                } label: {
+                    InfoLabel("Microphone", "Whether the keyboard starts listening when it opens. As I left it opens the way you last left it, keys or voice strip.")
                 }
                 .onChange(of: startListening) { _, value in Prefs.startListening = value }
                 Text("Keys or voice strip: it opens the way you last left it.")
@@ -301,7 +349,9 @@ struct DictationSettingsScreen: View {
                             .textSelection(.enabled)
                     }
                 }
-                Toggle("Use AirPods or Bluetooth mic", isOn: $bluetoothMic)
+                Toggle(isOn: $bluetoothMic) {
+                    InfoLabel("Use AirPods or Bluetooth mic", "On, dictation records from AirPods or another Bluetooth mic when one is connected. Off, always the iPhone's own mic, so your headphones stay in music mode. Off by default.")
+                }
                     .onChange(of: bluetoothMic) { _, on in Prefs.bluetoothMic = on }
                 if let micProblem {
                     VStack(alignment: .leading, spacing: 4) {
@@ -339,11 +389,15 @@ struct DictationSettingsScreen: View {
                 Text("Start without opening the app")
             }
             Section {
-                Toggle("Stay ready in the background", isOn: $stayReady)
+                Toggle(isOn: $stayReady) {
+                    InfoLabel("Stay ready in the background", "On, Hushkeys keeps running with a hidden Picture in Picture window, for when you start dictation from the Action Button or Control Center. The keyboard records by itself and never needs this. On by default.")
+                }
                     .onChange(of: stayReady) { _, on in
                         Prefs.stayReady = on
                     }
-                Toggle("Jump back to my app", isOn: $jumpBack)
+                Toggle(isOn: $jumpBack) {
+                    InfoLabel("Jump back to my app", "On, after dictating through this app, it returns you to the app you were typing in. On by default.")
+                }
                     .onChange(of: jumpBack) { _, on in Prefs.jumpBack = on }
             } header: {
                 Text("Dictating through this app")
@@ -411,9 +465,13 @@ struct TouchSettingsScreen: View {
                 } label: {
                     Label("Touch log: read, copy or share", systemImage: "list.bullet.rectangle")
                 }
-                Toggle("Keep a touch log", isOn: $touchLog)
+                Toggle(isOn: $touchLog) {
+                    InfoLabel("Keep a touch log", "On, every press is written down: the key, how late it reached the keyboard, how long your finger was down and where it landed. Never from password fields. On by default.")
+                }
                     .onChange(of: touchLog) { _, on in Prefs.touchLog = on }
-                Toggle("Touch diagnostics above the keys", isOn: $diagnostics)
+                Toggle(isOn: $diagnostics) {
+                    InfoLabel("Touch diagnostics above the keys", "On, each press also shows live above the keys, in place of suggestions. Off by default.")
+                }
                     .onChange(of: diagnostics) { _, on in Prefs.touchDiagnostics = on }
             } footer: {
                 Text("The touch log writes down every press: the key, how late it reached the keyboard, how long your finger was down and where it landed. Lines marked MISS? typed nothing or went somewhere you might not have meant. Diagnostics also shows each press live above the keys, in place of suggestions. Both take effect the next time the keyboard comes up. Stays on this iPhone and never includes password fields.")

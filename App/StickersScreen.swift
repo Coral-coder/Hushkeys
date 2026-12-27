@@ -66,7 +66,9 @@ struct StickersScreen: View {
             }
 
             Section {
-                Toggle("GIF search", isOn: $gifSearch)
+                Toggle(isOn: $gifSearch) {
+                    InfoLabel("GIF search", "When on, the keyboard can search Giphy for GIFs using your own Giphy API key. It sends the words you search for, and your key, off the phone; nothing else is sent. Off by default.")
+                }
                     .onChange(of: gifSearch) { _, on in Prefs.gifSearchOn = on }
                 if gifSearch {
                     TextField("Giphy API key", text: $giphyKey)
