@@ -112,6 +112,9 @@ final class KeyGridView: UIView {
         /// touch area ("Likely next letter swells" on), or leaves out the next letter's part (off). Empty: the
         /// glass stays the size it's drawn.
         var gooLook: [String: CGFloat] = [:]
+        /// How far each likely next letter's touch area moves toward where you usually land on it, in key widths
+        /// and heights; its shadow moves with it, and its glass too when gooLook swells it.
+        var keyShifts: [String: CGVector] = [:]
         /// Goo keys (Typing settings): a swelling key's glass melts into its neighbours; swelling keys get
         /// rounder and shrinking ones squarer. Both off, every key keeps the theme's look.
         var gooMelt = false
@@ -232,6 +235,7 @@ final class KeyGridView: UIView {
         var touchCorrection: Int
         var keyWeights: [String: CGFloat]
         var gooLook: [String: CGFloat]
+        var keyShifts: [String: CGVector]
         var gooMelt: Bool
         var gooRound: Bool
         var gooLimit: CGFloat
@@ -696,7 +700,7 @@ final class KeyGridView: UIView {
                                   numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
                                   keyGap: config.keyGap, bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
                                   split: config.split, touchCorrection: config.touchCorrection,
-                                  keyWeights: config.keyWeights, gooLook: config.gooLook, gooMelt: config.gooMelt, gooRound: config.gooRound,
+                                  keyWeights: config.keyWeights, gooLook: config.gooLook, keyShifts: config.keyShifts, gooMelt: config.gooMelt, gooRound: config.gooRound,
                                   gooLimit: config.gooLimit, touchShadows: config.touchShadows)
         guard layoutKey != laidOut else { return }
         laidOut = layoutKey
@@ -767,6 +771,7 @@ final class KeyGridView: UIView {
                 // shadow does the same. Every other key keeps its touch area as it is.
                 var swell: CGFloat = 1
                 var look: CGFloat = 1
+                var move = CGPoint.zero
                 let centre = CGPoint(x: visual.midX, y: visual.midY)
                 func grown(_ r: CGRect, _ w: CGFloat) -> CGRect {
                     CGRect(x: centre.x - (centre.x - r.minX) * w, y: centre.y - (centre.y - r.minY) * w,
@@ -780,6 +785,11 @@ final class KeyGridView: UIView {
                         shade = grown(shade, w)
                     }
                     if let w = config.gooLook[name], w > 0 { look = w }
+                    if let v = config.keyShifts[name] {
+                        move = CGPoint(x: v.dx * visual.width, y: v.dy * visual.height)
+                        hit = hit.offsetBy(dx: move.x, dy: move.y)
+                        shade = shade.offsetBy(dx: move.x, dy: move.y)
+                    }
                 }
                 keys[index].weight = swell
                 keys[index].hit = hit
@@ -792,6 +802,9 @@ final class KeyGridView: UIView {
                 // label stays where the key is drawn.
                 let reach = max(-1, min(1, (look - 1) / max(config.gooLimit, 0.05)))
                 var glassFrame = look != 1 ? grown(visual, look) : visual
+                // The glass follows its touch area's move only while it swells with it, so with the look off the
+                // keys you see stay where they're drawn.
+                if move != .zero, look != 1, look == swell { glassFrame = glassFrame.offsetBy(dx: move.x, dy: move.y) }
                 if config.gooMelt, reach > 0.01 {
                     glassFrame = glassFrame.insetBy(dx: -reach * max(0, gap / 2 - 0.5), dy: 0)
                 }

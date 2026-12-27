@@ -127,7 +127,74 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "gooLimit") }
     }
 
-    /// Goo keys: the letter the model expects next swells. On unless turned off.
+    /// Touch areas: the furthest a less likely letter's touch area shrinks from its middle, as a share of its
+    /// size. 0.25 unless changed.
+    static var gooShrinkLimit: Double {
+        get { defaults.object(forKey: "gooShrinkLimit") as? Double ?? 0.25 }
+        set { defaults.set(newValue, forKey: "gooShrinkLimit") }
+    }
+
+    /// Touch areas: how much of a likely next letter's usual offset (where your taps on it land against where
+    /// it's drawn) its touch area moves by. 0.5 (half) unless changed.
+    static var aimShiftShare: Double {
+        get { defaults.object(forKey: "aimShiftShare") as? Double ?? 0.5 }
+        set { defaults.set(newValue, forKey: "aimShiftShare") }
+    }
+
+    /// Touch areas: the furthest that move goes, as a share of the key's size. 0.25 unless changed.
+    static var aimShiftCap: Double {
+        get { defaults.object(forKey: "aimShiftCap") as? Double ?? 0.25 }
+        set { defaults.set(newValue, forKey: "aimShiftCap") }
+    }
+
+    /// Touch areas: a fix of a key that grew because it was predicted is kept as context for those letters
+    /// instead of growing the key you meant. On unless turned off.
+    static var fixesToContext: Bool {
+        get { defaults.object(forKey: "fixesToContext") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "fixesToContext") }
+    }
+
+    /// Touch areas: a key counts as beside the one you hit when it touches it (rows above and below too), or
+    /// only when it's left or right of it in the same row. Touching unless changed.
+    static var besideTouching: Bool {
+        get { defaults.object(forKey: "besideTouching") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "besideTouching") }
+    }
+
+    /// The master switch (Dec 27): Hushkeys tunes its own amounts and switches over time, a small step at a time,
+    /// from your backspaces and fixes. Off unless you turn it on; off, your settings stand as you set them.
+    static var autoTune: Bool {
+        get { defaults.object(forKey: "autoTune") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "autoTune") }
+    }
+
+    /// What the self-tuning has counted since its last step (AutoTune), kept so closing the keyboard loses none.
+    static var autoTuneCounts: [String: Int] {
+        get { defaults.dictionary(forKey: "autoTuneCounts") as? [String: Int] ?? [:] }
+        set { defaults.set(newValue, forKey: "autoTuneCounts") }
+    }
+
+    /// The self-tuning's last step, in words, with when, for the Typing settings screen.
+    static var autoTuneLast: String {
+        get { defaults.string(forKey: "autoTuneLast") ?? "" }
+        set { defaults.set(newValue, forKey: "autoTuneLast") }
+    }
+
+    /// Fixes kept as context (KeyWarp): "letters typed so far|letter" to a count.
+    static var keyContext: [String: Int] {
+        get { defaults.dictionary(forKey: "keyContext") as? [String: Int] ?? [:] }
+        set { defaults.set(newValue, forKey: "keyContext") }
+    }
+
+    /// Autocorrect: how much where your finger landed against each key's usual spot counts when reading what you
+    /// meant, against how likely the words are. 1.5 (heavy) unless changed.
+    static var aimWeight: Double {
+        get { defaults.object(forKey: "aimWeight") as? Double ?? 1.5 }
+        set { defaults.set(newValue, forKey: "aimWeight") }
+    }
+
+    /// Goo keys: the letter the model expects next swells where you can see it. Only the look: the touch areas
+    /// follow the next letter either way. On unless turned off.
     static var gooNextLetter: Bool {
         get { defaults.object(forKey: "gooNextLetter") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "gooNextLetter") }
