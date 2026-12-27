@@ -351,7 +351,8 @@ final class Corrector {
             .joined(separator: ", ") + "; as typed \(score(lower, context)) (lift \(lift(lower)))")
         // A word the letter model flagged changes only when the word after it lifts the fix. A real word read
         // again from the taps needs the word after it to fit the fix about as well as the word as typed.
-        let tapped = real && !letters.looksLikeTypo(typed, cutoff: typoCutoff)
+        // A rare real word ("nor", "hist") is often flagged by the letter model too: the taps still decide it.
+        let tapped = real && landedOffCentre(lower, context.taps)
         guard let best = scored.first, tapped ? best.lift >= lift(lower) - 0.5 : best.lift > 0 else { return nil }
         let floor: Float = (typed.count >= 7 ? 2.0 : (typed.count >= 5 ? 2.5 : Self.autocorrectFloor))
             + (context.light ? Self.lightExtraFloor : 0)
