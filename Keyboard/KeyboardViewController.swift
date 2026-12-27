@@ -372,8 +372,6 @@ final class KeyboardModel: ObservableObject {
     @Published var keyWeights: [String: CGFloat] = [:]
     /// The swell you see: keyWeights, without the next letter's part when "Likely next letter swells" is off.
     @Published var gooLook: [String: CGFloat] = [:]
-    /// How far each likely next letter's touch area moves toward where you land on it, in key sizes.
-    @Published var keyShifts: [String: CGVector] = [:]
     /// Strong touch correction: likely next letters reach past their edges, and words are read from where the
     /// fingers landed.
     var likelyKeys = Prefs.touchCorrection >= 2
@@ -612,7 +610,6 @@ final class KeyboardModel: ObservableObject {
         corrector.typoCutoff = Float(Prefs.typoCutoff)
         corrector.realWordBar = Float(Prefs.realWordFixBar)
         corrector.squareWeight = Float(Prefs.squareHitWeight)
-        corrector.aimWeight = Float(Prefs.aimWeight)
         corrector.learned.ownAfter = Prefs.ownWordUses
         corrector.digitInWord = Prefs.fixDigitInWord
         corrector.topic.keepHours = Prefs.contextHours
