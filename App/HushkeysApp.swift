@@ -6,7 +6,7 @@ struct HushkeysApp: App {
     @StateObject private var setup = KeyboardSetup()
 
     init() {
-        // Dec 27: every setting goes back to its default once (languages kept), on whichever opens first.
+        // Dec 27: the Typing settings go back to the new defaults once, on whichever opens first.
         TypingProfile.resetSettingsOnce()
         // Watches for the app the keyboard hops from, which UIKit only shows briefly (iOS 26.4 and later).
         HostAppObserver.shared.start()

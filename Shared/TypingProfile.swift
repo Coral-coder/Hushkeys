@@ -32,16 +32,26 @@ enum TypingProfile {
         resetStamp = Date().timeIntervalSince1970
     }
 
-    /// Dec 27 (her words): "we need to force reset all of the settings... the next time everybody loads the
-    /// keyboard, it should default all of their settings. Unless they have a language set." Once per phone,
-    /// whichever of the keyboard and the app opens first: every setting goes back to its default, and the
-    /// languages chosen stay. What was learned from typing stays too.
+    /// Dec 27 (her words): "the next time anyone installs a build... up to build 83. If they don't have the new
+    /// defaults, reset their defaults to these defaults for typing" / "For typing only." Once per phone,
+    /// whichever of the keyboard and the app opens first: every setting on the Typing screen goes back to its
+    /// default (the defaults she set from her screenshots). Every other setting, the languages and what was
+    /// learned from typing stay as they were.
     static func resetSettingsOnce() {
         let version = 1
         guard Prefs.defaults.integer(forKey: "settingsDefaultsVersion") < version else { return }
-        for key in settingKeys { Prefs.defaults.removeObject(forKey: key) }
+        for key in typingKeys { Prefs.defaults.removeObject(forKey: key) }
         Prefs.defaults.set(version, forKey: "settingsDefaultsVersion")
     }
+
+    /// The settings on the Typing screen.
+    static let typingKeys: [String] = [
+        "autoTune", "swipeTyping", "swipeSensitivity", "t9Keypad", "autocorrect", "autocorrectStrength",
+        "touchCorrection", "pauseFixSeconds", "realWordFixBar", "squareHitWeight", "aimWeight", "ownWordUses",
+        "fixDigitInWord", "typoCutoff", "contextHours", "adaptiveKeys", "gooNextLetter", "gooMisses", "gooMelt",
+        "gooRound", "touchAreaShadows", "gooLimit", "gooShrinkLimit", "aimShiftShare", "aimShiftCap",
+        "fixesToContext", "besideTouching", "smartPredictions", "autoCapitalize", "doubleSpacePeriod",
+    ]
 
     /// Every setting in the app's menus. Not here, so a settings reset keeps them: your languages (keyboard
     /// languages and the language to translate to), your own theme photo and background, your Giphy key, and

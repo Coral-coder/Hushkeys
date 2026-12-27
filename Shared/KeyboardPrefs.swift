@@ -71,7 +71,7 @@ extension Prefs {
     /// again from where fingers landed, which "Read words from where fingers land" used to switch). Its own
     /// key, so the update starts everyone at off; saved calibration and heat maps are kept either way.
     static var touchCorrection: Int {
-        get { min(2, max(0, defaults.object(forKey: "touchCorrection") as? Int ?? 0)) }
+        get { min(2, max(0, defaults.object(forKey: "touchCorrection") as? Int ?? 1)) }
         set { defaults.set(min(2, max(0, newValue)), forKey: "touchCorrection") }
     }
 
@@ -97,9 +97,9 @@ extension Prefs {
     /// How much a letter hit squarely on its key counts against autocorrect changing it: 0 off, 0.75 some,
     /// 1.5 strong (a square hit is about 30 times less likely to be called a slip). 1.5 unless changed.
     /// How many times a word the word list doesn't have must be typed and left as typed before autocorrect
-    /// treats it as yours (a word you put back after a fix is yours at once). 5 unless changed.
+    /// treats it as yours (a word you put back after a fix is yours at once). 3 unless changed.
     static var ownWordUses: Int {
-        get { defaults.object(forKey: "ownWordUses") as? Int ?? 5 }
+        get { defaults.object(forKey: "ownWordUses") as? Int ?? 3 }
         set { defaults.set(newValue, forKey: "ownWordUses") }
     }
 
@@ -117,13 +117,13 @@ extension Prefs {
     /// Where the typo model starts calling a word unusual, in bits per letter from the median real word:
     /// -0.5 flags more words, 0 is the median, 0.5 flags fewer. 0 unless changed.
     static var typoCutoff: Double {
-        get { defaults.object(forKey: "typoCutoff") as? Double ?? 0 }
+        get { defaults.object(forKey: "typoCutoff") as? Double ?? -0.5 }
         set { defaults.set(newValue, forKey: "typoCutoff") }
     }
 
-    /// Goo keys: the furthest a key grows or shrinks, as a share of its width. 0.5 unless changed.
+    /// Goo keys: the furthest a key grows, as a share of its size. 0.3 unless changed (Dec 27 defaults).
     static var gooLimit: Double {
-        get { defaults.object(forKey: "gooLimit") as? Double ?? 0.5 }
+        get { defaults.object(forKey: "gooLimit") as? Double ?? 0.3 }
         set { defaults.set(newValue, forKey: "gooLimit") }
     }
 
@@ -135,9 +135,9 @@ extension Prefs {
     }
 
     /// Touch areas: how much of a likely next letter's usual offset (where your taps on it land against where
-    /// it's drawn) its touch area moves by. 0.5 (half) unless changed.
+    /// it's drawn) its touch area moves by. 0.3 unless changed (Dec 27 defaults).
     static var aimShiftShare: Double {
-        get { defaults.object(forKey: "aimShiftShare") as? Double ?? 0.5 }
+        get { defaults.object(forKey: "aimShiftShare") as? Double ?? 0.3 }
         set { defaults.set(newValue, forKey: "aimShiftShare") }
     }
 
@@ -162,9 +162,9 @@ extension Prefs {
     }
 
     /// The master switch (Dec 27): Hushkeys tunes its own amounts and switches over time, a small step at a time,
-    /// from your backspaces and fixes. Off unless you turn it on; off, your settings stand as you set them.
+    /// from your backspaces and fixes. On unless turned off (Dec 27 defaults); off, your settings stand as set.
     static var autoTune: Bool {
-        get { defaults.object(forKey: "autoTune") as? Bool ?? false }
+        get { defaults.object(forKey: "autoTune") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "autoTune") }
     }
 
@@ -221,7 +221,7 @@ extension Prefs {
 
     /// Goo keys: keys you miss grow and stay grown. On unless turned off.
     static var gooMisses: Bool {
-        get { defaults.object(forKey: "gooMisses") as? Bool ?? true }
+        get { defaults.object(forKey: "gooMisses") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "gooMisses") }
     }
 
