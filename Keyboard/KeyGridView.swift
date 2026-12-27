@@ -113,6 +113,9 @@ final class KeyGridView: UIView {
         var gooRound = false
         /// The furthest a key grows or shrinks (KeyWarp's limit), which a full melt or full rounding matches.
         var gooLimit: CGFloat = 0.5
+        /// Touch areas shown as shadows (Typing settings): under each key, a shadow at its touch area's size, so a
+        /// key whose touch area grew casts a wider one and one that shrank a narrower one.
+        var touchShadows = false
     }
 
     private(set) var config = Config()
@@ -122,6 +125,8 @@ final class KeyGridView: UIView {
         let row: Int
         var visual: CGRect = .zero
         var hit: CGRect = .zero
+        /// Where this key's touch-area shadow goes: its touch area, with the same gaps as the keys.
+        var shade: CGRect = .zero
         let view: KeyView
         /// The key's Liquid Glass, drawn in `glassContainer` behind the key's label.
         let glass: UIVisualEffectView
@@ -132,6 +137,9 @@ final class KeyGridView: UIView {
     private var keys: [Placed] = []
     /// Renders all the keys' glass together, the way iOS 26 groups glass controls.
     private let glassContainer = UIVisualEffectView(effect: UIGlassContainerEffect())
+    /// The touch-area shadows, under the glass.
+    private let shadowLayer = CALayer()
+    private var shadows: [CALayer] = []
     private let popup = KeyPopupView()
     private let alternates = AlternatesView()
     private let trail = SwipeTrailView()
@@ -217,6 +225,7 @@ final class KeyGridView: UIView {
         var gooMelt: Bool
         var gooRound: Bool
         var gooLimit: CGFloat
+        var touchShadows: Bool
     }
     private var laidOut: LayoutKey?
     /// The glass tint and corner each key was last given, so glass is only re-set when it really changes.
@@ -241,6 +250,7 @@ final class KeyGridView: UIView {
         containerEffect.spacing = 0
         glassContainer.effect = containerEffect
         addSubview(glassContainer)
+        layer.insertSublayer(shadowLayer, below: glassContainer.layer)
         popup.isHidden = true
         alternates.isHidden = true
         pad.isUserInteractionEnabled = false
@@ -287,6 +297,7 @@ final class KeyGridView: UIView {
         }
         refreshLabels()
         refreshWriting()
+        refreshShadows()
         if overlaysChanged || rebuild { refreshOverlays(reload: overlaysChanged) }
         setNeedsLayout()
         if !held.isEmpty {
@@ -625,7 +636,39 @@ final class KeyGridView: UIView {
         padHint.textColor = label.withAlphaComponent(0.3)
     }
 
+    /// Lays the touch-area shadows under the keys: one per key shown, the theme's key shadow colour, soft.
+    private func refreshShadows() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let show = config.touchShadows && !Theme.vfd
+        if shadowLayer.isHidden != !show { shadowLayer.isHidden = !show }
+        guard show else { return }
+        if shadowLayer.frame != bounds { shadowLayer.frame = bounds }
+        while shadows.count < keys.count {
+            let shade = CALayer()
+            shade.shadowOffset = CGSize(width: 0, height: 1.5)
+            shade.shadowRadius = 3
+            shade.shadowOpacity = 0.4
+            shadowLayer.addSublayer(shade)
+            shadows.append(shade)
+        }
+        while shadows.count > keys.count { shadows.removeLast().removeFromSuperlayer() }
+        let color = Theme.keyShadow.resolvedColor(with: traitCollection).cgColor
+        for (i, key) in keys.enumerated() {
+            let shade = shadows[i]
+            let hidden = key.view.isHidden || key.shade.width <= 0
+            if shade.isHidden != hidden { shade.isHidden = hidden }
+            guard !hidden else { continue }
+            if shade.frame != key.shade { shade.frame = key.shade }
+            shade.shadowPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: key.shade.size),
+                                            cornerRadius: key.corner ?? Theme.keyCorner).cgPath
+            shade.shadowColor = color
+        }
+    }
+
     private func refreshColors() {
+        refreshShadows()
         trail.color = Theme.swipeTrail.resolvedColor(with: traitCollection).withAlphaComponent(0.9)
         if !pad.isHidden { refreshPadColors() }
         // Amber VFD: the whole grid is one panel of unlit dots; keys light the dots they cover.
@@ -644,7 +687,7 @@ final class KeyGridView: UIView {
                                   keyGap: config.keyGap, bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
                                   split: config.split, touchCorrection: config.touchCorrection,
                                   keyWeights: config.keyWeights, gooMelt: config.gooMelt, gooRound: config.gooRound,
-                                  gooLimit: config.gooLimit)
+                                  gooLimit: config.gooLimit, touchShadows: config.touchShadows)
         guard layoutKey != laidOut else { return }
         laidOut = layoutKey
         let side: CGFloat = 3
@@ -717,6 +760,9 @@ final class KeyGridView: UIView {
                 if isLast { visual.size.height = max(10, cell.height + config.bottomTrim - vgap) }
                 keys[index].visual = visual
                 keys[index].hit = hit
+                var shade = touchCells[i].insetBy(dx: gap / 2, dy: vgap / 2)
+                if isLast { shade.size.height = visual.height }
+                keys[index].shade = shade
                 keys[index].view.frame = keys[index].visual
                 // Goo keys: how big this key's touch area is against its normal width shapes it. Its glass reaches into the
                 // gap toward its neighbours (never past its own touch area) until it melts into theirs, and its

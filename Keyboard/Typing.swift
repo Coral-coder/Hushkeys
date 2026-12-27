@@ -32,7 +32,8 @@ extension KeyboardModel: KeyGridHost {
             keyWeights: keyWeights,
             gooMelt: adaptiveKeys && gooMelt,
             gooRound: adaptiveKeys && gooRound,
-            gooLimit: CGFloat(keyWarp.limit))
+            gooLimit: CGFloat(keyWarp.limit),
+            touchShadows: adaptiveKeys && touchShadows)
     }
 
     /// The key rows for the current layer, built once per change of what they depend on.

@@ -13,6 +13,7 @@ struct TypingSettingsScreen: View {
     @State private var gooMisses = Prefs.gooMisses
     @State private var gooMelt = Prefs.gooMelt
     @State private var gooRound = Prefs.gooRound
+    @State private var touchAreaShadows = Prefs.touchAreaShadows
     @State private var pauseFixSeconds = Prefs.pauseFixSeconds
     @State private var contextHours = Prefs.contextHours
     @State private var realWordFixBar = Prefs.realWordFixBar
@@ -143,12 +144,14 @@ struct TypingSettingsScreen: View {
                         .onChange(of: gooMelt) { _, on in Prefs.gooMelt = on }
                     Toggle("Swelling keys get rounder", isOn: $gooRound)
                         .onChange(of: gooRound) { _, on in Prefs.gooRound = on }
+                    Toggle("Show touch areas as shadows", isOn: $touchAreaShadows)
+                        .onChange(of: touchAreaShadows) { _, on in Prefs.touchAreaShadows = on }
                     Stepper(value: $gooLimit, in: 0.05...0.9, step: 0.05) {
                         Text("Grow or shrink up to \(Int((gooLimit * 100).rounded()))%")
                     }
                     .onChange(of: gooLimit) { _, value in Prefs.gooLimit = value }
                 }
-                Text("The keys you see stay put. After each key, the touch areas of the letters likely to come next grow and the unlikely ones shrink. A letter you miss and fix with the key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. Melting and rounding still follow the touch areas. Folded and unfolded learn apart.")
+                Text("The keys you see stay put. After each key, the touch areas of the letters likely to come next grow and the unlikely ones shrink. A letter you miss and fix with the key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. Each key's shadow shows how big its touch area is. Melting and rounding still follow the touch areas. Folded and unfolded learn apart.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)

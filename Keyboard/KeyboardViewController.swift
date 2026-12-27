@@ -366,6 +366,8 @@ final class KeyboardModel: ObservableObject {
     var gooMisses = Prefs.gooMisses
     var gooMelt = Prefs.gooMelt
     var gooRound = Prefs.gooRound
+    /// Touch areas shown as shadows under the keys (Typing settings).
+    var touchShadows = Prefs.touchAreaShadows
     let keyWarp = KeyWarp()
     @Published var keyWeights: [String: CGFloat] = [:]
     /// Strong touch correction: likely next letters reach past their edges, and words are read from where the
@@ -621,6 +623,7 @@ final class KeyboardModel: ObservableObject {
         gooMisses = Prefs.gooMisses
         gooMelt = Prefs.gooMelt
         gooRound = Prefs.gooRound
+        touchShadows = Prefs.touchAreaShadows
         reloadKeyWarp()
         letterOddsCache = nil
         diagnosticsOn = Prefs.touchDiagnostics

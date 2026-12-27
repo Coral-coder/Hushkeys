@@ -139,6 +139,13 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "gooMelt") }
     }
 
+    /// Each key casts a shadow at its touch area's size, so you can see how far each touch area reaches. On unless
+    /// turned off.
+    static var touchAreaShadows: Bool {
+        get { defaults.object(forKey: "touchAreaShadows") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "touchAreaShadows") }
+    }
+
     /// Goo keys: swelling keys get rounder and shrinking ones squarer. On unless turned off.
     static var gooRound: Bool {
         get { defaults.object(forKey: "gooRound") as? Bool ?? true }
