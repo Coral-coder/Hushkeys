@@ -263,7 +263,7 @@ enum Prefs {
 
     /// Moving theme backgrounds, like the Matrix rain. Off saves a little battery.
     static var themeAnimation: Bool {
-        get { bool("themeAnimation", default: true) }
+        get { bool("themeAnimation", default: false) }
         set { defaults.set(newValue, forKey: "themeAnimation") }
     }
 

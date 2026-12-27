@@ -328,7 +328,7 @@ extension Prefs {
 
     /// A soft oval vignette: the theme fades out toward the keyboard's edges and corners.
     static var vignette: Bool {
-        get { defaults.object(forKey: "vignette") as? Bool ?? true }
+        get { defaults.object(forKey: "vignette") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "vignette") }
     }
 
