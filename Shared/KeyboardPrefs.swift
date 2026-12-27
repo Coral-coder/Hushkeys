@@ -96,6 +96,19 @@ extension Prefs {
 
     /// How much a letter hit squarely on its key counts against autocorrect changing it: 0 off, 0.75 some,
     /// 1.5 strong (a square hit is about 30 times less likely to be called a slip). 1.5 unless changed.
+    /// How many times a word the word list doesn't have must be typed and left as typed before autocorrect
+    /// treats it as yours (a word you put back after a fix is yours at once). 5 unless changed.
+    static var ownWordUses: Int {
+        get { defaults.object(forKey: "ownWordUses") as? Int ?? 5 }
+        set { defaults.set(newValue, forKey: "ownWordUses") }
+    }
+
+    /// A digit typed inside a word for the letter under it on the number row ("b3cause") is fixed. On unless changed.
+    static var fixDigitInWord: Bool {
+        get { defaults.object(forKey: "fixDigitInWord") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "fixDigitInWord") }
+    }
+
     static var squareHitWeight: Double {
         get { defaults.object(forKey: "squareHitWeight") as? Double ?? 1.5 }
         set { defaults.set(newValue, forKey: "squareHitWeight") }

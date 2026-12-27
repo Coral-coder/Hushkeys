@@ -434,6 +434,10 @@ final class KeyboardModel: ObservableObject {
     var heldWord: (word: String, before: String?, before2: String?, taps: [[Character: Float]]?, at: Date)?
     /// Fixes made lately (typed -> fix), so backing up into one counts as undoing it (see noteBackingIntoFix).
     var recentFixes: [(original: String, fix: String)] = []
+    /// A word just put back after a fix, kept as yours if it's finished as typed (see commitWord).
+    var pendingKeep: String?
+    /// The letter right above the last period press, when it landed in the top half of the period key.
+    var periodUnder: (letter: Character, at: Date)?
     /// Seconds without typing before the word being typed is fixed in place, 0 for never (Typing settings).
     var pauseFixSeconds = Prefs.pauseFixSeconds
     /// The wait for that pause, started by each letter typed.
@@ -602,6 +606,8 @@ final class KeyboardModel: ObservableObject {
         corrector.typoCutoff = Float(Prefs.typoCutoff)
         corrector.realWordBar = Float(Prefs.realWordFixBar)
         corrector.squareWeight = Float(Prefs.squareHitWeight)
+        corrector.learned.ownAfter = Prefs.ownWordUses
+        corrector.digitInWord = Prefs.fixDigitInWord
         corrector.topic.keepHours = Prefs.contextHours
         corrector.topic.restore()
         heatOverlay = Prefs.heatOverlay
@@ -681,6 +687,7 @@ final class KeyboardModel: ObservableObject {
         // The session ends with the keyboard: fixes backed out of may be made again next time.
         corrector.clearUndone()
         recentFixes = []
+        pendingKeep = nil
         quickReplies = nil
         quickReplyAsked = nil
         if touchLogOn {

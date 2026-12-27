@@ -51,6 +51,8 @@ protocol KeyGridHost: AnyObject {
     func followsSpace() -> Bool
     /// The next space landed in the top half of the space bar right under this letter's key (nil: it didn't).
     func noteSpaceUnder(_ letter: String?)
+    /// The letter right above a period press that landed in the top half of the period key, or nil.
+    func notePeriodUnder(_ letter: String?)
 }
 
 /// The keys. Drawn and handled in UIKit so several fingers at once work like Apple's keyboard
@@ -1355,7 +1357,10 @@ final class KeyGridView: UIView {
         case .letter(let l):
             host?.noteTap(tapOffsets(state.start))
             host?.typeLetter(l, near: lettersNear(state.start))
-        case .text(let t): host?.typeText(t)
+        case .text(let t):
+            // The period sits right under a letter (m on most layouts): a press on its top half may be that letter.
+            if t == "." { host?.notePeriodUnder(letterUnderSpace(k, at: state.start)) }
+            host?.typeText(t)
         case .space:
             host?.noteSpaceUnder(config.touchCorrection >= 2 ? letterUnderSpace(k, at: state.start) : nil)
             host?.typeSpace()

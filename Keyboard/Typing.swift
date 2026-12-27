@@ -129,6 +129,10 @@ extension KeyboardModel: KeyGridHost {
         spaceUnder = letter.flatMap { $0.lowercased().first }
     }
 
+    func notePeriodUnder(_ letter: String?) {
+        periodUnder = letter.flatMap { $0.lowercased().first }.map { (letter: $0, at: Date()) }
+    }
+
     /// Calibration for keys other than letters. Each press waits for the next one: if the next press is delete
     /// and this one typed something (a digit, a symbol, space or return), it was a slip and isn't learned.
     func noteKeyTap(_ name: String, dx: Double, dy: Double, isLetter: Bool) {
@@ -515,8 +519,9 @@ extension KeyboardModel: KeyGridHost {
                 proxy.insertText(fix.original)
                 self.diagNote("backspace undid autocorrect: \"\(fix.replacement)\" back to \"\(fix.original)\"")
                 self.rejectFixes(fix.original, fix.replacement)
-                // A single word goes on the "leave it alone" list; a joined or split fix just goes back.
-                if !fix.original.contains(" ") { self.corrector.learned.approve(fix.original) }
+                // A single word goes on the "leave it alone" list once it's finished as typed: backing up further
+                // to change it ("hushkemyz", put back and then deleted) keeps nothing.
+                self.pendingKeep = fix.original.contains(" ") ? nil : fix.original
                 self.lastCorrection = nil
                 self.pendingCalibration = nil
                 TypingStats.shared.autocorrectUndone(secure: self.statsOff)
@@ -676,6 +681,11 @@ extension KeyboardModel: KeyGridHost {
     private func commitWord(separator: String, spaceUnder: Character? = nil) {
         guard let proxy = proxy() else { return }
         let word = currentWord
+        // A word put back after a fix and then finished as it was: yours from now on.
+        if let keep = pendingKeep {
+            pendingKeep = nil
+            if !word.isEmpty, word == keep, learning { corrector.learned.approve(word) }
+        }
         // The word before, left as typed, may be fixed now from this one (before anything
         // else reads the text, so the rest of this works on the fixed text).
         let mended = mendHeldWord(word)
@@ -708,7 +718,22 @@ extension KeyboardModel: KeyGridHost {
             corrector.isEnglish && word.count >= 7 && Corrector.distance(fix, word) >= 2 && twoOrThree() != nil
         }
 
-        if !word.isEmpty, autocorrectOn, corrector.isEnglish, runFresh, !run.isEmpty,
+        if !word.isEmpty, autocorrectOn, corrector.isEnglish, let token = digitToken(word),
+           let fix = corrector.digitSlip(token) {
+            // A digit hit for the letter under it on the number row, inside a word ("b3cause").
+            for _ in 0..<token.count { proxy.deleteBackward() }
+            proxy.insertText(fix + separator)
+            lastCorrection = (token, fix, separator)
+            kept = fix
+            TypingStats.shared.autocorrected(secure: statsOff)
+        } else if !word.isEmpty, autocorrectOn, corrector.isEnglish, let mend = periodGapFix(word) {
+            // A period hit for the letter right above it, inside a word ("So.e" for "Some").
+            for _ in 0..<mend.span.count { proxy.deleteBackward() }
+            proxy.insertText(mend.word + separator)
+            lastCorrection = (mend.span, mend.word, separator)
+            kept = mend.word
+            TypingStats.shared.autocorrected(secure: statsOff)
+        } else if !word.isEmpty, autocorrectOn, corrector.isEnglish, runFresh, !run.isEmpty,
            let join = joinedFix(word, run: run, gapLetter: gapLetter, around) {
             // A stray space split a word: take the pieces back out and type the whole word.
             let span = join.pieces.joined(separator: " ")
@@ -795,6 +820,29 @@ extension KeyboardModel: KeyGridHost {
         lastSpaceWasAuto = false
     }
 
+    /// "So.e" for "Some": the period went in right after letters, with no space, its press landed in the top half
+    /// of the period key under a letter, the word after it isn't a word on its own, and the letters with that
+    /// letter in the period's place make a common word.
+    private func periodGapFix(_ word: String) -> (span: String, word: String)? {
+        guard let under = periodUnder, Date().timeIntervalSince(under.at) < 4, !isWholeWord(word),
+              context.hasSuffix("." + word) else { return nil }
+        let before = context.dropLast(word.count + 1)
+        let head = String(before.reversed().prefix(while: { $0.isLetter || $0 == "'" }).reversed())
+        guard !head.isEmpty, head.count + word.count >= 2 else { return nil }
+        let joined = head + String(under.letter) + word
+        guard isWholeWord(joined), commonness(joined.lowercased()) >= 3 else { return nil }
+        periodUnder = nil
+        return (head + "." + word, corrector.matchCase(joined.lowercased(), like: head))
+    }
+
+    /// The word being finished with the letters and one digit right before it, when there's a digit there
+    /// ("b3cause" while `word` reads "cause"); nil for a word with none.
+    private func digitToken(_ word: String) -> String? {
+        let token = String(context.reversed().prefix(while: { $0.isLetter || $0.isNumber || $0 == "'" }).reversed())
+        guard token.count > word.count, token.hasSuffix(word), token.filter({ $0.isNumber }).count == 1 else { return nil }
+        return token
+    }
+
     /// For each letter of `word`, where that letter's tap landed from the middle of its key.
     private static func aims(_ word: String, _ spots: [[Character: CGVector]]) -> [(dx: Double, dy: Double)?] {
         zip(Array(word.lowercased()), spots).map { letter, near in
@@ -857,7 +905,8 @@ extension KeyboardModel: KeyGridHost {
             // With a letter under the space, a piece that isn't in the word list is enough ("d" in "a d": the
             // spell checker may take a lone letter).
             guard context.hasSuffix(span) else { continue }
-            let noWord = pieces.contains(where: { !isWholeWord($0) && !corrector.isKnown($0) })
+            // A lone letter other than a and I is no word, whatever the spell checker takes ("poi t").
+            let noWord = pieces.contains(where: { !isWholeWord($0) && ($0.count == 1 || !corrector.isKnown($0)) })
             let underLetter = count == 1 && gapLetter != nil && pieces.contains(where: { !isWholeWord($0) })
             guard noWord || underLetter else { continue }
             let joined = pieces.joined()

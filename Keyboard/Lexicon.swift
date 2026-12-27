@@ -175,6 +175,8 @@ final class LearnedStore {
         var pairs: [String: [String: Int]] = [:]
         /// "previous before" -> next word -> count.
         var triples: [String: [String: Int]] = [:]
+        /// Words you put back after autocorrect changed them, or picked as typed from the suggestions: always yours.
+        var kept: [String] = []
 
         init() {}
 
@@ -184,6 +186,7 @@ final class LearnedStore {
             forms = try c.decodeIfPresent([String: String].self, forKey: .forms) ?? [:]
             pairs = try c.decodeIfPresent([String: [String: Int]].self, forKey: .pairs) ?? [:]
             triples = try c.decodeIfPresent([String: [String: Int]].self, forKey: .triples) ?? [:]
+            kept = try c.decodeIfPresent([String].self, forKey: .kept) ?? []
         }
     }
 
@@ -192,6 +195,10 @@ final class LearnedStore {
     private var totalCount = 0
     private var pairTotals: [String: Int] = [:]
     private var tripleTotals: [String: Int] = [:]
+    private var keptSet = Set<String>()
+    /// Typing settings: how many times a word the list doesn't have has to be typed and left as typed before
+    /// autocorrect treats it as yours. A slip typed fast and never fixed gets counted too, so two wasn't enough.
+    var ownAfter = 5
 
     init() { reload() }
 
@@ -215,10 +222,20 @@ final class LearnedStore {
         totalCount = saved.counts.values.reduce(0, +)
         pairTotals = saved.pairs.mapValues { $0.values.reduce(0, +) }
         tripleTotals = saved.triples.mapValues { $0.values.reduce(0, +) }
+        keptSet = Set(saved.kept)
     }
 
     /// A word you've typed and kept at least twice, or put back after autocorrect changed it.
     func knows(_ word: String) -> Bool { (saved.counts[word.lowercased()] ?? 0) >= 2 }
+
+    /// A word you put back after a fix or picked as typed: always left alone.
+    func isKept(_ word: String) -> Bool { keptSet.contains(word.lowercased()) }
+
+    /// A word autocorrect treats as yours: one you kept, or one typed and left as typed `ownAfter` times.
+    func owns(_ word: String) -> Bool {
+        let key = word.lowercased()
+        return keptSet.contains(key) || (saved.counts[key] ?? 0) >= max(2, ownAfter)
+    }
 
     func form(of word: String) -> String? { saved.forms[word.lowercased()] }
 
@@ -313,6 +330,7 @@ final class LearnedStore {
         let count = max(2, old)
         saved.counts[key] = count
         saved.forms[key] = word
+        if keptSet.insert(key).inserted { saved.kept.append(key) }
         // Only this word's count changed: adjust the total instead of adding up every word, pair and triple
         // again (this runs on the backspace that undoes an autocorrect).
         totalCount += count - old

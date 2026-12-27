@@ -115,7 +115,26 @@ final class Corrector {
     /// The quick check: in the word list, your words, or your contacts and text replacements. No spell checker,
     /// so it's cheap enough to call many times on a key press.
     func isListed(_ lower: String) -> Bool {
-        lexicon?.contains(lower) == true || learned.knows(lower) || systemWords.contains(lower)
+        lexicon?.contains(lower) == true || isOwn(lower) || systemWords.contains(lower)
+    }
+
+    /// A word autocorrect leaves alone as yours: one you put back after a fix or picked as typed, or one you've
+    /// typed and left as typed often enough (Typing settings). A word that's a listed word missing its apostrophe
+    /// ("dont") is yours only when you put it back: typed fast, it's nearly always the slip.
+    func isOwn(_ lower: String) -> Bool {
+        if learned.isKept(lower) { return true }
+        return learned.owns(lower) && lexicon?.withApostrophe(lower)?.contains("'") != true
+    }
+
+    /// A letter whose tap landed at least this far from where you usually hit its key, in key widths, reads as
+    /// a likely slip, so a real word with one is looked at again once the word after it is in. Square hits Off
+    /// (Typing settings) turns this off too.
+    static let offCentre: Float = 0.35
+
+    /// Whether any letter's tap landed off its key's middle (where you usually hit that key) by `offCentre` or more.
+    private func landedOffCentre(_ lower: String, _ taps: [[Character: Float]]?) -> Bool {
+        guard squareWeight > 0, let taps, taps.count == lower.count else { return false }
+        return zip(Array(lower), taps).contains { letter, near in (near[letter] ?? 0) >= Self.offCentre }
     }
 
     /// True when the word needs no fixing.
@@ -123,14 +142,14 @@ final class Corrector {
         if word.rangeOfCharacter(from: .decimalDigits) != nil { return true }
         let lower = word.lowercased()
         if !isEnglish {
-            if learned.knows(lower) || systemWords.contains(lower) { return true }
+            if isOwn(lower) || systemWords.contains(lower) { return true }
             guard correctsSpelling else { return true }
             if checkerAccepts(word) { return true }
             // A German noun typed without its capital (and the like) is a word: left alone, never capitalised.
             if let first = word.first, first.isLowercase { return checkerAccepts(first.uppercased() + word.dropFirst()) }
             return false
         }
-        if lexicon?.contains(lower) == true || learned.knows(lower) || systemWords.contains(lower) { return true }
+        if lexicon?.contains(lower) == true || isOwn(lower) || systemWords.contains(lower) { return true }
         // Proper names and acronyms the list doesn't have: trust capitalised words the checker accepts.
         let range = NSRange(location: 0, length: (word as NSString).length)
         let miss = checker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language)
@@ -235,7 +254,8 @@ final class Corrector {
         lastFixFromTouches = false
         guard word.count >= 1 else { return nil }
         if let phrase = replacement(for: word) { return phrase }
-        // A word with a digit in it (PC4, DDR4) is a code or a model name: always as typed, at every strength.
+        // A word with a digit in it (PC4, DDR4) is a code or a model name: always as typed. A digit typed inside
+        // a word for the letter under it ("b3cause") is fixed on its own (digitSlip, from Typing).
         if word.contains(where: { $0.isNumber }) { return nil }
         if !isEnglish {
             guard correctsSpelling, word.count >= 2, !isKnown(word) else { return nil }
@@ -248,7 +268,8 @@ final class Corrector {
         if word.count == 1 {
             // A lone letter that isn't a word is a word with a letter lost ("y" for "my").
             if context.previous != nil, let first = word.first, first.isUppercase { return nil }
-            return droppedLetterFix(word, context).map { matchCase($0, like: word) }
+            if let fix = droppedLetterFix(word, context) { return matchCase(fix, like: word) }
+            return loneSlip(word, context)
         }
         if word.lowercased() == "i'm" || word.lowercased() == "im" { return matchCase("I'm", like: word) }
         // A capitalised word in the middle of a sentence is most likely a name: leave it as typed.
@@ -272,7 +293,7 @@ final class Corrector {
         let floor: Float = (word.count >= 7 ? 2.0 : (word.count >= 5 ? 2.5 : Self.autocorrectFloor))
             + (context.light ? Self.lightExtraFloor : 0)
         let margin: Float = context.light ? Self.lightMargin : Self.autocorrectMargin
-        guard let best = options.first, best.score >= floor else { return checkerFix(word) }
+        guard let best = options.first, best.score >= floor else { return checkerFix(word, taps: context.taps) }
         // A close call between two words is the context guessing, not a clear fix: leave the word for you
         // to pick from the suggestions instead of swapping it on the space.
         if options.count > 1, best.score - options[1].score < margin { return nil }
@@ -293,9 +314,16 @@ final class Corrector {
               let lexicon, let letters = lexicon.letters, let bigrams = lexicon.bigrams else { return nil }
         if context.previous != nil, let first = typed.first, first.isUppercase { return nil }
         let lower = typed.lowercased()
-        guard replacement(for: typed) == nil, !learned.knows(lower), !systemWords.contains(lower),
-              letters.looksLikeTypo(typed, cutoff: typoCutoff), let nextIndex = lexicon.index(of: next) else { return nil }
+        // A word in the list is never "yours" by count alone: a slip into a real word ("id" for "of") is counted
+        // every time it's typed. Only one you put back after a fix stays as typed.
+        guard replacement(for: typed) == nil, !learned.isKept(lower), lexicon.contains(lower) || !isOwn(lower),
+              !systemWords.contains(lower), let nextIndex = lexicon.index(of: next) else { return nil }
         let real = isKnown(typed)
+        // Looked at again when the letter model finds it unusual, or, for a real word, when a finger landed off
+        // a key's middle ("id" with i hit toward o and d toward f, before "the").
+        guard letters.looksLikeTypo(typed, cutoff: typoCutoff) || (real && landedOffCentre(lower, context.taps)) else {
+            return nil
+        }
         // log10 of how likely the next word is on its own, on the pairs' scale.
         let alone = lexicon.zipf[nextIndex] - 9
         // How much the word after it lifts a word: listed followers that don't include it count a little against.
@@ -323,17 +351,32 @@ final class Corrector {
     /// A word the bundled list of 50,000 doesn't have ("autocorrwct" for "autocorrect"): Apple's on-device spell
     /// checker's guess, only for a word of six letters or more, only when the guess is one slip away (a
     /// neighbouring key, or one letter missing or extra) and no other guess is that close.
-    private func checkerFix(_ word: String) -> String? {
+    private func checkerFix(_ word: String, taps: [[Character: Float]]? = nil) -> String? {
         guard word.count >= 6, correctsSpelling, word.allSatisfy({ $0.isLetter }) else { return nil }
+        let taps = taps?.count == word.count ? taps : nil
         // The suggestion bar and the space both ask about the same word: the spell checker runs once for it.
-        if let cached = checkerFixCache, cached.word == word, cached.language == language { return cached.fix }
-        let fix = checkerFixNow(word)
-        checkerFixCache = (word, language, fix)
+        if let cached = checkerFixCache, cached.word == word, cached.language == language, cached.tapped == (taps != nil) {
+            return cached.fix
+        }
+        let fix = checkerFixNow(word, taps: taps)
+        checkerFixCache = (word, language, taps != nil, fix)
         return fix
     }
-    private var checkerFixCache: (word: String, language: String, fix: String?)?
+    private var checkerFixCache: (word: String, language: String, tapped: Bool, fix: String?)?
 
-    private func checkerFixNow(_ word: String) -> String? {
+    /// A long word (eight letters or more) with two slipped keys, each tap landed off its key's middle and
+    /// toward the guess's letter ("autocotrext": t hit on r's side, x on c's side), is as clear as one slip.
+    private func twoTappedSlips(_ typed: [Character], _ guess: [Character], _ differ: [Int],
+                                _ taps: [[Character: Float]]?) -> Bool {
+        guard typed.count >= 8, differ.count == 2, let taps else { return false }
+        return differ.allSatisfy { i in
+            let hit = taps[i][typed[i]] ?? 0
+            guard hit >= Self.offCentre, let toward = taps[i][guess[i]] else { return false }
+            return toward < 1.0
+        }
+    }
+
+    private func checkerFixNow(_ word: String, taps: [[Character: Float]]?) -> String? {
         let typed = Array(word.lowercased())
         let close = checkerGuesses(word).filter { guess in
             // A guess with a capital the word didn't have is a name, not a fix.
@@ -342,6 +385,7 @@ final class Corrector {
             let g = Array(guess.lowercased())
             if g.count == typed.count {
                 let differ = typed.indices.filter { typed[$0] != g[$0] }
+                if twoTappedSlips(typed, g, differ, taps) { return true }
                 return differ.count == 1 && Self.neighbours(typed[differ[0]]).contains(g[differ[0]])
             }
             return abs(g.count - typed.count) == 1 && Self.distance(guess, word) == 1
@@ -423,7 +467,7 @@ final class Corrector {
         let lift: [Float] = [1.2, 0.8, 0.5]
         for (rank, word) in smart.enumerated() {
             let lower = word.lowercased()
-            guard lexicon.contains(lower) || learned.knows(lower) else { continue }
+            guard lexicon.contains(lower) || isOwn(lower) else { continue }
             candidates[lower] = lift[min(rank, 2)]
         }
         if candidates.isEmpty && context.previous == nil {
@@ -446,7 +490,7 @@ final class Corrector {
         let lower = word.lowercased()
         guard (2...3).contains(lower.count), let previous = context.previous?.lowercased(), let lexicon,
               let index = lexicon.index(of: lower), lexicon.zipf[index] < 4.5,
-              !learned.knows(lower), !systemWords.contains(lower), !pairListed(previous, lower) else { return nil }
+              !isOwn(lower), !systemWords.contains(lower), !pairListed(previous, lower) else { return nil }
         if let first = word.first, first.isUppercase { return nil }
         let typed = score(lower, context)
         guard let best = ranked(for: word, context).first(where: {
@@ -461,7 +505,7 @@ final class Corrector {
     /// a sentence, or one the sentence doesn't point anywhere, stays as typed.
     private func droppedLetterFix(_ word: String, _ context: TypingContext) -> String? {
         let lower = word.lowercased()
-        guard let letter = lower.first, letter.isLetter, let lexicon, !lexicon.contains(lower), !learned.knows(lower),
+        guard let letter = lower.first, letter.isLetter, let lexicon, !lexicon.contains(lower), !isOwn(lower),
               let previous = context.previous?.lowercased() else { return nil }
         var options: [(word: String, score: Float)] = []
         for c in "abcdefghijklmnopqrstuvwxyz" {
@@ -474,6 +518,48 @@ final class Corrector {
         guard let best = options.first, best.score >= Self.autocorrectFloor else { return nil }
         if options.count > 1, best.score - options[1].score < Self.autocorrectMargin { return nil }
         return display(best.word)
+    }
+
+    /// Typing settings: fix a digit typed inside a word for the letter below it ("b3cause").
+    var digitInWord = true
+
+    private static let underDigit: [Character: Character] = [
+        "1": "q", "2": "w", "3": "e", "4": "r", "5": "t", "6": "y", "7": "u", "8": "i", "9": "o", "0": "p"
+    ]
+
+    /// One digit, with a letter on each side of it, the rest letters, and the letter under that digit makes a word
+    /// in the list of four letters or more. A code like PC4 (digit at the end) or 4ever (at the start) stays.
+    func digitSlip(_ word: String) -> String? {
+        guard digitInWord else { return nil }
+        let chars = Array(word)
+        let digits = chars.indices.filter { chars[$0].isNumber }
+        guard isEnglish, chars.count >= 4, digits.count == 1, let at = digits.first, at > 0, at < chars.count - 1,
+              chars[at - 1].isLetter, chars[at + 1].isLetter,
+              chars.indices.allSatisfy({ $0 == at || chars[$0].isLetter || chars[$0] == "'" }),
+              let letter = Self.underDigit[chars[at]], let lexicon else { return nil }
+        var fixed = chars
+        fixed[at] = letter
+        let candidate = String(fixed)
+        guard lexicon.contains(candidate.lowercased()) else { return nil }
+        return matchCase(display(candidate.lowercased()), like: candidate)
+    }
+
+    /// A lone letter that isn't a word, tapped close to the i or a key, where the word before is usually followed
+    /// by that word ("am j typing": j hit for i). Only with the taps to show it and a word before it.
+    private func loneSlip(_ word: String, _ context: TypingContext) -> String? {
+        let lower = word.lowercased()
+        guard isEnglish, lower != "a", lower != "i", let letter = lower.first, letter.isLetter,
+              let previous = context.previous?.lowercased(), let near = context.taps?.first, context.taps?.count == 1
+        else { return nil }
+        var best: (word: String, score: Float)?
+        for option in ["i", "a"] {
+            guard let d = near[Character(option)], d < 1.0, pairListed(previous, option) else { continue }
+            let value = score(option, context) - min(2.6, 0.3 + 1.1 * d * d)
+            if value > (best?.score ?? -.infinity) { best = (option, value) }
+        }
+        let floor = Self.autocorrectFloor + (context.light ? Self.lightExtraFloor : 0)
+        guard let best, best.score >= floor else { return nil }
+        return best.word == "i" ? "I" : matchCase("a", like: word)
     }
 
     /// When the last `autocorrection` came from `touchFix` (a real word read again from the touches).
@@ -562,7 +648,7 @@ final class Corrector {
         func offer(_ candidate: String, penalty: Float) {
             var key = candidate.lowercased()
             guard key != lower else { return }
-            if !(lexicon.contains(key) || learned.knows(key)) {
+            if !(lexicon.contains(key) || isOwn(key)) {
                 // "isnt" from "isn" plus a missing t: the word is "isn't". Before build 44 a fix that needed its
                 // apostrophe put back was never offered.
                 guard let fixed = lexicon.withApostrophe(key)?.lowercased(), fixed != lower else { return }
@@ -652,7 +738,8 @@ final class Corrector {
 
     private func offerSpatial(_ letters: [Character], taps: [[Character: Float]], square: [Float],
                               offer: (String, Float) -> Void) {
-        guard letters.count >= 3 else { return }
+        // Two-letter words too: "id" with both taps off toward o and f is "of".
+        guard letters.count >= 2 else { return }
         let typed = letters.compactMap(Self.slot)
         guard typed.count == letters.count else { return }
         // Cost of each tap reading as each letter: 0 for the key that was hit, more the further away.

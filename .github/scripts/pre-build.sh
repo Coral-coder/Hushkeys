@@ -7,3 +7,5 @@ echo "Dictation checks: typed words are never deleted, and a pause keeps earlier
 out="$(mktemp -d)"
 xcrun swiftc -O Shared/LiveWords.swift Shared/SpeechSegments.swift Tests/LiveWords/main.swift -o "$out/livewords"
 "$out/livewords"
+echo "Autocorrect samples (her typing through the corrector on a simulator; reports only, never stops the build)"
+if ! bash .github/scripts/corrector-samples.sh; then echo "Autocorrect samples could not run on this Mac"; fi

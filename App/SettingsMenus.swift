@@ -18,6 +18,8 @@ struct TypingSettingsScreen: View {
     @State private var realWordFixBar = Prefs.realWordFixBar
     @State private var typoCutoff = Prefs.typoCutoff
     @State private var squareHitWeight = Prefs.squareHitWeight
+    @State private var ownWordUses = Prefs.ownWordUses
+    @State private var fixDigitInWord = Prefs.fixDigitInWord
     @State private var autoCapitalize = Prefs.autoCapitalize
     @State private var smartPredictions = Prefs.smartPredictions
     @State private var doubleSpace = Prefs.doubleSpacePeriod
@@ -102,6 +104,18 @@ struct TypingSettingsScreen: View {
                 Text("A letter your finger hit squarely (against where you usually hit that key) is most likely the one you meant, so autocorrect is slower to change it. A tap off the key's middle is more likely a slip.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                Picker("New words become yours after", selection: $ownWordUses) {
+                    Text("2 uses").tag(2)
+                    Text("3 uses").tag(3)
+                    Text("5 uses").tag(5)
+                    Text("10 uses").tag(10)
+                }
+                .onChange(of: ownWordUses) { _, value in Prefs.ownWordUses = value }
+                Text("A word the dictionary doesn't have is left alone once you've typed it this many times without fixing it. A word you put back after autocorrect changed it is yours right away.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Toggle("Fix a number typed inside a word", isOn: $fixDigitInWord)
+                    .onChange(of: fixDigitInWord) { _, on in Prefs.fixDigitInWord = on }
                 Picker("Typo model", selection: $typoCutoff) {
                     Text("Flags more words").tag(-0.5)
                     Text("Median").tag(0.0)
