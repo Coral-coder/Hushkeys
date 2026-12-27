@@ -369,16 +369,9 @@ final class KeyboardModel: ObservableObject {
     /// Touch areas shown as shadows under the keys (Typing settings).
     var touchShadows = Prefs.touchAreaShadows
     let keyWarp = KeyWarp()
-    /// The master switch (Typing settings): Hushkeys tunes its own settings from your typing (AutoTune).
-    var autoTuneOn = Prefs.autoTune
-    let autoTune = AutoTune()
-    /// The last typing-profile reset this keyboard saw, so one made in the app clears what's held in memory.
-    var profileStamp = TypingProfile.resetStamp
     @Published var keyWeights: [String: CGFloat] = [:]
     /// The swell you see: keyWeights, without the next letter's part when "Likely next letter swells" is off.
     @Published var gooLook: [String: CGFloat] = [:]
-    /// How far each likely next letter's touch area moves toward where you land on it, in key sizes.
-    @Published var keyShifts: [String: CGVector] = [:]
     /// Strong touch correction: likely next letters reach past their edges, and words are read from where the
     /// fingers landed.
     var likelyKeys = Prefs.touchCorrection >= 2
@@ -617,15 +610,6 @@ final class KeyboardModel: ObservableObject {
         corrector.typoCutoff = Float(Prefs.typoCutoff)
         corrector.realWordBar = Float(Prefs.realWordFixBar)
         corrector.squareWeight = Float(Prefs.squareHitWeight)
-        corrector.aimWeight = Float(Prefs.aimWeight)
-        autoTuneOn = Prefs.autoTune
-        if TypingProfile.resetStamp != profileStamp {
-            // Reset in the app: drop the recent typing and the self-tuning's counts held here too (calibration,
-            // learned words and key sizes are read again from their emptied files on this same appear).
-            profileStamp = TypingProfile.resetStamp
-            corrector.topic.clear()
-            autoTune.forget()
-        }
         corrector.learned.ownAfter = Prefs.ownWordUses
         corrector.digitInWord = Prefs.fixDigitInWord
         corrector.topic.keepHours = Prefs.contextHours
@@ -705,7 +689,6 @@ final class KeyboardModel: ObservableObject {
         rainHoldTask?.cancel()
         pauseFixTask?.cancel()
         corrector.topic.save()
-        autoTune.save()
         // The session ends with the keyboard: fixes backed out of may be made again next time.
         corrector.clearUndone()
         recentFixes = []

@@ -217,12 +217,6 @@ final class Corrector {
     /// Typing settings: how much a letter your finger hit squarely counts against changing it (0 off). A square
     /// hit is most likely the letter you meant; a tap off its key's middle is more likely a slip.
     var squareWeight: Float = 1.5
-    /// Typing settings: how much where your finger landed, measured from each key's usual spot (touch
-    /// calibration), counts against how likely the words are when reading what you meant. 1 is how it was
-    /// before Dec 27; 1.5 (heavy) unless changed.
-    var aimWeight: Float = 1.5
-    /// What a tap costs per squared key width away from a letter's usual spot.
-    private var tapCost: Float { 1.1 * aimWeight }
     /// Fixes you backed out of this session (what you typed -> the fix, lowercase): never made again until the
     /// keyboard closes.
     private var undone: [String: Set<String>] = [:]
@@ -598,7 +592,7 @@ final class Corrector {
                    + "listed after \(previous): \(pairListed(previous, option)), score \(score(option, context))")
             // The pairs file keeps only the commonest followers ("am I" isn't listed), so the score decides.
             guard let d = near[Character(option)], d < 0.8 else { continue }
-            let value = score(option, context) - min(2.6, 0.3 + tapCost * d * d)
+            let value = score(option, context) - min(2.6, 0.3 + 1.1 * d * d)
             if value > (best?.score ?? -.infinity) { best = (option, value) }
         }
         let floor = Self.autocorrectFloor + (context.light ? Self.lightExtraFloor : 0)
@@ -632,7 +626,7 @@ final class Corrector {
             if hit >= 0.3 {
                 anyOff = true
                 for (c, d) in taps[i] where c != letters[i] && d <= 0.75 {
-                    if let k = Self.slot(c) { row[k] = 0.3 + tapCost * max(0, d * d - hit * hit) }
+                    if let k = Self.slot(c) { row[k] = 0.3 + 1.1 * max(0, d * d - hit * hit) }
                 }
             }
             row[typed[i]] = 0
@@ -717,7 +711,7 @@ final class Corrector {
                 copy[i] = c
                 let penalty: Float
                 if let taps {
-                    penalty = taps[i][c].map { min(2.6, 0.3 + tapCost * $0 * $0) } ?? 2.6
+                    penalty = taps[i][c].map { min(2.6, 0.3 + 1.1 * $0 * $0) } ?? 2.6
                 } else {
                     penalty = near.contains(c) ? 0.9 : 2.2
                 }
@@ -806,7 +800,7 @@ final class Corrector {
         let cost: [[Float]] = letters.indices.map { i in
             let hit = taps[i][letters[i]] ?? 0
             var row = [Float](repeating: .infinity, count: 26)
-            for (c, d) in taps[i] { if let k = Self.slot(c) { row[k] = max(0, tapCost * (d * d - hit * hit)) + square[i] } }
+            for (c, d) in taps[i] { if let k = Self.slot(c) { row[k] = max(0, 1.1 * (d * d - hit * hit)) + square[i] } }
             row[typed[i]] = 0
             return row
         }
@@ -844,7 +838,7 @@ final class Corrector {
             sub[i * 26 + typed[i]] = 0
             if let taps {
                 for (c, d) in taps[i] where c != letters[i] {
-                    if let k = Self.slot(c) { sub[i * 26 + k] = min(2.6, 0.3 + tapCost * d * d) + square[i] }
+                    if let k = Self.slot(c) { sub[i * 26 + k] = min(2.6, 0.3 + 1.1 * d * d) + square[i] }
                 }
             } else {
                 for c in Self.neighbours(letters[i]) { if let k = Self.slot(c) { sub[i * 26 + k] = 0.9 } }
@@ -1010,14 +1004,6 @@ final class TopicCache {
         }
         document = counts
         documentTotal = counts.values.reduce(0, +)
-    }
-
-    /// Forgets every recent word (a typing-profile reset in the app).
-    func clear() {
-        recent = []
-        recentTimes = []
-        recentCounts = [:]
-        unsaved = 0
     }
 
     /// A word you just finished.

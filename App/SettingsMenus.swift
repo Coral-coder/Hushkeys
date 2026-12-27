@@ -2,7 +2,6 @@ import SwiftUI
 
 /// Typing: swipe, T9, autocorrect and the other typing switches, and the languages and stickers screens.
 struct TypingSettingsScreen: View {
-    @Environment(\.dismiss) private var dismiss
     @State private var swipeTyping = Prefs.swipeTyping
     @State private var swipeSensitivity = Prefs.swipeSensitivity
     @State private var t9Keypad = Prefs.t9Keypad
@@ -20,17 +19,6 @@ struct TypingSettingsScreen: View {
     @State private var realWordFixBar = Prefs.realWordFixBar
     @State private var typoCutoff = Prefs.typoCutoff
     @State private var squareHitWeight = Prefs.squareHitWeight
-    @State private var aimWeight = Prefs.aimWeight
-    @State private var gooShrinkLimit = Prefs.gooShrinkLimit
-    @State private var aimShiftShare = Prefs.aimShiftShare
-    @State private var aimShiftCap = Prefs.aimShiftCap
-    @State private var fixesToContext = Prefs.fixesToContext
-    @State private var besideTouching = Prefs.besideTouching
-    @State private var autoTune = Prefs.autoTune
-    @State private var autoTuneLast = Prefs.autoTuneLast
-    @State private var confirmProfileReset = false
-    @State private var askSettingsReset = false
-    @State private var profileReset = false
     @State private var ownWordUses = Prefs.ownWordUses
     @State private var fixDigitInWord = Prefs.fixDigitInWord
     @State private var autoCapitalize = Prefs.autoCapitalize
@@ -39,44 +27,6 @@ struct TypingSettingsScreen: View {
 
     var body: some View {
         List {
-            Section {
-                Toggle("Tune itself as I type", isOn: $autoTune)
-                    .onChange(of: autoTune) { _, on in Prefs.autoTune = on }
-                    .confirmationDialog("Put every setting back to its default too?", isPresented: $askSettingsReset,
-                                        titleVisibility: .visible) {
-                        Button("Reset settings too", role: .destructive) {
-                            TypingProfile.reset(settingsToo: true)
-                            profileReset = true
-                            // Every switch on this screen showed the old settings: back out so they're read again.
-                            dismiss()
-                        }
-                        Button("Keep my settings", role: .cancel) { profileReset = true }
-                    } message: {
-                        Text("Your languages, your own theme photo and your Giphy key stay either way.")
-                    }
-                if !autoTuneLast.isEmpty {
-                    LabeledContent("Last change", value: autoTuneLast)
-                }
-                Button(profileReset ? "Typing profile reset" : "Reset my typing profile", role: .destructive) {
-                    confirmProfileReset = true
-                }
-                .disabled(profileReset)
-                .confirmationDialog("Start over from a plain keyboard?", isPresented: $confirmProfileReset,
-                                    titleVisibility: .visible) {
-                    Button("Reset typing profile", role: .destructive) {
-                        TypingProfile.reset(settingsToo: false)
-                        autoTuneLast = ""
-                        // The second question waits for this one to close, or iOS won't show it.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { askSettingsReset = true }
-                    }
-                } message: {
-                    Text("Hushkeys forgets everything it learned from your typing: where you hit each key, the heat map, grown and shrunk keys, fixes it learned from, your learned words and your recent typing. This can't be undone.")
-                }
-            } header: {
-                Text("Your typing profile")
-            } footer: {
-                Text("Tune itself as I type: every 300 letters, Hushkeys looks at how often you backed out of a fix, fixed a key that was predicted, or fixed a key you missed, and moves one setting a small step that way, such as how far keys grow, how heavily your usual spot counts, or the touch correction and autocorrect strength. Each change shows in these settings and in the touch log. Off, your settings stay as you set them. Everything stays on this iPhone.")
-            }
             Section("Typing") {
                 Toggle("Swipe typing", isOn: $swipeTyping)
                     .onChange(of: swipeTyping) { _, on in Prefs.swipeTyping = on }
@@ -155,15 +105,6 @@ struct TypingSettingsScreen: View {
                 Text("A letter your finger hit squarely (against where you usually hit that key) is most likely the one you meant, so autocorrect is slower to change it. A tap off the key's middle is more likely a slip.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                Picker("Where you usually hit each key", selection: $aimWeight) {
-                    Text("Counts as before").tag(1.0)
-                    Text("Counts heavily").tag(1.5)
-                    Text("Counts most").tag(2.0)
-                }
-                .onChange(of: aimWeight) { _, value in Prefs.aimWeight = value }
-                Text("Every tap is measured from the spot you usually hit on each key. The heavier this counts, the more where your finger landed decides what you meant, against how likely the words are.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 Picker("New words become yours after", selection: $ownWordUses) {
                     Text("2 uses").tag(2)
                     Text("3 uses").tag(3)
@@ -206,30 +147,11 @@ struct TypingSettingsScreen: View {
                     Toggle("Show touch areas as shadows", isOn: $touchAreaShadows)
                         .onChange(of: touchAreaShadows) { _, on in Prefs.touchAreaShadows = on }
                     Stepper(value: $gooLimit, in: 0.05...0.9, step: 0.05) {
-                        Text("Grow up to \(Int((gooLimit * 100).rounded()))%")
+                        Text("Grow or shrink up to \(Int((gooLimit * 100).rounded()))%")
                     }
                     .onChange(of: gooLimit) { _, value in Prefs.gooLimit = value }
-                    Stepper(value: $gooShrinkLimit, in: 0.05...0.9, step: 0.05) {
-                        Text("Shrink up to \(Int((gooShrinkLimit * 100).rounded()))%")
-                    }
-                    .onChange(of: gooShrinkLimit) { _, value in Prefs.gooShrinkLimit = value }
-                    Stepper(value: $aimShiftShare, in: 0...1, step: 0.1) {
-                        Text("Likely key moves \(Int((aimShiftShare * 100).rounded()))% toward your spot")
-                    }
-                    .onChange(of: aimShiftShare) { _, value in Prefs.aimShiftShare = value }
-                    Stepper(value: $aimShiftCap, in: 0.05...0.5, step: 0.05) {
-                        Text("At most \(Int((aimShiftCap * 100).rounded()))% of the key")
-                    }
-                    .onChange(of: aimShiftCap) { _, value in Prefs.aimShiftCap = value }
-                    Toggle("A fix of a predicted key teaches context", isOn: $fixesToContext)
-                        .onChange(of: fixesToContext) { _, on in Prefs.fixesToContext = on }
-                    Picker("Keys beside the one you hit", selection: $besideTouching) {
-                        Text("Every key touching it").tag(true)
-                        Text("Left and right only").tag(false)
-                    }
-                    .onChange(of: besideTouching) { _, value in Prefs.besideTouching = value }
                 }
-                Text("After each key, the touch areas of the letters likely to come next grow from their middles and the unlikely ones shrink, and a bigger touch area takes the overlap. The likelier a letter, the further its touch area moves toward the spot you usually hit on it. Likely next letter swells: the keys you see swell and move with them and melt together. Off, the keys you see stay put and the touch areas still change. A letter you miss and fix with a key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. When the key you hit had grown because it was predicted, that fix is the prediction's mistake: nothing grows, and after those same letters the key you meant becomes likelier next time. Each key's shadow shows its touch area. Folded and unfolded learn apart.")
+                Text("After each key, the touch areas of the letters likely to come next grow from their middles and the unlikely ones shrink, and a bigger touch area takes the overlap. Likely next letter swells: the keys you see swell with them and melt together. Off, the keys you see stay put and the touch areas still swell. A letter you miss and fix with the key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. Each key's shadow shows how big its touch area is. Folded and unfolded learn apart.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)

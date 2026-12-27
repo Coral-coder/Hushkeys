@@ -31,7 +31,6 @@ extension KeyboardModel: KeyGridHost {
             touchCorrection: touchCorrection,
             keyWeights: keyWeights,
             gooLook: gooLook,
-            keyShifts: keyShifts,
             gooMelt: adaptiveKeys && gooMelt,
             gooRound: adaptiveKeys && gooRound,
             gooLimit: CGFloat(keyWarp.limit),
@@ -350,7 +349,6 @@ extension KeyboardModel: KeyGridHost {
         lastCorrection = (word, fix, "")
         noteFix(word, fix)
         TypingStats.shared.autocorrected(secure: statsOff)
-        noteTune("fixes")
         diagNote("a pause changed \"\(word)\" to \"\(fix)\"")
         refresh()
     }
@@ -529,7 +527,6 @@ extension KeyboardModel: KeyGridHost {
                 self.lastCorrection = nil
                 self.pendingCalibration = nil
                 TypingStats.shared.autocorrectUndone(secure: self.statsOff)
-                self.noteTune("undone")
                 self.refresh()
                 return
             }
@@ -731,7 +728,6 @@ extension KeyboardModel: KeyGridHost {
             lastCorrection = (token, fix, separator)
             kept = fix
             TypingStats.shared.autocorrected(secure: statsOff)
-            noteTune("fixes")
         } else if !word.isEmpty, autocorrectOn, corrector.isEnglish, let mend = periodGapFix(word) {
             // A period hit for the letter right above it, inside a word ("So.e" for "Some").
             for _ in 0..<mend.span.count { proxy.deleteBackward() }
@@ -739,7 +735,6 @@ extension KeyboardModel: KeyGridHost {
             lastCorrection = (mend.span, mend.word, separator)
             kept = mend.word
             TypingStats.shared.autocorrected(secure: statsOff)
-            noteTune("fixes")
         } else if !word.isEmpty, autocorrectOn, corrector.isEnglish, runFresh, !run.isEmpty,
            let join = joinedFix(word, run: run, gapLetter: gapLetter, around) {
             // A stray space split a word: take the pieces back out and type the whole word.
@@ -749,7 +744,6 @@ extension KeyboardModel: KeyGridHost {
             lastCorrection = (span, join.word, separator)
             kept = join.word
             TypingStats.shared.autocorrected(secure: statsOff)
-            noteTune("fixes")
         } else if !word.isEmpty, autocorrectOn, !around.light, corrector.isEnglish, runFresh, let last = run.last,
                   let moved = apostropheShift(last, word, around) {
             // "He son" meant "He's on": the apostrophe was skipped and the space landed one letter early.
@@ -760,7 +754,6 @@ extension KeyboardModel: KeyGridHost {
             lastCorrection = (span, both, separator)
             kept = moved.right
             TypingStats.shared.autocorrected(secure: statsOff)
-            noteTune("fixes")
         } else if !word.isEmpty, autocorrectOn, let fix = corrector.autocorrection(for: word, around), fix != word,
                   !splitBeats(fix) {
             fromTouches = corrector.lastFixFromTouches
@@ -769,7 +762,6 @@ extension KeyboardModel: KeyGridHost {
             lastCorrection = (word, fix, separator)
             kept = fix
             TypingStats.shared.autocorrected(secure: statsOff)
-            noteTune("fixes")
             if learning, let spots, fix.count == word.count { pendingCalibration = (fix, Self.aims(fix, spots), word) }
         } else if !word.isEmpty, autocorrectOn, corrector.isEnglish, let split = twoOrThree() {
             // Two or three words with no space between them.
@@ -780,7 +772,6 @@ extension KeyboardModel: KeyGridHost {
             let tail = split.right.split(separator: " ").map(String.init)
             kept = tail.last ?? split.right
             TypingStats.shared.autocorrected(secure: statsOff)
-            noteTune("fixes")
             if learning {
                 corrector.learned.note(split.left, after: previous, before: around.previous2)
                 if tail.count == 2 { corrector.learned.note(tail[0], after: split.left.lowercased(), before: previous) }
@@ -795,7 +786,6 @@ extension KeyboardModel: KeyGridHost {
         if let mended {
             diagNote("the word after it changed \"\(mended.typed)\" to \"\(mended.fix)\"")
             TypingStats.shared.autocorrected(secure: statsOff)
-            noteTune("fixes")
             // Backspace right after puts back both words as typed. A joined fix already took the fixed word in.
             let after = lastCorrection ?? (original: word, replacement: word, separator: separator)
             if !after.original.contains(" ") {
