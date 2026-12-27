@@ -108,6 +108,10 @@ final class KeyGridView: UIView {
         /// Learned letter sizes (KeyWarp), 1 being normal: each letter's touch area grows or shrinks from its own
         /// middle, in every direction, by this much. Empty, every key is normal.
         var keyWeights: [String: CGFloat] = [:]
+        /// The swell you see: each letter's glass grows or shrinks from its middle by this much, so it matches its
+        /// touch area ("Likely next letter swells" on), or leaves out the next letter's part (off). Empty: the
+        /// glass stays the size it's drawn.
+        var gooLook: [String: CGFloat] = [:]
         /// Goo keys (Typing settings): a swelling key's glass melts into its neighbours; swelling keys get
         /// rounder and shrinking ones squarer. Both off, every key keeps the theme's look.
         var gooMelt = false
@@ -227,6 +231,7 @@ final class KeyGridView: UIView {
         var split: Bool
         var touchCorrection: Int
         var keyWeights: [String: CGFloat]
+        var gooLook: [String: CGFloat]
         var gooMelt: Bool
         var gooRound: Bool
         var gooLimit: CGFloat
@@ -691,7 +696,7 @@ final class KeyGridView: UIView {
                                   numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
                                   keyGap: config.keyGap, bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
                                   split: config.split, touchCorrection: config.touchCorrection,
-                                  keyWeights: config.keyWeights, gooMelt: config.gooMelt, gooRound: config.gooRound,
+                                  keyWeights: config.keyWeights, gooLook: config.gooLook, gooMelt: config.gooMelt, gooRound: config.gooRound,
                                   gooLimit: config.gooLimit, touchShadows: config.touchShadows)
         guard layoutKey != laidOut else { return }
         laidOut = layoutKey
@@ -761,38 +766,44 @@ final class KeyGridView: UIView {
                 // neighbours it grows into; where two overlap, the bigger one takes the tap (owner(of:)). Its
                 // shadow does the same. Every other key keeps its touch area as it is.
                 var swell: CGFloat = 1
-                if case .letter(let l) = row.keys[i].kind, Self.letterSlot(l) != nil,
-                   let w = config.keyWeights[l.lowercased()], w > 0, w != 1 {
-                    swell = w
-                    let c = CGPoint(x: visual.midX, y: visual.midY)
-                    func grown(_ r: CGRect) -> CGRect {
-                        CGRect(x: c.x - (c.x - r.minX) * w, y: c.y - (c.y - r.minY) * w,
-                               width: r.width * w, height: r.height * w)
+                var look: CGFloat = 1
+                let centre = CGPoint(x: visual.midX, y: visual.midY)
+                func grown(_ r: CGRect, _ w: CGFloat) -> CGRect {
+                    CGRect(x: centre.x - (centre.x - r.minX) * w, y: centre.y - (centre.y - r.minY) * w,
+                           width: r.width * w, height: r.height * w)
+                }
+                if case .letter(let l) = row.keys[i].kind, Self.letterSlot(l) != nil {
+                    let name = l.lowercased()
+                    if let w = config.keyWeights[name], w > 0, w != 1 {
+                        swell = w
+                        hit = grown(hit, w)
+                        shade = grown(shade, w)
                     }
-                    hit = grown(hit)
-                    shade = grown(shade)
+                    if let w = config.gooLook[name], w > 0 { look = w }
                 }
                 keys[index].weight = swell
                 keys[index].hit = hit
                 keys[index].shade = shade
                 keys[index].view.frame = keys[index].visual
-                // Goo keys: how much this key's touch area grew or shrank shapes it. Its glass reaches into the
-                // gap toward its neighbours until it melts into theirs, and its corners round as it swells or
-                // square up as it shrinks.
-                let reach = max(-1, min(1, (swell - 1) / max(config.gooLimit, 0.05)))
-                var glassFrame = visual
+                // Goo keys: the glass you see grows or shrinks from the key's middle with its look (the touch
+                // area's size when "Likely next letter swells" is on), so a swelling key overlaps its neighbours
+                // and the glass container melts touching glass into one blob. Its glass also reaches into the gap
+                // toward its neighbours, and its corners round as it swells or square up as it shrinks. The
+                // label stays where the key is drawn.
+                let reach = max(-1, min(1, (look - 1) / max(config.gooLimit, 0.05)))
+                var glassFrame = look != 1 ? grown(visual, look) : visual
                 if config.gooMelt, reach > 0.01 {
                     glassFrame = glassFrame.insetBy(dx: -reach * max(0, gap / 2 - 0.5), dy: 0)
                 }
                 keys[index].glass.frame = glassFrame
                 if config.gooRound, abs(reach) > 0.01 {
                     let base = Theme.keyCorner
-                    let round = min(visual.width, visual.height) / 2
+                    let round = min(glassFrame.width, glassFrame.height) / 2
                     keys[index].corner = reach > 0 ? base + max(0, round - base) * reach : base * (1 + 0.7 * reach)
                 } else {
                     keys[index].corner = nil
                 }
-                keys[index].view.corner = keys[index].corner
+                keys[index].view.corner = keys[index].corner.map { min($0, min(visual.width, visual.height) / 2) }
                 index += 1
             }
             y += height

@@ -370,6 +370,8 @@ final class KeyboardModel: ObservableObject {
     var touchShadows = Prefs.touchAreaShadows
     let keyWarp = KeyWarp()
     @Published var keyWeights: [String: CGFloat] = [:]
+    /// The swell you see: keyWeights, without the next letter's part when "Likely next letter swells" is off.
+    @Published var gooLook: [String: CGFloat] = [:]
     /// Strong touch correction: likely next letters reach past their edges, and words are read from where the
     /// fingers landed.
     var likelyKeys = Prefs.touchCorrection >= 2

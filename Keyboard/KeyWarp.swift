@@ -86,30 +86,42 @@ extension KeyboardModel {
         _ = keyWarp.typed(letter, rows: language.keyRows)
     }
 
-    /// The widths shown now: each letter's learned width from misses times its swell for the next letter, kept
-    /// within the limit, in steps of 1% so a change too small to see doesn't lay the keys out again.
+    /// The touch areas now: each letter's learned size from misses times its swell for the next letter, kept
+    /// within the limit, in steps of 1% so a change too small to matter doesn't lay the keys out again. The
+    /// touch areas follow the next letter whether or not "Likely next letter swells" is on; that switch only
+    /// decides whether the glass you see (gooLook) swells with it.
     func refreshGooKeys() {
         guard adaptiveKeys, layer == .letters, !t9On, !writingOn else {
             if !keyWeights.isEmpty { keyWeights = [:] }
+            if !gooLook.isEmpty { gooLook = [:] }
             return
         }
         let limit = keyWarp.limit
         var shown: [String: CGFloat] = [:]
         if gooMisses { for (letter, weight) in keyWarp.weights { shown[letter] = CGFloat(weight) } }
-        if gooNextLetter, learning, corrector.isEnglish, !lastInsertWasSwipe,
+        var look = shown
+        if learning, corrector.isEnglish, !lastInsertWasSwipe,
            let odds = corrector.lexicon?.letters?.nextLetterOdds(after: currentWord.replacingOccurrences(of: "’", with: "'")) {
             for (i, p) in odds.enumerated() {
                 let letter = String(Character(UnicodeScalar(UInt8(97 + i))))
                 // Even odds (1 in 26) leave a key as it is; likelier letters swell, unlikely ones shrink.
                 let swell = Double(pow(max(p, 1e-6) * 26, 0.25))
                 shown[letter] = CGFloat(Double(shown[letter] ?? 1) * swell)
+                if gooNextLetter { look[letter] = CGFloat(Double(look[letter] ?? 1) * swell) }
             }
         }
-        for (letter, weight) in shown {
-            let kept = min(1 + limit, max(1 - limit, Double(weight)))
-            shown[letter] = CGFloat((kept * 100).rounded() / 100)
+        func kept(_ sizes: [String: CGFloat]) -> [String: CGFloat] {
+            var out: [String: CGFloat] = [:]
+            for (letter, weight) in sizes {
+                let w = min(1 + limit, max(1 - limit, Double(weight)))
+                let r = CGFloat((w * 100).rounded() / 100)
+                if r != 1 { out[letter] = r }
+            }
+            return out
         }
-        shown = shown.filter { $0.value != 1 }
+        shown = kept(shown)
+        look = kept(look)
         if keyWeights != shown { keyWeights = shown }
+        if gooLook != look { gooLook = look }
     }
 }

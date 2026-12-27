@@ -30,6 +30,7 @@ extension KeyboardModel: KeyGridHost {
             writing: writingOn && layer == .letters && !t9On && !isNumeric && language.allowsSwipe,
             touchCorrection: touchCorrection,
             keyWeights: keyWeights,
+            gooLook: gooLook,
             gooMelt: adaptiveKeys && gooMelt,
             gooRound: adaptiveKeys && gooRound,
             gooLimit: CGFloat(keyWarp.limit),

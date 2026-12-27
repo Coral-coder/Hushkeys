@@ -151,7 +151,7 @@ struct TypingSettingsScreen: View {
                     }
                     .onChange(of: gooLimit) { _, value in Prefs.gooLimit = value }
                 }
-                Text("The keys you see stay put. After each key, the touch areas of the letters likely to come next grow and the unlikely ones shrink. A letter you miss and fix with the key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. Each key's shadow shows how big its touch area is. Melting and rounding still follow the touch areas. Folded and unfolded learn apart.")
+                Text("After each key, the touch areas of the letters likely to come next grow from their middles and the unlikely ones shrink, and a bigger touch area takes the overlap. Likely next letter swells: the keys you see swell with them and melt together. Off, the keys you see stay put and the touch areas still swell. A letter you miss and fix with the key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. Each key's shadow shows how big its touch area is. Folded and unfolded learn apart.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Toggle("Smart predictions (Apple Intelligence)", isOn: $smartPredictions)
