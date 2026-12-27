@@ -161,6 +161,25 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "besideTouching") }
     }
 
+    /// The master switch (Dec 27): Hushkeys tunes its own amounts and switches over time, a small step at a time,
+    /// from your backspaces and fixes. Off unless you turn it on; off, your settings stand as you set them.
+    static var autoTune: Bool {
+        get { defaults.object(forKey: "autoTune") as? Bool ?? false }
+        set { defaults.set(newValue, forKey: "autoTune") }
+    }
+
+    /// What the self-tuning has counted since its last step (AutoTune), kept so closing the keyboard loses none.
+    static var autoTuneCounts: [String: Int] {
+        get { defaults.dictionary(forKey: "autoTuneCounts") as? [String: Int] ?? [:] }
+        set { defaults.set(newValue, forKey: "autoTuneCounts") }
+    }
+
+    /// The self-tuning's last step, in words, with when, for the Typing settings screen.
+    static var autoTuneLast: String {
+        get { defaults.string(forKey: "autoTuneLast") ?? "" }
+        set { defaults.set(newValue, forKey: "autoTuneLast") }
+    }
+
     /// Fixes kept as context (KeyWarp): "letters typed so far|letter" to a count.
     static var keyContext: [String: Int] {
         get { defaults.dictionary(forKey: "keyContext") as? [String: Int] ?? [:] }

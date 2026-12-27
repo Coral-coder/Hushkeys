@@ -1012,6 +1012,14 @@ final class TopicCache {
         documentTotal = counts.values.reduce(0, +)
     }
 
+    /// Forgets every recent word (a typing-profile reset in the app).
+    func clear() {
+        recent = []
+        recentTimes = []
+        recentCounts = [:]
+        unsaved = 0
+    }
+
     /// A word you just finished.
     func add(_ word: String, lexicon: Lexicon?) {
         let lower = word.lowercased()

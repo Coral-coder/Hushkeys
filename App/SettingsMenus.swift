@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Typing: swipe, T9, autocorrect and the other typing switches, and the languages and stickers screens.
 struct TypingSettingsScreen: View {
+    @Environment(\.dismiss) private var dismiss
     @State private var swipeTyping = Prefs.swipeTyping
     @State private var swipeSensitivity = Prefs.swipeSensitivity
     @State private var t9Keypad = Prefs.t9Keypad
@@ -25,6 +26,11 @@ struct TypingSettingsScreen: View {
     @State private var aimShiftCap = Prefs.aimShiftCap
     @State private var fixesToContext = Prefs.fixesToContext
     @State private var besideTouching = Prefs.besideTouching
+    @State private var autoTune = Prefs.autoTune
+    @State private var autoTuneLast = Prefs.autoTuneLast
+    @State private var confirmProfileReset = false
+    @State private var askSettingsReset = false
+    @State private var profileReset = false
     @State private var ownWordUses = Prefs.ownWordUses
     @State private var fixDigitInWord = Prefs.fixDigitInWord
     @State private var autoCapitalize = Prefs.autoCapitalize
@@ -33,6 +39,44 @@ struct TypingSettingsScreen: View {
 
     var body: some View {
         List {
+            Section {
+                Toggle("Tune itself as I type", isOn: $autoTune)
+                    .onChange(of: autoTune) { _, on in Prefs.autoTune = on }
+                    .confirmationDialog("Put every setting back to its default too?", isPresented: $askSettingsReset,
+                                        titleVisibility: .visible) {
+                        Button("Reset settings too", role: .destructive) {
+                            TypingProfile.reset(settingsToo: true)
+                            profileReset = true
+                            // Every switch on this screen showed the old settings: back out so they're read again.
+                            dismiss()
+                        }
+                        Button("Keep my settings", role: .cancel) { profileReset = true }
+                    } message: {
+                        Text("Your languages, your own theme photo and your Giphy key stay either way.")
+                    }
+                if !autoTuneLast.isEmpty {
+                    LabeledContent("Last change", value: autoTuneLast)
+                }
+                Button(profileReset ? "Typing profile reset" : "Reset my typing profile", role: .destructive) {
+                    confirmProfileReset = true
+                }
+                .disabled(profileReset)
+                .confirmationDialog("Start over from a plain keyboard?", isPresented: $confirmProfileReset,
+                                    titleVisibility: .visible) {
+                    Button("Reset typing profile", role: .destructive) {
+                        TypingProfile.reset(settingsToo: false)
+                        autoTuneLast = ""
+                        // The second question waits for this one to close, or iOS won't show it.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { askSettingsReset = true }
+                    }
+                } message: {
+                    Text("Hushkeys forgets everything it learned from your typing: where you hit each key, the heat map, grown and shrunk keys, fixes it learned from, your learned words and your recent typing. This can't be undone.")
+                }
+            } header: {
+                Text("Your typing profile")
+            } footer: {
+                Text("Tune itself as I type: every 300 letters, Hushkeys looks at how often you backed out of a fix, fixed a key that was predicted, or fixed a key you missed, and moves one setting a small step that way, such as how far keys grow, how heavily your usual spot counts, or the touch correction and autocorrect strength. Each change shows in these settings and in the touch log. Off, your settings stay as you set them. Everything stays on this iPhone.")
+            }
             Section("Typing") {
                 Toggle("Swipe typing", isOn: $swipeTyping)
                     .onChange(of: swipeTyping) { _, on in Prefs.swipeTyping = on }

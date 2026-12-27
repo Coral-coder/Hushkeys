@@ -73,30 +73,34 @@ final class KeyWarp {
         deleted = (typed.letter, CACurrentMediaTime(), typed.swell, typed.after)
     }
 
-    /// A tapped letter. Returns true when it replaced a deleted key beside it, so the touch areas changed.
-    func typed(_ letter: String, rows: [[String]], misses: Bool) -> Bool {
+    /// What a tapped letter turned out to be.
+    enum Outcome { case letter, predictedFix, miss }
+
+    /// A tapped letter: a plain letter, a fix of a predicted key (kept as context), or a fix of a key that
+    /// wasn't predicted (the key you meant grows when `misses`).
+    func typed(_ letter: String, rows: [[String]], misses: Bool) -> Outcome {
         let now = CACurrentMediaTime()
         let lower = letter.lowercased()
         defer { lastTyped = (lower, now, predictedSwell[lower] ?? 1, predictedAfter) }
-        guard let miss = deleted else { return false }
+        guard let miss = deleted else { return .letter }
         deleted = nil
         guard now - miss.at < Self.replaceWindow, miss.letter != lower,
-              besideEachOther(miss.letter, lower, rows) else { return false }
+              besideEachOther(miss.letter, lower, rows) else { return .letter }
         if fixesToContext, miss.swell > 1 {
             // The key you hit had grown because it was predicted: the prediction was wrong, so remember that
             // after these letters you meant this key, and leave every key's size alone.
             note(lower, after: miss.after, by: 1)
             note(miss.letter, after: miss.after, by: -1)
             Prefs.keyContext = context
-            return true
+            return .predictedFix
         }
-        guard misses else { return false }
+        guard misses else { return .miss }
         weights[lower] = min(1 + limit, (weights[lower] ?? 1) + Self.step)
         // Never below the shrink limit, but a size saved before that limit existed isn't pushed back up.
         let was = weights[miss.letter] ?? 1
         weights[miss.letter] = max(min(was, 1 - shrinkLimit), was - Self.step)
         Prefs.setKeyWeights(weights, wide: wide)
-        return true
+        return .miss
     }
 
     private func note(_ letter: String, after: String, by step: Int) {
@@ -148,8 +152,18 @@ extension KeyboardModel {
     }
 
     func noteWarpTyped(_ letter: String) {
-        guard adaptiveKeys, layer == .letters, !t9On, !writingOn else { keyWarp.forget(); return }
-        _ = keyWarp.typed(letter, rows: language.keyRows, misses: gooMisses)
+        guard layer == .letters, !t9On, !writingOn else { keyWarp.forget(); return }
+        noteTune("letters")
+        if adaptiveKeys {
+            switch keyWarp.typed(letter, rows: language.keyRows, misses: gooMisses) {
+            case .predictedFix: noteTune("predictedFixes")
+            case .miss: noteTune("misses")
+            case .letter: break
+            }
+        } else {
+            keyWarp.forget()
+        }
+        tuneAfterLetter()
     }
 
     /// The touch areas now, in steps of 1% so a change too small to matter doesn't lay the keys out again:
