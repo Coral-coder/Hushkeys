@@ -32,8 +32,20 @@ enum TypingProfile {
         resetStamp = Date().timeIntervalSince1970
     }
 
-    /// Every setting in the app's menus. Not here, so a settings reset keeps them: your languages, your own
-    /// theme photo and background, your Giphy key, and what Hushkeys records about itself.
+    /// Dec 27 (her words): "we need to force reset all of the settings... the next time everybody loads the
+    /// keyboard, it should default all of their settings. Unless they have a language set." Once per phone,
+    /// whichever of the keyboard and the app opens first: every setting goes back to its default, and the
+    /// languages chosen stay. What was learned from typing stays too.
+    static func resetSettingsOnce() {
+        let version = 1
+        guard Prefs.defaults.integer(forKey: "settingsDefaultsVersion") < version else { return }
+        for key in settingKeys { Prefs.defaults.removeObject(forKey: key) }
+        Prefs.defaults.set(version, forKey: "settingsDefaultsVersion")
+    }
+
+    /// Every setting in the app's menus. Not here, so a settings reset keeps them: your languages (keyboard
+    /// languages and the language to translate to), your own theme photo and background, your Giphy key, and
+    /// what Hushkeys records about itself.
     static let settingKeys: [String] = [
         "adaptiveKeys", "aimOverlay", "aimShiftCap", "aimShiftShare", "aimWeight", "autoCapitalize", "autoListen",
         "autoTune", "autocorrect", "autocorrectStrength", "backgroundDim", "besideTouching", "blendEdges",
@@ -47,7 +59,7 @@ enum TypingProfile {
         "sessionMinutes", "shakeToUndo", "smartPredictions", "sounds", "speechAccentHint", "splitLandscape",
         "squareHitWeight", "startListening", "stayReady", "strokeWriting", "swipeSensitivity", "swipeTyping",
         "t9Keypad", "themeAnimation", "themeID", "toneCheck", "touchAreaShadows", "touchCorrection",
-        "touchDiagnostics", "touchLog", "translateTarget", "tuneAllKeys", "typoCutoff", "vfdBase", "vignette",
+        "touchDiagnostics", "touchLog", "tuneAllKeys", "typoCutoff", "vfdBase", "vignette",
         "vignetteStrength", "voiceMatch",
     ]
 }

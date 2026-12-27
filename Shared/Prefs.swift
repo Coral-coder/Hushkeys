@@ -89,9 +89,11 @@ enum Prefs {
         set { defaults.set(newValue, forKey: "strokeWriting") }
     }
 
-    /// How big the keys are: 0 standard, 1 bigger, 2 biggest (Tools > Keys). Taller rows and narrower gaps.
+    /// How big the keys are: 0 smaller, 1 standard, 2 bigger (Tools > Keys). Taller rows and narrower gaps.
+    /// Dec 27 (her words): "the bigger keyboard size should be the standard size, and then the smaller one is
+    /// smaller and the bigger one is bigger", so standard (1) is the default.
     static var keySize: Int {
-        get { min(2, max(0, defaults.integer(forKey: "keySize"))) }
+        get { min(2, max(0, defaults.object(forKey: "keySize") as? Int ?? 1)) }
         set { defaults.set(min(2, max(0, newValue)), forKey: "keySize") }
     }
 

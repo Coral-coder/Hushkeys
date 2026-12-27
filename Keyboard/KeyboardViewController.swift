@@ -4,6 +4,8 @@ import UIKit
 /// Voice-first keyboard with a full typing keyboard behind it. It comes back the way you left it:
 /// keys or the voice strip, and the mic on or off.
 final class KeyboardViewController: UIInputViewController {
+    /// Dec 27: every setting goes back to its default once (languages kept), before the keyboard reads any.
+    private let settingsReset: Void = TypingProfile.resetSettingsOnce()
     private let model = KeyboardModel()
     private let listener = SignalListener()
     private var heightConstraint: NSLayoutConstraint?

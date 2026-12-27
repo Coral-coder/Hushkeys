@@ -37,9 +37,9 @@ struct KeyboardExtrasScreen: View {
                 }
                 .onChange(of: oneHanded) { _, value in Prefs.oneHanded = value }
                 Picker("Key size", selection: $keySize) {
-                    Text("Standard").tag(0)
-                    Text("Bigger").tag(1)
-                    Text("Biggest").tag(2)
+                    Text("Smaller").tag(0)
+                    Text("Standard").tag(1)
+                    Text("Bigger").tag(2)
                 }
                 .onChange(of: keySize) { _, value in Prefs.keySize = value }
                 LabeledContent("Slim keyboard", value: slimCount == 0 ? "Nowhere yet" : "\(slimCount) place\(slimCount == 1 ? "" : "s")")

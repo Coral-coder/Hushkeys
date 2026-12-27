@@ -169,7 +169,8 @@ extension KeyboardModel {
     /// The touch areas now, in steps of 1% so a change too small to matter doesn't lay the keys out again:
     /// - keyWeights: each letter's learned size from misses times its swell for the next letter, within the
     ///   limits. The touch areas follow the next letter whether or not "Likely next letter swells" is on.
-    /// - gooLook: the glass you see; the same, without the next letter's part when that switch is off.
+    /// - gooLook: the glass you see; the same as the touch areas with "Likely next letter swells" on, and empty
+    ///   (keys as drawn) with it off.
     /// - keyShifts: how far each likely next letter's touch area (and its glass, when the look is on) moves
     ///   toward where you usually land on it, in key sizes.
     func refreshGooKeys() {
@@ -232,7 +233,8 @@ extension KeyboardModel {
             }
             return out
         }
-        let shown = kept(touch), seen = kept(look)
+        // With "Likely next letter swells" off the keys you see never change at all, misses included (Dec 27).
+        let shown = kept(touch), seen = gooNextLetter ? kept(look) : [:]
         if keyWeights != shown { keyWeights = shown }
         if gooLook != seen { gooLook = seen }
         if keyShifts != shifts { keyShifts = shifts }

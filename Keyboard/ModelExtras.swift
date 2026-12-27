@@ -54,7 +54,7 @@ extension KeyboardModel {
         keySize = next
     }
 
-    var keySizeName: String { ["Keys", "Keys +", "Keys ++"][keySize] }
+    var keySizeName: String { ["Keys -", "Keys", "Keys +"][keySize] }
 
     func setSplit(_ on: Bool) {
         Prefs.splitWanted = on

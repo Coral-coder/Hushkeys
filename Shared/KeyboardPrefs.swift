@@ -196,26 +196,26 @@ extension Prefs {
     /// Goo keys: the letter the model expects next swells where you can see it. Only the look: the touch areas
     /// follow the next letter either way. On unless turned off.
     static var gooNextLetter: Bool {
-        get { defaults.object(forKey: "gooNextLetter") as? Bool ?? true }
+        get { defaults.object(forKey: "gooNextLetter") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "gooNextLetter") }
     }
 
     /// Goo keys: a swelling key's glass melts into its neighbours. On unless turned off.
     static var gooMelt: Bool {
-        get { defaults.object(forKey: "gooMelt") as? Bool ?? true }
+        get { defaults.object(forKey: "gooMelt") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "gooMelt") }
     }
 
     /// Each key casts a shadow at its touch area's size, so you can see how far each touch area reaches. On unless
     /// turned off.
     static var touchAreaShadows: Bool {
-        get { defaults.object(forKey: "touchAreaShadows") as? Bool ?? true }
+        get { defaults.object(forKey: "touchAreaShadows") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "touchAreaShadows") }
     }
 
     /// Goo keys: swelling keys get rounder and shrinking ones squarer. On unless turned off.
     static var gooRound: Bool {
-        get { defaults.object(forKey: "gooRound") as? Bool ?? true }
+        get { defaults.object(forKey: "gooRound") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "gooRound") }
     }
 
