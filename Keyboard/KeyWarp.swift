@@ -7,9 +7,9 @@ import UIKit
 ///   Duo (and any other phone) learn separately.
 /// - The next letter: after each key, the letters the pretrained letter model expects next swell and the
 ///   unlikely ones shrink, from the word typed so far (English letters only; not in passwords or links).
-/// Every letter stays within the limit set in Typing settings (50% unless changed); each row keeps its width,
-/// and a key's touch area is always the key as drawn (KeyGridView lays out both from the same box). A press
-/// already down keeps its key. Switches in Typing settings turn either part, or both, off.
+/// Every letter stays within the limit set in Typing settings (50% unless changed). The keys you see never move:
+/// each letter's touch area grows or shrinks from the key's middle in every direction, and a bigger letter takes
+/// the overlap (KeyGridView.owner). A press already down keeps its key. Switches in Typing settings turn either part, or both, off.
 @MainActor
 final class KeyWarp {
     /// How much one miss moves a key, as a share of its normal width.

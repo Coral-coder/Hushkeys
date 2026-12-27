@@ -105,7 +105,8 @@ final class KeyGridView: UIView {
         /// learned aim between letters only; 2 strong, also the likely next letter reaching past its edge, the
         /// space bar's top edge under a letter, and the number row's lower edge going to the row below.
         var touchCorrection = 0
-        /// Learned letter widths (KeyWarp), 1 being normal. Each row keeps its width; empty, every key is normal.
+        /// Learned letter sizes (KeyWarp), 1 being normal: each letter's touch area grows or shrinks from its own
+        /// middle, in every direction, by this much. Empty, every key is normal.
         var keyWeights: [String: CGFloat] = [:]
         /// Goo keys (Typing settings): a swelling key's glass melts into its neighbours; swelling keys get
         /// rounder and shrinking ones squarer. Both off, every key keeps the theme's look.
@@ -125,6 +126,10 @@ final class KeyGridView: UIView {
         let row: Int
         var visual: CGRect = .zero
         var hit: CGRect = .zero
+        /// The touch area before warping: the drawn key with the gaps shared and the edges reached.
+        var area: CGRect = .zero
+        /// How much this letter's touch area grew (over 1) or shrank (under 1); 1 for every other key.
+        var weight: CGFloat = 1
         /// Where this key's touch-area shadow goes: its touch area, with the same gaps as the keys.
         var shade: CGRect = .zero
         let view: KeyView
@@ -710,7 +715,6 @@ final class KeyGridView: UIView {
             var cells: [CGRect] = []
             var placement: [Int] = []   // -1 left half, 1 right half, 0 spans the middle
             // Keys are drawn at their normal widths and never move; only the touch areas warp (KeyWarp).
-            let widths = Self.warpedWidths(row, config.keyWeights)
             for spec in row.keys {
                 var cell = CGRect(x: x, y: y, width: spec.width * unit, height: height)
                 x += cell.width
@@ -727,18 +731,8 @@ final class KeyGridView: UIView {
                 cells.append(cell)
                 placement.append(where_)
             }
-            // The touch cells: the same row laid out with the warped widths, each key on the side of the split
-            // its drawn key is on.
-            var touchCells: [CGRect] = []
-            var tx = side + row.indent * unit
-            for n in row.keys.indices {
-                var cell = CGRect(x: tx, y: y, width: widths[n] * unit, height: height)
-                tx += cell.width
-                if placement[n] == 0 { cell.size.width += splitGap } else if placement[n] == 1 { cell.origin.x += splitGap }
-                touchCells.append(cell)
-            }
             for (i, cell) in cells.enumerated() {
-                var hit = touchCells[i]
+                var hit = cell
                 // No dead space: the outer keys reach the edges, and every key reaches its neighbours.
                 if i == 0 { hit.size.width += hit.minX; hit.origin.x = 0 }
                 if i == count - 1 { hit.size.width = bounds.width - hit.minX }
@@ -759,15 +753,32 @@ final class KeyGridView: UIView {
                 // The bottom row keeps its full key height; the trim comes out of the gap under it.
                 if isLast { visual.size.height = max(10, cell.height + config.bottomTrim - vgap) }
                 keys[index].visual = visual
-                keys[index].hit = hit
-                var shade = touchCells[i].insetBy(dx: gap / 2, dy: vgap / 2)
+                keys[index].area = hit
+                var shade = cell.insetBy(dx: gap / 2, dy: vgap / 2)
                 if isLast { shade.size.height = visual.height }
+                // A letter's touch area grows or shrinks from the middle of the key as drawn, in every direction,
+                // so it reaches as far past each of its sides (up, down, left and right) and overlaps the
+                // neighbours it grows into; where two overlap, the bigger one takes the tap (owner(of:)). Its
+                // shadow does the same. Every other key keeps its touch area as it is.
+                var swell: CGFloat = 1
+                if case .letter(let l) = row.keys[i].kind, Self.letterSlot(l) != nil,
+                   let w = config.keyWeights[l.lowercased()], w > 0, w != 1 {
+                    swell = w
+                    let c = CGPoint(x: visual.midX, y: visual.midY)
+                    func grown(_ r: CGRect) -> CGRect {
+                        CGRect(x: c.x - (c.x - r.minX) * w, y: c.y - (c.y - r.minY) * w,
+                               width: r.width * w, height: r.height * w)
+                    }
+                    hit = grown(hit)
+                    shade = grown(shade)
+                }
+                keys[index].weight = swell
+                keys[index].hit = hit
                 keys[index].shade = shade
                 keys[index].view.frame = keys[index].visual
-                // Goo keys: how big this key's touch area is against its normal width shapes it. Its glass reaches into the
-                // gap toward its neighbours (never past its own touch area) until it melts into theirs, and its
-                // corners round as it swells or square up as it shrinks.
-                let swell = row.keys[i].width > 0 ? widths[i] / row.keys[i].width : 1
+                // Goo keys: how much this key's touch area grew or shrank shapes it. Its glass reaches into the
+                // gap toward its neighbours until it melts into theirs, and its corners round as it swells or
+                // square up as it shrinks.
                 let reach = max(-1, min(1, (swell - 1) / max(config.gooLimit, 0.05)))
                 var glassFrame = visual
                 if config.gooMelt, reach > 0.01 {
@@ -811,40 +822,18 @@ final class KeyGridView: UIView {
         var wrong: [String] = []
         for i in keys.indices {
             let middle = CGPoint(x: keys[i].visual.midX, y: keys[i].visual.midY)
-            let owner = keys.firstIndex(where: { $0.hit.contains(middle) })
-            if owner != i { wrong.append("\(diagName(i)) drawn over \(diagName(owner))'s touch area") }
+            let holder = owner(of: middle)
+            if holder != i { wrong.append("\(diagName(i)) drawn over \(diagName(holder))'s touch area") }
         }
         if wrong.isEmpty {
             diag(line + "; every key's touch area matches where it's drawn", problem: false)
         } else if !config.keyWeights.isEmpty {
-            // Touch areas warp and drawn keys don't, so a key's middle can sit in a neighbour's grown touch area.
+            // Touch areas warp and drawn keys don't, so a key's middle can sit in a neighbour's grown touch area
+            // (only with growth past double, more than the 90% the setting allows).
             diag(line + "; touch areas warped: " + wrong.joined(separator: ", "), problem: false)
         } else {
             diag(line + "; MISMATCH: " + wrong.joined(separator: ", "), problem: true)
         }
-    }
-
-    /// A row's key widths with the learned letter widths (KeyWarp) applied: only the letters change, and they're
-    /// scaled back so the letters take the same room as before, so shift, delete and the row stay where they are.
-    private static func warpedWidths(_ row: RowSpec, _ weights: [String: CGFloat]) -> [CGFloat] {
-        let base = row.keys.map(\.width)
-        guard !weights.isEmpty, !row.isNumberRow else { return base }
-        var widths = base
-        var letterBase: CGFloat = 0
-        var letterWarped: CGFloat = 0
-        for (n, spec) in row.keys.enumerated() {
-            guard case .letter(let l) = spec.kind else { continue }
-            let w = spec.width * (weights[l.lowercased()] ?? 1)
-            widths[n] = w
-            letterBase += spec.width
-            letterWarped += w
-        }
-        guard letterBase > 0, letterWarped > 0 else { return base }
-        let scale = letterBase / letterWarped
-        for (n, spec) in row.keys.enumerated() {
-            if case .letter = spec.kind { widths[n] *= scale }
-        }
-        return widths
     }
 
     /// Tints each key's glass from the theme. Only touches a key whose tint or corner changed, so typing stays
@@ -947,8 +936,43 @@ final class KeyGridView: UIView {
     }
 
     /// `landing`: the finger just came down here (only then may the top edge of the space bar go to a letter).
+    /// The key whose touch area holds `point`. Letters' touch areas grow and shrink from their middles, so they
+    /// can overlap each other: there the letter that grew more takes it, and at equal size the one whose middle
+    /// is nearer. A letter never takes from any other key (space, shift, delete, a digit): those keep their
+    /// touch areas as drawn. Where a letter shrank and no neighbour grew over the space it gave up, that space
+    /// goes to the nearest letter. Nil past every touch area.
+    private func owner(of point: CGPoint) -> Int? {
+        var best: Int?
+        for i in keys.indices where keys[i].hit.contains(point) {
+            guard Self.warps(keys[i].spec.kind) else { return i }
+            if let b = best {
+                if keys[i].weight > keys[b].weight
+                    || (keys[i].weight == keys[b].weight && middleDistance(point, i) < middleDistance(point, b)) { best = i }
+            } else {
+                best = i
+            }
+        }
+        if let best { return best }
+        guard keys.contains(where: { Self.warps($0.spec.kind) && $0.area.contains(point) }) else { return nil }
+        return keys.indices.filter { Self.warps(keys[$0].spec.kind) }
+            .min { distance(point, keys[$0].hit) < distance(point, keys[$1].hit) }
+    }
+
+    /// A-z letters only: the keys whose touch areas warp.
+    private static func warps(_ kind: KeyKind) -> Bool {
+        if case .letter(let l) = kind { return letterSlot(l) != nil }
+        return false
+    }
+
+    /// How far `point` is from key `i`'s middle as drawn, in key widths and heights.
+    private func middleDistance(_ point: CGPoint, _ i: Int) -> CGFloat {
+        let v = keys[i].visual
+        let dx = (point.x - v.midX) / max(v.width, 1), dy = (point.y - v.midY) / max(v.height, 1)
+        return dx * dx + dy * dy
+    }
+
     private func keyIndex(at point: CGPoint, landing: Bool = false) -> Int? {
-        if let i = keys.firstIndex(where: { $0.hit.contains(point) }) {
+        if let i = owner(of: point) {
             // A touch inside a key's own area always goes to that key. Build 33 to 39 could hand it to a
             // neighbouring space, shift, delete, return or 123 key (or from those to a letter) when the learned
             // aim pointed that way. That redirect is gone; what was learned is kept and still shows as aim dots.
@@ -966,7 +990,7 @@ final class KeyGridView: UIView {
             let aim = (dx: min(max(full.dx / 2, -1.0 / 6), 1.0 / 6), dy: min(max(full.dy / 2, -1.0 / 6), 1.0 / 6))
             guard aim.dx != 0 || aim.dy != 0 else { return likelier(than: i, at: point) }
             let moved = CGPoint(x: point.x - CGFloat(aim.dx) * unit, y: point.y - CGFloat(aim.dy) * max(config.rowHeight, 1))
-            if let j = keys.firstIndex(where: { $0.hit.contains(moved) }), case .letter = keys[j].spec.kind {
+            if let j = owner(of: moved), case .letter = keys[j].spec.kind {
                 return likelier(than: j, at: point)
             }
             return likelier(than: i, at: point)
@@ -1162,7 +1186,7 @@ final class KeyGridView: UIView {
                 state.notes.append("finger at x \(Int(point.x)) y \(Int(point.y)) of \(Int(bounds.width))x\(Int(bounds.height))")
                 if let from = likelyMovedFrom {
                     state.notes.append("likelier next letter than \(diagName(from))")
-                } else if let under = keys.firstIndex(where: { $0.hit.contains(point) }) {
+                } else if let under = owner(of: point) {
                     if under != k { state.notes.append("calibration moved it from \(diagName(under))") }
                 } else {
                     state.notes.append("landed outside the keys, nearest is \(diagName(k))")
