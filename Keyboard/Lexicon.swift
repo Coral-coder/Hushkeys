@@ -199,6 +199,8 @@ final class LearnedStore {
     /// Typing settings: how many times a word the list doesn't have has to be typed and left as typed before
     /// autocorrect treats it as yours. A slip typed fast and never fixed gets counted too, so two wasn't enough.
     var ownAfter = 5
+    /// Goes up whenever the learned words change, so lists built from them know to rebuild.
+    private(set) var revision = 0
 
     init() { reload() }
 
@@ -223,6 +225,7 @@ final class LearnedStore {
         pairTotals = saved.pairs.mapValues { $0.values.reduce(0, +) }
         tripleTotals = saved.triples.mapValues { $0.values.reduce(0, +) }
         keptSet = Set(saved.kept)
+        revision += 1
     }
 
     /// A word you've typed and kept at least twice, or put back after autocorrect changed it.
@@ -235,6 +238,12 @@ final class LearnedStore {
     func owns(_ word: String) -> Bool {
         let key = word.lowercased()
         return keptSet.contains(key) || (saved.counts[key] ?? 0) >= max(2, ownAfter)
+    }
+
+    /// Every word you own (see `owns`), lowercase.
+    var ownWords: [String] {
+        let uses = max(2, ownAfter)
+        return saved.counts.compactMap { key, count in count >= uses || keptSet.contains(key) ? key : nil }
     }
 
     func form(of word: String) -> String? { saved.forms[word.lowercased()] }
@@ -297,6 +306,7 @@ final class LearnedStore {
         }
         trim()
         dirty = true
+        revision += 1
     }
 
     /// Takes back one `note`, for a word the word after it then fixed: the slip isn't counted as a word of yours.
@@ -321,6 +331,7 @@ final class LearnedStore {
             if saved.triples[tripleKey]?.isEmpty == true { saved.triples[tripleKey] = nil }
         }
         dirty = true
+        revision += 1
     }
 
     /// You undid an autocorrect: keep this word as typed from now on.
@@ -335,6 +346,7 @@ final class LearnedStore {
         // again (this runs on the backspace that undoes an autocorrect).
         totalCount += count - old
         dirty = true
+        revision += 1
     }
 
     func save() {

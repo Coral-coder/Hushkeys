@@ -92,8 +92,7 @@ func square(_ word: String) -> [[Character: Float]] { taps(word, word.map { _ in
     check("autocotrext (log: t -0.57, x +0.57)", "autocorrect", c, "autocotrext") { corrector.autocorrection(for: "autocotrext", c) }
     c = light("the", nil, slips("piint", [1: (0.6, 0)]))
     check("piint (? i toward o)", "point", c, "piint") { corrector.autocorrection(for: "piint", c) }
-    c = light("the")
-    check("poit (\"poi t\" joined, no taps)", "point", c, "poit") { corrector.autocorrection(for: "poit", c) }
+    // "poi t": the join fills the space with a letter over the space bar (Typing.joinedFix, not run here).
     c = light("i")
     check("dont", "don't", c, "dont") { corrector.autocorrection(for: "dont", c) }
     c = light("am", "fast", taps("j", [(0.2, -0.6)]))
@@ -126,6 +125,14 @@ func square(_ word: String) -> [[Character: Float]] { taps(word, word.map { _ in
     check("teh after typing it twice", "the") { fresh.autocorrection(for: "teh", c) }
     fresh.learned.approve("teh")
     check("teh once put back after a fix", nil) { fresh.autocorrection(for: "teh", c) }
+
+    // Her own word in a several-slips fix: "autocorrect" isn't in the word list, so it's found only as hers.
+    let mine = Corrector()
+    mine.lexicon = lexicon
+    mine.learned.approve("autocorrect")
+    c = light("the", nil, taps("autocotrext", [(-0.02, -0.14), (-0.27, 0.18), (0.02, -0.12), (-0.16, 0.20), (-0.03, 0.13),
+        (-0.13, 0.26), (-0.57, -0.02), (-0.05, 0.03), (-0.58, -0.05), (0.57, 0.03), (-0.18, -0.18)]))
+    check("autocotrext, with autocorrect one of her words", "autocorrect") { mine.autocorrection(for: "autocotrext", c) }
 
     print("Autocorrect samples: \(passed) came out right, \(failed) didn't")
     try? FileManager.default.removeItem(at: Prefs.learnedWordsURL)

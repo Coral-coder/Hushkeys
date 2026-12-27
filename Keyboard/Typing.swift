@@ -927,6 +927,16 @@ extension KeyboardModel: KeyGridHost {
                 candidate = fix
                 score = corrector.score(fix.lowercased(), ctx) - 1.5
             }
+            // A space where a letter belongs ("poi t" for "point"): one of the letters over the space bar in its
+            // place, when that makes a common word.
+            if count == 1, noWord, gapLetter == nil {
+                for letter in Self.aboveSpace {
+                    let filled = pieces[0] + String(letter) + pieces[1]
+                    guard isWholeWord(filled), commonness(filled.lowercased()) >= 3 else { continue }
+                    let filledScore = corrector.score(filled.lowercased(), ctx) - 0.5
+                    if filledScore > score { candidate = filled; score = filledScore }
+                }
+            }
             // The space landed high on the bar right under a letter: that letter in its place. Where the finger
             // landed backs this reading, so it gets a small lift over the pieces simply joined.
             if underLetter, let letter = gapLetter {

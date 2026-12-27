@@ -335,10 +335,11 @@ final class Corrector {
         }
         // log10 of how likely the next word is on its own, on the pairs' scale.
         let alone = lexicon.zipf[nextIndex] - 9
-        // How much the word after it lifts a word: listed followers that don't include it count a little against.
+        // How much the word after it lifts a word. The pairs file keeps only each word's commonest followers, so
+        // a pair it doesn't list ("not being") counts only a little against.
         func lift(_ word: String) -> Float {
             guard let first = lexicon.index(of: word), bigrams.knows(first) else { return 0 }
-            return bigrams.logProbability(of: nextIndex, after: first).map { min(3, $0 - alone) } ?? -1
+            return bigrams.logProbability(of: nextIndex, after: first).map { min(3, $0 - alone) } ?? -0.25
         }
         var scored: [(word: String, score: Float, lift: Float)] = []
         for option in ranked(for: typed, context).prefix(8) {
@@ -348,7 +349,10 @@ final class Corrector {
         scored.sort { $0.score > $1.score }
         trace?("follow-on \(typed) before \(next): " + scored.prefix(3).map { "\($0.word) \($0.score) (lift \($0.lift))" }
             .joined(separator: ", ") + "; as typed \(score(lower, context)) (lift \(lift(lower)))")
-        guard let best = scored.first, best.lift > 0 else { return nil }
+        // A word the letter model flagged changes only when the word after it lifts the fix. A real word read
+        // again from the taps needs the word after it to fit the fix about as well as the word as typed.
+        let tapped = real && !letters.looksLikeTypo(typed, cutoff: typoCutoff)
+        guard let best = scored.first, tapped ? best.lift >= lift(lower) - 0.5 : best.lift > 0 else { return nil }
         let floor: Float = (typed.count >= 7 ? 2.0 : (typed.count >= 5 ? 2.5 : Self.autocorrectFloor))
             + (context.light ? Self.lightExtraFloor : 0)
         let margin: Float = context.light ? Self.lightMargin : Self.autocorrectMargin
@@ -402,6 +406,16 @@ final class Corrector {
             return abs(g.count - typed.count) == 1 && Self.distance(guess, word) == 1
         }
         trace?("checker guesses for \(word): \(checkerGuesses(word).prefix(6).joined(separator: ", ")); close: \(close.joined(separator: ", "))")
+        // Two or more guesses a slip away ("mistakez": mistakes or mistake): the one the finger pointed to, when
+        // only one does (z hit toward s).
+        if close.count > 1, let taps {
+            let pointed = close.filter { guess in
+                let g = Array(guess.lowercased())
+                guard g.count == typed.count else { return false }
+                return typed.indices.allSatisfy { i in typed[i] == g[i] || (taps[i][g[i]].map { $0 < 0.8 } ?? false) }
+            }
+            if pointed.count == 1, let fix = pointed.first { return matchCase(fix, like: word) }
+        }
         guard close.count == 1, let fix = close.first else { return nil }
         return matchCase(fix, like: word)
     }
@@ -575,7 +589,8 @@ final class Corrector {
         for option in ["i", "a"] {
             trace?("lone \(lower): \(option) \(near[Character(option)].map { "\($0) away" } ?? "out of reach"), "
                    + "listed after \(previous): \(pairListed(previous, option)), score \(score(option, context))")
-            guard let d = near[Character(option)], d < 1.0, pairListed(previous, option) else { continue }
+            // The pairs file keeps only the commonest followers ("am I" isn't listed), so the score decides.
+            guard let d = near[Character(option)], d < 0.8 else { continue }
             let value = score(option, context) - min(2.6, 0.3 + 1.1 * d * d)
             if value > (best?.score ?? -.infinity) { best = (option, value) }
         }
@@ -739,6 +754,22 @@ final class Corrector {
     /// (16 bytes), and compared as bytes, so the passes over the list are cheap.
     private var wordsByLength: [Int: [[UInt8]]]?
 
+    /// Your own words (ones the list doesn't have) by length, as bytes like `lexiconWords`, rebuilt when they change.
+    private var ownByLength: (revision: Int, words: [Int: [[UInt8]]])?
+
+    private func ownWords(ofLength n: Int) -> [[UInt8]] {
+        if ownByLength?.revision != learned.revision {
+            var grouped: [Int: [[UInt8]]] = [:]
+            for word in learned.ownWords where lexicon?.contains(word) != true && isOwn(word) {
+                let bare = word.utf8.filter { $0 != 39 }
+                guard bare.count >= 2, bare.count <= 16, bare.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { continue }
+                grouped[bare.count, default: []].append(Array(bare))
+            }
+            ownByLength = (learned.revision, grouped)
+        }
+        return ownByLength?.words[n] ?? []
+    }
+
     private func lexiconWords(ofLength n: Int) -> [[UInt8]] {
         if wordsByLength == nil, let lexicon {
             var grouped: [Int: [[UInt8]]] = [:]
@@ -773,18 +804,20 @@ final class Corrector {
             return row
         }
         let limit: Float = 4.0
-        for word in lexiconWords(ofLength: letters.count) {
-            var total: Float = 0
-            var changed = 0
-            for i in word.indices {
-                let w = Int(word[i]) - 97
-                total += cost[i][w]
-                if w != typed[i] { changed += 1 }
-                if total > limit { break }
+        for list in [lexiconWords(ofLength: letters.count), ownWords(ofLength: letters.count)] {
+            for word in list {
+                var total: Float = 0
+                var changed = 0
+                for i in word.indices {
+                    let w = Int(word[i]) - 97
+                    total += cost[i][w]
+                    if w != typed[i] { changed += 1 }
+                    if total > limit { break }
+                }
+                // One slip is already covered above; this pass is for two or more.
+                guard total <= limit, changed >= 2 else { continue }
+                offer(String(decoding: word, as: UTF8.self), total + 0.2 * Float(changed))
             }
-            // One slip is already covered above; this pass is for two or more.
-            guard total <= limit, changed >= 2 else { continue }
-            offer(String(decoding: word, as: UTF8.self), total + 0.2 * Float(changed))
         }
     }
 
@@ -813,25 +846,27 @@ final class Corrector {
         var previous = [Float](repeating: 0, count: n + 1)
         var current = previous
         for m in (n + 1)...(n + 2) {
-            for word in lexiconWords(ofLength: m) {
-                // The first letter is nearly always there: start from words beginning near the first tap.
-                guard sub[Int(word[0]) - 97] <= 1.5 else { continue }
-                for i in 0...n { previous[i] = Float(i) * extra }
-                var within = true
-                for j in 0..<m {
-                    let w = Int(word[j]) - 97
-                    current[0] = previous[0] + missing
-                    var lowest = current[0]
-                    for i in 1...n {
-                        let v = min(previous[i - 1] + sub[(i - 1) * 26 + w], previous[i] + missing, current[i - 1] + extra)
-                        current[i] = v
-                        if v < lowest { lowest = v }
+            for list in [lexiconWords(ofLength: m), ownWords(ofLength: m)] {
+                for word in list {
+                    // The first letter is nearly always there: start from words beginning near the first tap.
+                    guard sub[Int(word[0]) - 97] <= 1.5 else { continue }
+                    for i in 0...n { previous[i] = Float(i) * extra }
+                    var within = true
+                    for j in 0..<m {
+                        let w = Int(word[j]) - 97
+                        current[0] = previous[0] + missing
+                        var lowest = current[0]
+                        for i in 1...n {
+                            let v = min(previous[i - 1] + sub[(i - 1) * 26 + w], previous[i] + missing, current[i - 1] + extra)
+                            current[i] = v
+                            if v < lowest { lowest = v }
+                        }
+                        if lowest > limit { within = false; break }
+                        swap(&previous, &current)
                     }
-                    if lowest > limit { within = false; break }
-                    swap(&previous, &current)
+                    guard within, previous[n] <= limit else { continue }
+                    offer(String(decoding: word, as: UTF8.self), previous[n])
                 }
-                guard within, previous[n] <= limit else { continue }
-                offer(String(decoding: word, as: UTF8.self), previous[n])
             }
         }
     }
