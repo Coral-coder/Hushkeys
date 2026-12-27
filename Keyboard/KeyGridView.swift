@@ -1362,7 +1362,9 @@ final class KeyGridView: UIView {
             if t == "." { host?.notePeriodUnder(letterUnderSpace(k, at: state.start)) }
             host?.typeText(t)
         case .space:
-            host?.noteSpaceUnder(config.touchCorrection >= 2 ? letterUnderSpace(k, at: state.start) : nil)
+            // Where the space landed only mends a split word once the next word shows it ("a d" -> "and", "poi t"
+            // -> "point"); the space itself always types. So it's noted at every touch-correction strength.
+            host?.noteSpaceUnder(letterUnderSpace(k, at: state.start))
             host?.typeSpace()
             refreshAim()
         case .ret: host?.typeReturn(); refreshAim()

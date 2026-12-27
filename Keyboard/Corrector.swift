@@ -293,10 +293,17 @@ final class Corrector {
         let floor: Float = (word.count >= 7 ? 2.0 : (word.count >= 5 ? 2.5 : Self.autocorrectFloor))
             + (context.light ? Self.lightExtraFloor : 0)
         let margin: Float = context.light ? Self.lightMargin : Self.autocorrectMargin
-        guard let best = options.first, best.score >= floor else { return checkerFix(word, taps: context.taps) }
+        guard let best = options.first, best.score >= floor else {
+            trace?("best fix \(options.first.map { "\($0.word) \($0.score)" } ?? "none") under the floor \(floor)")
+            return checkerFix(word, taps: context.taps)
+        }
         // A close call between two words is the context guessing, not a clear fix: leave the word for you
-        // to pick from the suggestions instead of swapping it on the space.
-        if options.count > 1, best.score - options[1].score < margin { return nil }
+        // to pick from the suggestions instead of swapping it on the space. Apple's checker can still settle it
+        // when it has one guess a slip away (or two slips the taps point to, in a long word).
+        if options.count > 1, best.score - options[1].score < margin {
+            trace?("close call: \(best.word) \(best.score) vs \(options[1].word) \(options[1].score), margin \(margin)")
+            return checkerFix(word, taps: context.taps)
+        }
         return matchCase(best.word, like: word)
     }
 
@@ -317,12 +324,14 @@ final class Corrector {
         // A word in the list is never "yours" by count alone: a slip into a real word ("id" for "of") is counted
         // every time it's typed. Only one you put back after a fix stays as typed.
         guard replacement(for: typed) == nil, !learned.isKept(lower), lexicon.contains(lower) || !isOwn(lower),
-              !systemWords.contains(lower), let nextIndex = lexicon.index(of: next) else { return nil }
+              !systemWords.contains(lower), let nextIndex = lexicon.index(of: next) else {
+            trace?("follow-on: \(typed) is kept or yours, a contact, or \(next) isn't listed"); return nil
+        }
         let real = isKnown(typed)
         // Looked at again when the letter model finds it unusual, or, for a real word, when a finger landed off
         // a key's middle ("id" with i hit toward o and d toward f, before "the").
         guard letters.looksLikeTypo(typed, cutoff: typoCutoff) || (real && landedOffCentre(lower, context.taps)) else {
-            return nil
+            trace?("follow-on: \(typed) looks like a word and no tap was off centre"); return nil
         }
         // log10 of how likely the next word is on its own, on the pairs' scale.
         let alone = lexicon.zipf[nextIndex] - 9
@@ -337,6 +346,8 @@ final class Corrector {
             scored.append((option.word, option.score + up, up))
         }
         scored.sort { $0.score > $1.score }
+        trace?("follow-on \(typed) before \(next): " + scored.prefix(3).map { "\($0.word) \($0.score) (lift \($0.lift))" }
+            .joined(separator: ", ") + "; as typed \(score(lower, context)) (lift \(lift(lower)))")
         guard let best = scored.first, best.lift > 0 else { return nil }
         let floor: Float = (typed.count >= 7 ? 2.0 : (typed.count >= 5 ? 2.5 : Self.autocorrectFloor))
             + (context.light ? Self.lightExtraFloor : 0)
@@ -390,6 +401,7 @@ final class Corrector {
             }
             return abs(g.count - typed.count) == 1 && Self.distance(guess, word) == 1
         }
+        trace?("checker guesses for \(word): \(checkerGuesses(word).prefix(6).joined(separator: ", ")); close: \(close.joined(separator: ", "))")
         guard close.count == 1, let fix = close.first else { return nil }
         return matchCase(fix, like: word)
     }
@@ -520,6 +532,14 @@ final class Corrector {
         return display(best.word)
     }
 
+    /// Set only by the sample check (Tests/Corrector): told why a fix was or wasn't made. Nil on the phone.
+    var trace: ((String) -> Void)?
+
+    /// The best few fixes for `word` with their scores, for the sample check.
+    func scoredFixes(for word: String, _ context: TypingContext, limit: Int = 4) -> [(word: String, score: Float)] {
+        ranked(for: word, context).prefix(limit).map { ($0.word, $0.score) }
+    }
+
     /// Typing settings: fix a digit typed inside a word for the letter below it ("b3cause").
     var digitInWord = true
 
@@ -553,6 +573,8 @@ final class Corrector {
         else { return nil }
         var best: (word: String, score: Float)?
         for option in ["i", "a"] {
+            trace?("lone \(lower): \(option) \(near[Character(option)].map { "\($0) away" } ?? "out of reach"), "
+                   + "listed after \(previous): \(pairListed(previous, option)), score \(score(option, context))")
             guard let d = near[Character(option)], d < 1.0, pairListed(previous, option) else { continue }
             let value = score(option, context) - min(2.6, 0.3 + 1.1 * d * d)
             if value > (best?.score ?? -.infinity) { best = (option, value) }
