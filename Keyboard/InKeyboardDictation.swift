@@ -111,7 +111,7 @@ final class InKeyboardDictation {
         try? await Task.sleep(for: .milliseconds(300))
         // Called off meanwhile (a second tap, a sent message, the keyboard closing): cancel() already ended it.
         guard id == startID else { return "" }
-        capture.stop()
+        capture.stop(keepWarm: true)
         capture.onSamples = nil
         guard usingBlend else { return await words.finish() }
         // Before the wait, so it can't clear the marker of a take that starts meanwhile.
@@ -121,9 +121,14 @@ final class InKeyboardDictation {
 
     func cancel() async {
         startID += 1
-        capture.stop()
+        capture.teardown()
         capture.onSamples = nil
         await stopEngines()
+    }
+
+    /// Drops any warm idle web view when the keyboard disappears so no extra WebContent memory lingers.
+    func teardown() {
+        capture.teardown()
     }
 }
 

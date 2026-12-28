@@ -28,6 +28,7 @@ struct TypingSettingsScreen: View {
     @State private var besideTouching = Prefs.besideTouching
     @State private var autoTune = Prefs.autoTune
     @State private var autoTuneLast = Prefs.autoTuneLast
+    @State private var canUndoAutoTune = !Prefs.autoTuneUndo.isEmpty
     @State private var confirmProfileReset = false
     @State private var askSettingsReset = false
     @State private var profileReset = false
@@ -58,6 +59,11 @@ struct TypingSettingsScreen: View {
                     }
                 if !autoTuneLast.isEmpty {
                     LabeledContent("Last change", value: autoTuneLast)
+                    if canUndoAutoTune {
+                        Button("Undo last auto-tune change") {
+                            if Prefs.undoLastAutoTune() { reload() }
+                        }
+                    }
                 }
                 Button(profileReset ? "Typing profile reset" : "Reset my typing profile", role: .destructive) {
                     confirmProfileReset = true
@@ -68,6 +74,7 @@ struct TypingSettingsScreen: View {
                     Button("Reset typing profile", role: .destructive) {
                         TypingProfile.reset(settingsToo: false)
                         autoTuneLast = ""
+                        canUndoAutoTune = false
                         // The second question waits for this one to close, or iOS won't show it.
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { askSettingsReset = true }
                     }
@@ -77,7 +84,7 @@ struct TypingSettingsScreen: View {
             } header: {
                 Text("Your typing profile")
             } footer: {
-                Text("Tune itself as I type: every 300 letters, Hushkeys looks at how often you backed out of a fix, fixed a key that was predicted, or fixed a key you missed, and moves one setting a small step that way, such as how far keys grow, how heavily your usual spot counts, or the touch correction and autocorrect strength. Each change shows in these settings and in the touch log. Off, your settings stay as you set them. Everything stays on this iPhone.")
+                Text("Everything stays on this iPhone. Tap (i) beside any setting for how it works.")
             }
             Section("Typing") {
                 Toggle(isOn: $swipeTyping) {
@@ -95,20 +102,12 @@ struct TypingSettingsScreen: View {
                             Text("Light").font(.caption)
                         }
                         .onChange(of: swipeSensitivity) { _, value in Prefs.swipeSensitivity = value }
-                        Text("Firm needs a longer slide before it reads a swipe, so taps that slip stay taps.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
                     }
                 }
                 Toggle(isOn: $t9Keypad) {
                     InfoLabel("T9 keypad", "Letters on a phone keypad: press each key once and Hushkeys picks the word. The circle key steps to the next word.")
                 }
                     .onChange(of: t9Keypad) { _, on in Prefs.t9Keypad = on }
-                if t9Keypad {
-                    Text("Letters on a phone keypad: press each key once and Hushkeys picks the word. The circle key steps to the next word.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
                 Picker(selection: $autocorrectStrength) {
                     Text("Off").tag(0)
                     Text("Light").tag(1)
@@ -119,7 +118,7 @@ struct TypingSettingsScreen: View {
                 .onChange(of: autocorrectStrength) { _, level in Prefs.autocorrectStrength = level }
                 Text(["Words stay exactly as typed. Fixes show above the keys to tap.",
                       "Only fixes a word that isn't a word, and only when one fix is clear. Real words, your words, names and anything with a number stay as typed.",
-                      "Also swaps short rare words and joined words, as before. Anything with a number still stays as typed."][autocorrectStrength])
+                      "Also swaps short rare words and joined words. Anything with a number still stays as typed."][autocorrectStrength])
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 Picker(selection: $touchCorrection) {
@@ -146,9 +145,6 @@ struct TypingSettingsScreen: View {
                     InfoLabel("Fix while typing", "When you stop typing this long, the word you're on gets the fix it would get on the space, without a space. Backspace right after puts it back. 1 s by default.")
                 }
                 .onChange(of: pauseFixSeconds) { _, value in Prefs.pauseFixSeconds = value }
-                Text("When you stop typing this long, the word you're on gets the fix it would get on the space, without a space. Backspace right after puts it back.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 Picker(selection: $realWordFixBar) {
                     Text("10 times likelier").tag(1)
                     Text("100 times likelier").tag(2)
@@ -157,9 +153,6 @@ struct TypingSettingsScreen: View {
                     InfoLabel("Real word fixed by the next word", "How much likelier the fix has to be, with the word after it, before a real word you typed changes. Your own words, names and anything with a number never change. 100 times by default.")
                 }
                 .onChange(of: realWordFixBar) { _, value in Prefs.realWordFixBar = value }
-                Text("How much likelier the fix has to be, with the word after it, before a real word you typed changes (fir correction to for correction). Your own words, names and anything with a number never change.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 Picker(selection: $squareHitWeight) {
                     Text("Don't count").tag(0.0)
                     Text("Count some").tag(0.75)
@@ -168,9 +161,6 @@ struct TypingSettingsScreen: View {
                     InfoLabel("Square hits", "A letter your finger hit squarely, against where you usually hit that key, is most likely the one you meant, so autocorrect is slower to change it. A tap off the key's middle is more likely a slip.")
                 }
                 .onChange(of: squareHitWeight) { _, value in Prefs.squareHitWeight = value }
-                Text("A letter your finger hit squarely (against where you usually hit that key) is most likely the one you meant, so autocorrect is slower to change it. A tap off the key's middle is more likely a slip.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 Picker(selection: $aimWeight) {
                     Text("Counts as before").tag(1.0)
                     Text("Counts heavily").tag(1.5)
@@ -179,9 +169,6 @@ struct TypingSettingsScreen: View {
                     InfoLabel("Where you usually hit each key", "Every tap is measured from the spot you usually hit on each key. The heavier this counts, the more where your finger landed decides what you meant, against how likely the words are. Counts heavily by default.")
                 }
                 .onChange(of: aimWeight) { _, value in Prefs.aimWeight = value }
-                Text("Every tap is measured from the spot you usually hit on each key. The heavier this counts, the more where your finger landed decides what you meant, against how likely the words are.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 Picker(selection: $ownWordUses) {
                     Text("2 uses").tag(2)
                     Text("3 uses").tag(3)
@@ -191,9 +178,6 @@ struct TypingSettingsScreen: View {
                     InfoLabel("New words become yours after", "A word the dictionary doesn't have is left alone once you've typed it this many times without fixing it. A word you put back after autocorrect changed it is yours right away. 3 uses by default.")
                 }
                 .onChange(of: ownWordUses) { _, value in Prefs.ownWordUses = value }
-                Text("A word the dictionary doesn't have is left alone once you've typed it this many times without fixing it. A word you put back after autocorrect changed it is yours right away.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 Toggle(isOn: $fixDigitInWord) {
                     InfoLabel("Fix a number typed inside a word", "On, one digit typed between letters becomes the letter under it on the number row when that makes a real word, so b3cause becomes because. On by default.")
                 }
@@ -206,16 +190,10 @@ struct TypingSettingsScreen: View {
                     InfoLabel("Typo model", "How unusual the letter model has to find a word before it looks at it again once the next word is in. Flags more words by default.")
                 }
                 .onChange(of: typoCutoff) { _, value in Prefs.typoCutoff = value }
-                Text("Where the letter model calls a word unusual enough to look at again once the next word is in. Median: more surprising than the median real word.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 Stepper(value: $contextHours, in: 1...168) {
                     InfoLabel("Keep recent typing for \(contextHours) h", "How long words you typed lately are kept, so fixes and suggestions follow what you're writing about. They stay on the phone in a file that can't be read while it's locked, and never come from passwords, links or email addresses. 24 h by default.")
                 }
                 .onChange(of: contextHours) { _, value in Prefs.contextHours = value }
-                Text("Words you typed lately, kept on the phone in a file that can't be read while the phone is locked, so fixes and suggestions follow what you're writing about. Never from passwords, links or email addresses. Older words are deleted.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 Toggle(isOn: $adaptiveKeys) {
                     InfoLabel("Touch areas warp to how you type", "On, each letter's touch area grows or shrinks from its middle with the letter likely to come next and with your misses, and a bigger touch area takes the overlap. Off, every touch area is the key as drawn. On by default.")
                 }
@@ -269,9 +247,6 @@ struct TypingSettingsScreen: View {
                     }
                     .onChange(of: besideTouching) { _, value in Prefs.besideTouching = value }
                 }
-                Text("After each key, the touch areas of the letters likely to come next grow from their middles and the unlikely ones shrink, and a bigger touch area takes the overlap. The likelier a letter, the further its touch area moves toward the spot you usually hit on it. Likely next letter swells: the keys you see swell and move with them and melt together. Off, the keys you see stay put and the touch areas still change. A letter you miss and fix with a key beside it gets a bigger touch area and keeps it, and that neighbour's shrinks. When the key you hit had grown because it was predicted, that fix is the prediction's mistake: nothing grows, and after those same letters the key you meant becomes likelier next time. Each key's shadow shows its touch area. Folded and unfolded learn apart.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
                 Toggle(isOn: $smartPredictions) {
                     InfoLabel("Smart predictions (Apple Intelligence)", "On, Apple Intelligence on this iPhone suggests next words where it's available. On by default.")
                 }
@@ -291,6 +266,41 @@ struct TypingSettingsScreen: View {
             }
         }
         .navigationTitle("Typing")
+        .onAppear { reload() }
+    }
+
+    private func reload() {
+        swipeTyping = Prefs.swipeTyping
+        swipeSensitivity = Prefs.swipeSensitivity
+        t9Keypad = Prefs.t9Keypad
+        autocorrectStrength = Prefs.autocorrectStrength
+        touchCorrection = Prefs.touchCorrection
+        adaptiveKeys = Prefs.adaptiveKeys
+        gooLimit = Prefs.gooLimit
+        gooNextLetter = Prefs.gooNextLetter
+        gooMisses = Prefs.gooMisses
+        gooMelt = Prefs.gooMelt
+        gooRound = Prefs.gooRound
+        touchAreaShadows = Prefs.touchAreaShadows
+        pauseFixSeconds = Prefs.pauseFixSeconds
+        contextHours = Prefs.contextHours
+        realWordFixBar = Prefs.realWordFixBar
+        typoCutoff = Prefs.typoCutoff
+        squareHitWeight = Prefs.squareHitWeight
+        aimWeight = Prefs.aimWeight
+        gooShrinkLimit = Prefs.gooShrinkLimit
+        aimShiftShare = Prefs.aimShiftShare
+        aimShiftCap = Prefs.aimShiftCap
+        fixesToContext = Prefs.fixesToContext
+        besideTouching = Prefs.besideTouching
+        autoTune = Prefs.autoTune
+        autoTuneLast = Prefs.autoTuneLast
+        canUndoAutoTune = !Prefs.autoTuneUndo.isEmpty
+        ownWordUses = Prefs.ownWordUses
+        fixDigitInWord = Prefs.fixDigitInWord
+        autoCapitalize = Prefs.autoCapitalize
+        smartPredictions = Prefs.smartPredictions
+        doubleSpace = Prefs.doubleSpacePeriod
     }
 }
 

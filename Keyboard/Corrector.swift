@@ -371,17 +371,19 @@ final class Corrector {
     }
 
     /// A word the bundled list of 50,000 doesn't have ("autocorrwct" for "autocorrect"): Apple's on-device spell
-    /// checker's guess, only for a word of six letters or more, only when the guess is one slip away (a
-    /// neighbouring key, or one letter missing or extra) and no other guess is that close.
+    /// checker's guess, only for a word of six letters or more (or five with an off-centre tap pointing to a
+    /// neighbour), only when the guess is one slip away (a neighbouring key, or one letter missing or extra) and
+    /// no other guess is that close.
     private func checkerFix(_ word: String, taps: [[Character: Float]]? = nil) -> String? {
-        guard word.count >= 6, correctsSpelling, word.allSatisfy({ $0.isLetter }) else { return nil }
-        let taps = taps?.count == word.count ? taps : nil
+        let validTaps = taps?.count == word.count ? taps : nil
+        guard (word.count >= 6 || (word.count == 5 && validTaps != nil)),
+              correctsSpelling, word.allSatisfy({ $0.isLetter }) else { return nil }
         // The suggestion bar and the space both ask about the same word: the spell checker runs once for it.
-        if let cached = checkerFixCache, cached.word == word, cached.language == language, cached.tapped == (taps != nil) {
+        if let cached = checkerFixCache, cached.word == word, cached.language == language, cached.tapped == (validTaps != nil) {
             return cached.fix
         }
-        let fix = checkerFixNow(word, taps: taps)
-        checkerFixCache = (word, language, taps != nil, fix)
+        let fix = checkerFixNow(word, taps: validTaps)
+        checkerFixCache = (word, language, validTaps != nil, fix)
         return fix
     }
     private var checkerFixCache: (word: String, language: String, tapped: Bool, fix: String?)?
@@ -400,19 +402,30 @@ final class Corrector {
 
     private func checkerFixNow(_ word: String, taps: [[Character: Float]]?) -> String? {
         let typed = Array(word.lowercased())
-        let close = checkerGuesses(word).filter { guess in
+        let allGuesses = checkerGuesses(word)
+        let eligible = allGuesses.filter { guess in
             // A guess with a capital the word didn't have is a name, not a fix.
-            guard guess.allSatisfy({ $0.isLetter }), guess.lowercased() != String(typed),
-                  guess.first?.isUppercase != true || word.first?.isUppercase == true else { return false }
+            guess.allSatisfy({ $0.isLetter }) && guess.lowercased() != String(typed)
+                && (guess.first?.isUppercase != true || word.first?.isUppercase == true)
+        }
+        let close = eligible.filter { guess in
             let g = Array(guess.lowercased())
             if g.count == typed.count {
                 let differ = typed.indices.filter { typed[$0] != g[$0] }
+                if typed.count == 5 {
+                    guard differ.count == 1, let taps else { return false }
+                    let i = differ[0]
+                    guard Self.neighbours(typed[i]).contains(g[i]),
+                          (taps[i][typed[i]] ?? 0) >= Self.offCentre,
+                          let toward = taps[i][g[i]], toward < 0.8 else { return false }
+                    return true
+                }
                 if twoTappedSlips(typed, g, differ, taps) { return true }
                 return differ.count == 1 && Self.neighbours(typed[differ[0]]).contains(g[differ[0]])
             }
-            return abs(g.count - typed.count) == 1 && Self.distance(guess, word) == 1
+            return typed.count >= 6 && abs(g.count - typed.count) == 1 && Self.distance(guess, word) == 1
         }
-        trace?("checker guesses for \(word): \(checkerGuesses(word).prefix(6).joined(separator: ", ")); close: \(close.joined(separator: ", "))")
+        trace?("checker guesses for \(word): \(allGuesses.prefix(6).joined(separator: ", ")); close: \(close.joined(separator: ", "))")
         // Two or more guesses a slip away ("mistakez": mistakes or mistake): the one the finger pointed to, when
         // only one does (z hit toward s).
         if close.count > 1, let taps {
@@ -423,8 +436,21 @@ final class Corrector {
             }
             if pointed.count == 1, let fix = pointed.first { return matchCase(fix, like: word) }
         }
-        guard close.count == 1, let fix = close.first else { return nil }
-        return matchCase(fix, like: word)
+        if close.count == 1, let fix = close.first { return matchCase(fix, like: word) }
+        // A long word (8+ letters) where Apple's checker has literally one guess at distance 2 and at least one
+        // differing letter was tapped off-centre toward that guess ("keybkurd" -> "keyboard").
+        if close.isEmpty, typed.count >= 8, eligible.count == 1, let only = eligible.first, let taps {
+            let g = Array(only.lowercased())
+            if g.count == typed.count {
+                let differ = typed.indices.filter { typed[$0] != g[$0] }
+                if differ.count == 2, differ.contains(where: { i in
+                    (taps[i][typed[i]] ?? 0) >= Self.offCentre && (taps[i][g[i]].map { $0 < 0.8 } ?? false)
+                }) {
+                    return matchCase(only, like: word)
+                }
+            }
+        }
+        return nil
     }
 
     /// Up to `limit` fixes for a misspelled word, best first.
@@ -641,18 +667,18 @@ final class Corrector {
         guard anyOff else { return nil }
         let own = score(lower, context)
         var found: [(word: String, score: Float)] = []
-        for candidate in lexiconWords(ofLength: letters.count) {
+        lexicon.forEachASCIIWord(ofLength: letters.count) { candidate in
             var cost: Float = 0
             var changed = 0
-            for i in candidate.indices {
+            for i in 0..<candidate.count {
                 let w = Int(candidate[i]) - 97
                 cost += reach[i][w]
                 if w != typed[i] { changed += 1 }
                 if cost == .infinity || changed > 2 { break }
             }
-            guard cost < .infinity, (1...2).contains(changed) else { continue }
+            guard cost < .infinity, (1...2).contains(changed) else { return }
             var key = String(decoding: candidate, as: UTF8.self)
-            if !lexicon.contains(key) { guard let fixed = lexicon.withApostrophe(key)?.lowercased() else { continue }; key = fixed }
+            if !lexicon.contains(key) { guard let fixed = lexicon.withApostrophe(key)?.lowercased() else { return }; key = fixed }
             let value = score(key, context) - cost
             if value >= own + 2.0, value >= Self.autocorrectFloor { found.append((key, value)) }
         }
@@ -689,7 +715,7 @@ final class Corrector {
         // Where each letter was tapped: how far the finger was from nearby keys, in key widths.
         let taps = context.taps?.count == lower.count ? context.taps : nil
         var best: [String: Float] = [:]
-        func offer(_ candidate: String, penalty: Float) {
+        func offer(_ candidate: String, penalty: Float, overwrite: Bool = true) {
             var key = candidate.lowercased()
             guard key != lower else { return }
             if !(lexicon.contains(key) || isOwn(key)) {
@@ -699,6 +725,7 @@ final class Corrector {
                 key = fixed
             }
             let shown = display(key)
+            if !overwrite, best[shown] != nil { return }
             best[shown] = max(best[shown] ?? -.infinity, score(key, context) - penalty)
         }
 
@@ -717,7 +744,8 @@ final class Corrector {
                 copy[i] = c
                 let penalty: Float
                 if let taps {
-                    penalty = taps[i][c].map { min(2.6, 0.3 + tapCost * $0 * $0) } ?? 2.6
+                    // Keys outside tap reach (>= 1.6 key widths from the finger) are physically implausible slips.
+                    penalty = taps[i][c].map { min(2.6, 0.3 + tapCost * $0 * $0) } ?? 4.5
                 } else {
                     penalty = near.contains(c) ? 0.9 : 2.2
                 }
@@ -736,9 +764,9 @@ final class Corrector {
         }
         // Several slipped keys in one word, like "shiwubg" for "showing": every word of the same length,
         // costed by how far each tap was from that word's key compared with the key that was hit.
-        if let taps { offerSpatial(letters, taps: taps, square: square, offer: offer) }
+        if let taps { offerSpatial(letters, taps: taps, square: square, offer: { offer($0, penalty: $1) }) }
         // One or two missing letters, alone or with a slipped key: "worin" for "working", "tb" for "the".
-        offerGapped(letters, taps: taps, square: square, offer: offer)
+        offerGapped(letters, taps: taps, square: square, offer: { offer($0, penalty: $1) })
         // Missing letter.
         for i in 0...letters.count {
             for c in alphabet {
@@ -751,17 +779,14 @@ final class Corrector {
         let range = NSRange(location: 0, length: (lower as NSString).length)
         for guess in (checker.guesses(forWordRange: range, in: lower, language: language) ?? []).prefix(6)
         where !guess.contains(" ") {
-            offer(guess, penalty: 1.5)
+            // When we have tap coordinates, don't let Apple's tap-blind flat 1.5 penalty overwrite a candidate
+            // already scored from the actual finger positions (e.g. "types" overriding "typos" on "typis").
+            offer(guess, penalty: 1.5, overwrite: taps == nil)
         }
         return best.map { Candidate(word: $0.key, score: $0.value) }.sorted { $0.score > $1.score }
     }
 
-    /// Lexicon words by length as lowercase ASCII bytes (a to z only, apostrophes taken out: "isn't" is
-    /// "isnt"), for the several-slips and missing-letter passes. One byte a letter instead of a Character
-    /// (16 bytes), and compared as bytes, so the passes over the list are cheap.
-    private var wordsByLength: [Int: [[UInt8]]]?
-
-    /// Your own words (ones the list doesn't have) by length, as bytes like `lexiconWords`, rebuilt when they change.
+    /// Your own words (ones the list doesn't have) by length, as bytes, rebuilt when they change.
     private var ownByLength: (revision: Int, words: [Int: [[UInt8]]])?
 
     private func ownWords(ofLength n: Int) -> [[UInt8]] {
@@ -777,19 +802,6 @@ final class Corrector {
         return ownByLength?.words[n] ?? []
     }
 
-    private func lexiconWords(ofLength n: Int) -> [[UInt8]] {
-        if wordsByLength == nil, let lexicon {
-            var grouped: [Int: [[UInt8]]] = [:]
-            for word in lexicon.words {
-                let bare = word.lowercased().utf8.filter { $0 != 39 }
-                guard bare.count >= 2, bare.count <= 16, bare.allSatisfy({ $0 >= 97 && $0 <= 122 }) else { continue }
-                grouped[bare.count, default: []].append(bare)
-            }
-            wordsByLength = grouped
-        }
-        return wordsByLength?[n] ?? []
-    }
-
     /// a to z as 0 to 25.
     private static func slot(_ c: Character) -> Int? {
         guard let a = c.asciiValue, a >= 97, a <= 122 else { return nil }
@@ -799,7 +811,7 @@ final class Corrector {
     private func offerSpatial(_ letters: [Character], taps: [[Character: Float]], square: [Float],
                               offer: (String, Float) -> Void) {
         // Two-letter words too: "id" with both taps off toward o and f is "of".
-        guard letters.count >= 2 else { return }
+        guard letters.count >= 2, let lexicon else { return }
         let typed = letters.compactMap(Self.slot)
         guard typed.count == letters.count else { return }
         // Cost of each tap reading as each letter: 0 for the key that was hit, more the further away.
@@ -811,21 +823,21 @@ final class Corrector {
             return row
         }
         let limit: Float = 4.0
-        for list in [lexiconWords(ofLength: letters.count), ownWords(ofLength: letters.count)] {
-            for word in list {
-                var total: Float = 0
-                var changed = 0
-                for i in word.indices {
-                    let w = Int(word[i]) - 97
-                    total += cost[i][w]
-                    if w != typed[i] { changed += 1 }
-                    if total > limit { break }
-                }
-                // One slip is already covered above; this pass is for two or more.
-                guard total <= limit, changed >= 2 else { continue }
-                offer(String(decoding: word, as: UTF8.self), total + 0.2 * Float(changed))
+        func check(_ word: UnsafeBufferPointer<UInt8>) {
+            var total: Float = 0
+            var changed = 0
+            for i in 0..<word.count {
+                let w = Int(word[i]) - 97
+                total += cost[i][w]
+                if w != typed[i] { changed += 1 }
+                if total > limit { break }
             }
+            // One slip is already covered above; this pass is for two or more.
+            guard total <= limit, changed >= 2 else { return }
+            offer(String(decoding: word, as: UTF8.self), total + 0.2 * Float(changed))
         }
+        lexicon.forEachASCIIWord(ofLength: letters.count) { check($0) }
+        for word in ownWords(ofLength: letters.count) { word.withUnsafeBufferPointer { check($0) } }
     }
 
     /// Words one or two letters longer than what was typed: letters your finger never registered, with up to
@@ -834,7 +846,7 @@ final class Corrector {
     private func offerGapped(_ letters: [Character], taps: [[Character: Float]]?, square: [Float],
                              offer: (String, Float) -> Void) {
         let n = letters.count
-        guard n >= 2, n <= 14 else { return }
+        guard n >= 2, n <= 14, let lexicon else { return }
         let typed = letters.compactMap(Self.slot)
         guard typed.count == n else { return }
         let missing: Float = 1.1, extra: Float = 1.3, limit: Float = 3.0, never: Float = 9
@@ -852,29 +864,29 @@ final class Corrector {
         }
         var previous = [Float](repeating: 0, count: n + 1)
         var current = previous
-        for m in (n + 1)...(n + 2) {
-            for list in [lexiconWords(ofLength: m), ownWords(ofLength: m)] {
-                for word in list {
-                    // The first letter is nearly always there: start from words beginning near the first tap.
-                    guard sub[Int(word[0]) - 97] <= 1.5 else { continue }
-                    for i in 0...n { previous[i] = Float(i) * extra }
-                    var within = true
-                    for j in 0..<m {
-                        let w = Int(word[j]) - 97
-                        current[0] = previous[0] + missing
-                        var lowest = current[0]
-                        for i in 1...n {
-                            let v = min(previous[i - 1] + sub[(i - 1) * 26 + w], previous[i] + missing, current[i - 1] + extra)
-                            current[i] = v
-                            if v < lowest { lowest = v }
-                        }
-                        if lowest > limit { within = false; break }
-                        swap(&previous, &current)
-                    }
-                    guard within, previous[n] <= limit else { continue }
-                    offer(String(decoding: word, as: UTF8.self), previous[n])
+        func check(_ word: UnsafeBufferPointer<UInt8>, length m: Int) {
+            // The first letter is nearly always there: start from words beginning near the first tap.
+            guard sub[Int(word[0]) - 97] <= 1.5 else { return }
+            for i in 0...n { previous[i] = Float(i) * extra }
+            var within = true
+            for j in 0..<m {
+                let w = Int(word[j]) - 97
+                current[0] = previous[0] + missing
+                var lowest = current[0]
+                for i in 1...n {
+                    let v = min(previous[i - 1] + sub[(i - 1) * 26 + w], previous[i] + missing, current[i - 1] + extra)
+                    current[i] = v
+                    if v < lowest { lowest = v }
                 }
+                if lowest > limit { within = false; break }
+                swap(&previous, &current)
             }
+            guard within, previous[n] <= limit else { return }
+            offer(String(decoding: word, as: UTF8.self), previous[n])
+        }
+        for m in (n + 1)...(n + 2) {
+            lexicon.forEachASCIIWord(ofLength: m) { check($0, length: m) }
+            for word in ownWords(ofLength: m) { word.withUnsafeBufferPointer { check($0, length: m) } }
         }
     }
 

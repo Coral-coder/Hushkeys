@@ -19,8 +19,15 @@ import wordfreq
 DICT = "/usr/share/dict/american-english-large"
 CHAT = {"lol", "haha", "lmao", "idk", "tbh", "omg", "btw", "ok", "okay", "yeah", "gonna", "wanna", "gotta",
         "hmm", "ugh", "yay", "iphone", "youtube", "wifi", "email", "emails", "app", "apps", "online",
-        "website", "selfie", "texting"}
-FORMS = {"i": "I", "ok": "OK", "iphone": "iPhone", "youtube": "YouTube"}
+        "website", "selfie", "texting", "autocorrect", "autocorrection", "autocorrected", "autocorrecting",
+        "autocomplete", "autofill", "autoplay", "backspace", "backspaced", "backspacing", "facetime",
+        "imessage", "airpods", "testflight", "homescreen", "lockscreen", "livestream", "livestreaming",
+        "livestreams", "unmute", "unmuted", "unfollow", "groupchat", "reinstalling", "onboarding",
+        "workarounds", "keystroke", "haptics", "cybersecurity", "dropdown", "trackpad", "screenshare",
+        "darkmode", "keycaps", "trackball", "logout", "signup", "upvoted", "downvoted", "subreddit",
+        "vlogging", "cyberattack"}
+FORMS = {"i": "I", "ok": "OK", "iphone": "iPhone", "youtube": "YouTube", "facetime": "FaceTime",
+         "imessage": "iMessage", "airpods": "AirPods", "testflight": "TestFlight"}
 BAD = {"I's", "I'l", "I'ma", "I'mma"}
 
 

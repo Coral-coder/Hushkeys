@@ -343,22 +343,22 @@ private struct ToolsTab: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 8) {
-                // One row of five, so the tab fits the keyboard's height even without the number row.
-                HStack(spacing: 5) {
+            VStack(spacing: 6) {
+                HStack(spacing: 6) {
                     tool("Undo", "arrow.uturn.backward", enabled: model.canUndo) { model.undoLast() }
                     tool("Voice only", "waveform") { model.panelOpen = false; model.toggleExpanded() }
                     tool(model.size == .full ? "Slim here" : "Full here",
                          model.size == .full ? "rectangle.compress.vertical" : "rectangle.expand.vertical") {
                         model.setSize(model.size == .full ? .slim : .full)
                     }
+                }
+                HStack(spacing: 6) {
                     tool("Left hand", "keyboard.onehanded.left", on: model.oneHanded == .left) {
                         model.setOneHanded(model.oneHanded == .left ? .off : .left); model.panelOpen = false
                     }
                     tool("Right hand", "keyboard.onehanded.right", on: model.oneHanded == .right) {
                         model.setOneHanded(model.oneHanded == .right ? .off : .right); model.panelOpen = false
                     }
-                    tool(model.keySizeName, "plus.magnifyingglass", on: model.keySize != 1) { model.cycleKeySize() }
                     tool("Write", "pencil.and.scribble", on: model.writingOn) {
                         model.setWriting(!model.writingOn); model.panelOpen = false
                     }
@@ -383,11 +383,11 @@ private struct ToolsTab: View {
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 17))
-                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
+                Image(systemName: icon).font(.system(size: 16))
+                Text(title).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.75)
             }
             .foregroundStyle(on ? Color(uiColor: Theme.actionLabel) : Color.hkLabel)
-            .frame(maxWidth: .infinity, minHeight: 50)
+            .frame(maxWidth: .infinity, minHeight: 46)
             .background(on ? Color(uiColor: Theme.action) : Color.hkKey.opacity(0.6),
                         in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .contentShape(Rectangle())
@@ -406,7 +406,7 @@ private struct SettingsTab: View {
     @State private var autocorrect = Prefs.autocorrectStrength
     @State private var touch = Prefs.touchCorrection
     @State private var swipe = Prefs.swipeTyping
-    @State private var blobs = Prefs.gooNextLetter
+    @State private var blobs = Prefs.gooNextLetter && (Prefs.gooMelt || Prefs.gooRound)
     @State private var tune = Prefs.autoTune
     @State private var size = Prefs.keySize
 
@@ -439,8 +439,13 @@ private struct SettingsTab: View {
                 switchRow("Keys swell into blobs", blobs) { on in
                     blobs = on
                     Prefs.gooNextLetter = on
+                    Prefs.gooMelt = on
+                    Prefs.gooRound = on
                     model.gooNextLetter = on
+                    model.gooMelt = on
+                    model.gooRound = on
                     model.refreshGooKeys()
+                    model.objectWillChange.send()
                 }
                 switchRow("Tune itself as I type", tune) { on in
                     tune = on
@@ -453,6 +458,16 @@ private struct SettingsTab: View {
             }
             .padding(.horizontal, 6)
         }
+        .onAppear { sync() }
+    }
+
+    private func sync() {
+        autocorrect = model.autocorrectLevel
+        touch = model.touchCorrection
+        swipe = model.swipeEnabled
+        blobs = model.gooNextLetter && (model.gooMelt || model.gooRound)
+        tune = model.autoTuneOn
+        size = model.keySize
     }
 
     private func choice(_ title: String, _ names: [String], _ current: Int,

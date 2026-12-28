@@ -180,6 +180,48 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "autoTuneLast") }
     }
 
+    /// Recent self-tuning steps (newest first, up to 8) so you can see how settings evolved.
+    static var autoTuneHistory: [String] {
+        get { defaults.stringArray(forKey: "autoTuneHistory") ?? [] }
+        set { defaults.set(Array(newValue.prefix(8)), forKey: "autoTuneHistory") }
+    }
+
+    /// Snapshot of the single setting AutoTune last changed, so the user can undo it in one tap.
+    /// Keys: "key", "value", "kind" ("int" or "double").
+    static var autoTuneUndo: [String: String] {
+        get { defaults.dictionary(forKey: "autoTuneUndo") as? [String: String] ?? [:] }
+        set { defaults.set(newValue, forKey: "autoTuneUndo") }
+    }
+
+    /// Reverts the last AutoTune change if one is stored, returning true when a setting was restored.
+    @discardableResult
+    static func undoLastAutoTune() -> Bool {
+        let snap = autoTuneUndo
+        guard let key = snap["key"], let raw = snap["value"], let kind = snap["kind"] else { return false }
+        switch kind {
+        case "int":
+            guard let v = Int(raw) else { return false }
+            if key == "autocorrectStrength" {
+                autocorrectStrength = v
+            } else if key == "touchCorrection" {
+                touchCorrection = v
+            } else {
+                defaults.set(v, forKey: key)
+            }
+        case "double":
+            guard let v = Double(raw) else { return false }
+            defaults.set(v, forKey: key)
+        default:
+            return false
+        }
+        autoTuneUndo = [:]
+        var history = autoTuneHistory
+        if !history.isEmpty { history.removeFirst() }
+        autoTuneHistory = history
+        autoTuneLast = history.first ?? ""
+        return true
+    }
+
     /// The walkthrough has opened by itself once (Dec 28); after that it opens from Walkthrough on the front page.
     static var walkthroughShown: Bool {
         get { defaults.bool(forKey: "walkthroughShown") }

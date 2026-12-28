@@ -27,38 +27,63 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
                                       interleaved: false)!
 
     private var webView: WKWebView?
+    private weak var webHost: UIView?
+    private var webReady = false
     private var heartbeat: Timer?
+    private var warmTimer: Timer?
     private var startContinuation: CheckedContinuation<Void, Error>?
     private var pageLoaded: CheckedContinuation<Void, Error>?
     private var attempt = 0
 
+    /// How long a stopped web view stays warm (mic closed, audio context closed) for instant follow-up takes.
+    private static let warmSeconds: TimeInterval = 20
+
     /// Starts recording. `host` must be in the keyboard's window, or WebKit throttles the page.
     func start(in host: UIView) async throws {
-        stop()
+        warmTimer?.invalidate()
+        warmTimer = nil
+        let canReuse = webReady && webView != nil && webHost === host && webView?.superview === host
+        if canReuse {
+            stop(keepWarm: true)
+            warmTimer?.invalidate()
+            warmTimer = nil
+        } else {
+            teardown()
+        }
         attempt += 1
         let thisAttempt = attempt
-        let config = WKWebViewConfiguration()
-        config.allowsInlineMediaPlayback = true
-        config.mediaTypesRequiringUserActionForPlayback = []
-        config.websiteDataStore = .nonPersistent()
-        config.userContentController.add(WeakHandler(self), name: "mic")
-        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
-        web.alpha = 0.01
-        web.isUserInteractionEnabled = false
-        web.isAccessibilityElement = false
-        web.uiDelegate = self
-        web.navigationDelegate = self
-        host.addSubview(web)
-        webView = web
+        let web: WKWebView
+        if canReuse, let existing = webView {
+            web = existing
+            MicTrace.step("reusing warm web view, asking for the mic")
+        } else {
+            let config = WKWebViewConfiguration()
+            config.allowsInlineMediaPlayback = true
+            config.mediaTypesRequiringUserActionForPlayback = []
+            config.websiteDataStore = .nonPersistent()
+            config.userContentController.add(WeakHandler(self), name: "mic")
+            let created = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: config)
+            created.alpha = 0.01
+            created.isUserInteractionEnabled = false
+            created.isAccessibilityElement = false
+            created.uiDelegate = self
+            created.navigationDelegate = self
+            host.addSubview(created)
+            webView = created
+            webHost = host
+            webReady = false
+            web = created
 
-        // An https base URL makes the page a secure origin, which getUserMedia requires. Nothing is fetched.
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            pageLoaded = cont
-            web.loadHTMLString(Self.page, baseURL: URL(string: "https://hushkeys-mic.invalid/"))
+            // An https base URL makes the page a secure origin, which getUserMedia requires. Nothing is fetched.
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                pageLoaded = cont
+                created.loadHTMLString(Self.page, baseURL: URL(string: "https://hushkeys-mic.invalid/"))
+            }
+            // Stopped while the page finished loading: the web view is gone, so never ask it for the mic.
+            guard attempt == thisAttempt else { throw CancellationError() }
+            webReady = true
+            MicTrace.step("web page loaded, asking for the mic")
         }
-        // Stopped while the page finished loading: the web view is gone, so never ask it for the mic.
-        guard attempt == thisAttempt else { throw CancellationError() }
-        MicTrace.step("web page loaded, asking for the mic")
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             startContinuation = cont
             web.evaluateJavaScript("hk.start(\(Prefs.bluetoothMic ? "true" : "false"))") { _, _ in }
@@ -80,14 +105,41 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
         heartbeat = beat
     }
 
-    /// Stops the mic at once and removes the web view. Safe to call more than once.
-    func stop() {
+    /// Stops the mic at once. With `keepWarm`, keeps the idle web view mounted briefly so a quick follow-up
+    /// dictation skips WebContent cold start; all audio tracks and the AudioContext are closed immediately.
+    func stop(keepWarm: Bool = false) {
         // Ends any start still in progress (see the checks in `start`) and its 8-second timer.
         attempt += 1
         heartbeat?.invalidate()
         heartbeat = nil
+        warmTimer?.invalidate()
+        warmTimer = nil
         finishStart(.failure(CancellationError()))
         if let pageLoaded { self.pageLoaded = nil; pageLoaded.resume(throwing: CancellationError()) }
+        guard let web = webView else { return }
+        web.evaluateJavaScript("hk.stop()") { _, _ in }
+        if keepWarm && webReady {
+            let timer = Timer(timeInterval: Self.warmSeconds, repeats: false) { [weak self] _ in
+                Task { @MainActor in self?.teardown() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            warmTimer = timer
+        } else {
+            teardown()
+        }
+    }
+
+    /// Destroys the web view immediately and releases its resources. Safe to call when already stopped.
+    func teardown() {
+        attempt += 1
+        heartbeat?.invalidate()
+        heartbeat = nil
+        warmTimer?.invalidate()
+        warmTimer = nil
+        finishStart(.failure(CancellationError()))
+        if let pageLoaded { self.pageLoaded = nil; pageLoaded.resume(throwing: CancellationError()) }
+        webReady = false
+        webHost = nil
         guard let web = webView else { return }
         webView = nil
         web.evaluateJavaScript("hk.stop()") { _, _ in }
@@ -136,13 +188,30 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
         case "started": finishStart(.success(()))
         case "step": MicTrace.step("page: " + (body["step"] as? String ?? ""))
         case "error": finishStart(.failure(Failure.micRefused(body["error"] as? String ?? "unknown")))
+        case "pcm16":
+            if let data = (body["pcm"] as? String).flatMap({ Data(base64Encoded: $0) }) { deliverInt16(data) }
         case "pcm":
-            if let data = (body["pcm"] as? String).flatMap({ Data(base64Encoded: $0) }) { deliver(data) }
+            if let data = (body["pcm"] as? String).flatMap({ Data(base64Encoded: $0) }) { deliverFloat32(data) }
         default: break
         }
     }
 
-    private func deliver(_ data: Data) {
+    private func deliverInt16(_ data: Data) {
+        let count = data.count / MemoryLayout<Int16>.size
+        guard count > 0, let buffer = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: AVAudioFrameCount(count)),
+              let channel = buffer.floatChannelData?[0] else { return }
+        let scale: Float = 1.0 / 32768.0
+        data.withUnsafeBytes { raw in
+            for i in 0..<count {
+                let sample = raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self).littleEndian
+                channel[i] = Float(sample) * scale
+            }
+        }
+        buffer.frameLength = AVAudioFrameCount(count)
+        onSamples?(buffer)
+    }
+
+    private func deliverFloat32(_ data: Data) {
         let count = data.count / MemoryLayout<Float>.size
         guard count > 0, let buffer = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: AVAudioFrameCount(count)),
               let channel = buffer.floatChannelData?[0] else { return }
@@ -154,14 +223,14 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
         onSamples?(buffer)
     }
 
-    /// The page: records with getUserMedia, downsamples to 16 kHz mono, posts base64 float32 chunks,
-    /// and stops itself when the heartbeat stops.
+    /// The page: records with getUserMedia, downsamples to 16 kHz mono using reusable typed buffers, posts
+    /// compact base64 Int16 PCM chunks (half the IPC size of Float32), and stops itself when the heartbeat stops.
     private static let page = """
     <!doctype html><html><head><meta charset="utf-8"></head><body><script>
     const hk = (() => {
       let stream = null, ctx = null, node = null, src = null, lastPing = 0, watchdog = null;
       const target = 16000;
-      let carry = [];
+      let scratch = new Float32Array(8192), carryLen = 0, out16 = new Int16Array(2048);
       const post = (m) => window.webkit.messageHandlers.mic.postMessage(m);
       function stop() {
         if (watchdog) { clearInterval(watchdog); watchdog = null; }
@@ -169,10 +238,9 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
         if (src) { src.disconnect(); src = null; }
         if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
         if (ctx) { ctx.close(); ctx = null; }
-        carry = [];
+        carryLen = 0;
       }
-      function toBase64(f32) {
-        const bytes = new Uint8Array(f32.buffer);
+      function toBase64(bytes) {
         let s = '';
         for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
         return btoa(s);
@@ -203,16 +271,26 @@ final class WebMicCapture: NSObject, WKScriptMessageHandler, WKUIDelegate, WKNav
           const step = ctx.sampleRate / target;
           node.onaudioprocess = (e) => {
             const input = e.inputBuffer.getChannelData(0);
-            const all = carry.length ? Float32Array.from([...carry, ...input]) : input;
-            const n = Math.floor(all.length / step);
-            const out = new Float32Array(n);
-            for (let i = 0; i < n; i++) {
-              const a = Math.floor(i * step), b = Math.min(all.length, Math.floor((i + 1) * step));
-              let sum = 0; for (let j = a; j < b; j++) sum += all[j];
-              out[i] = sum / Math.max(1, b - a);
+            const total = carryLen + input.length;
+            if (total > scratch.length) {
+              const grown = new Float32Array(total);
+              if (carryLen) grown.set(scratch.subarray(0, carryLen), 0);
+              scratch = grown;
             }
-            carry = Array.from(all.subarray(Math.floor(n * step)));
-            if (n) post({ kind: 'pcm', pcm: toBase64(out) });
+            scratch.set(input, carryLen);
+            const n = Math.floor(total / step);
+            if (n > out16.length) out16 = new Int16Array(n);
+            for (let i = 0; i < n; i++) {
+              const a = Math.floor(i * step), b = Math.min(total, Math.floor((i + 1) * step));
+              let sum = 0; for (let j = a; j < b; j++) sum += scratch[j];
+              const v = sum / Math.max(1, b - a);
+              const q = Math.round(v * 32767);
+              out16[i] = q > 32767 ? 32767 : (q < -32768 ? -32768 : q);
+            }
+            const used = Math.floor(n * step);
+            carryLen = total - used;
+            if (carryLen > 0) scratch.copyWithin(0, used, total);
+            if (n) post({ kind: 'pcm16', pcm: toBase64(new Uint8Array(out16.buffer, 0, n * 2)) });
           };
           src.connect(node); node.connect(ctx.destination);
           lastPing = Date.now();
