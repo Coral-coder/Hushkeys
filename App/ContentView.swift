@@ -6,6 +6,7 @@ struct ContentView: View {
     @EnvironmentObject private var setup: KeyboardSetup
     @State private var jumpBack = Prefs.jumpBack
     @State private var stayReady = Prefs.stayReady
+    @State private var showWalkthrough = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -32,6 +33,14 @@ struct ContentView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .padding(.vertical, 6)
+                    }
+                }
+
+                Section {
+                    Button {
+                        showWalkthrough = true
+                    } label: {
+                        Label("Walkthrough", systemImage: "questionmark.circle")
                     }
                 }
 
@@ -83,6 +92,22 @@ struct ContentView: View {
             .onAppear {
                 jumpBack = Prefs.jumpBack
                 stayReady = Prefs.stayReady
+                // The walkthrough opens by itself once, the first time the app opens with the keyboard set up.
+                if setup.ready, !Prefs.walkthroughShown {
+                    Prefs.walkthroughShown = true
+                    showWalkthrough = true
+                }
+            }
+            .onChange(of: setup.ready) { _, ready in
+                if ready, !Prefs.walkthroughShown {
+                    Prefs.walkthroughShown = true
+                    showWalkthrough = true
+                }
+            }
+            .sheet(isPresented: $showWalkthrough) {
+                WalkthroughView()
+                    .environmentObject(session)
+                    .environmentObject(setup)
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }

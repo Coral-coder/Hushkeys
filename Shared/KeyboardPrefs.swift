@@ -180,6 +180,12 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "autoTuneLast") }
     }
 
+    /// The walkthrough has opened by itself once (Dec 28); after that it opens from Walkthrough on the front page.
+    static var walkthroughShown: Bool {
+        get { defaults.bool(forKey: "walkthroughShown") }
+        set { defaults.set(newValue, forKey: "walkthroughShown") }
+    }
+
     /// Fixes kept as context (KeyWarp): "letters typed so far|letter" to a count.
     static var keyContext: [String: Int] {
         get { defaults.dictionary(forKey: "keyContext") as? [String: Int] ?? [:] }

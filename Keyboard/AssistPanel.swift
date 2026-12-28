@@ -8,6 +8,7 @@ struct AssistPanel: View {
 
     enum Tab: String, CaseIterable, Identifiable {
         case say = "Say", clipboard = "Clipboard", tone = "Tone", translate = "Translate", tools = "Tools"
+        case settings = "Settings"
         var id: String { rawValue }
         var icon: String {
             switch self {
@@ -16,6 +17,7 @@ struct AssistPanel: View {
             case .tone: return "face.smiling"
             case .translate: return "character.bubble"
             case .tools: return "slider.horizontal.3"
+            case .settings: return "gearshape"
             }
         }
     }
@@ -49,6 +51,7 @@ struct AssistPanel: View {
                 case .tone: ToneTab(model: model)
                 case .translate: TranslateTab(model: model)
                 case .tools: ToolsTab(model: model)
+                case .settings: SettingsTab(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -392,6 +395,107 @@ private struct ToolsTab: View {
         .buttonStyle(.plain)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.4)
+    }
+}
+
+/// Settings in the keyboard itself (Dec 27, her words: "I want the little up arrow to include the settings"):
+/// the typing settings you'd change most, changed here at once and saved, the same as on the app's Typing
+/// screen. Everything else stays in the app.
+private struct SettingsTab: View {
+    @ObservedObject var model: KeyboardModel
+    @State private var autocorrect = Prefs.autocorrectStrength
+    @State private var touch = Prefs.touchCorrection
+    @State private var swipe = Prefs.swipeTyping
+    @State private var blobs = Prefs.gooNextLetter
+    @State private var tune = Prefs.autoTune
+    @State private var size = Prefs.keySize
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 8) {
+                choice("Autocorrect", ["Off", "Light", "Strong"], autocorrect) { level in
+                    autocorrect = level
+                    Prefs.autocorrectStrength = level
+                    model.autocorrectLevel = level
+                    model.autocorrectPref = level > 0
+                }
+                choice("Touch correction", ["Off", "Light", "Strong"], touch) { level in
+                    touch = level
+                    Prefs.touchCorrection = level
+                    model.touchCorrection = level
+                    model.likelyKeys = level >= 2
+                    model.refreshGooKeys()
+                }
+                choice("Key size", ["Smaller", "Standard", "Bigger"], size) { level in
+                    size = level
+                    Prefs.keySize = level
+                    model.keySize = level
+                }
+                switchRow("Swipe typing", swipe) { on in
+                    swipe = on
+                    Prefs.swipeTyping = on
+                    model.swipeEnabled = on
+                }
+                switchRow("Keys swell into blobs", blobs) { on in
+                    blobs = on
+                    Prefs.gooNextLetter = on
+                    model.gooNextLetter = on
+                    model.refreshGooKeys()
+                }
+                switchRow("Tune itself as I type", tune) { on in
+                    tune = on
+                    Prefs.autoTune = on
+                    model.autoTuneOn = on
+                }
+                Text("Every other setting is in the Hushkeys app.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.hkSecondary)
+            }
+            .padding(.horizontal, 6)
+        }
+    }
+
+    private func choice(_ title: String, _ names: [String], _ current: Int,
+                        set: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 5) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Color.hkLabel)
+                .frame(width: 112, alignment: .leading)
+            ForEach(names.indices, id: \.self) { i in
+                Button { set(i) } label: {
+                    Text(names[i])
+                        .font(.system(size: 12, weight: .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .foregroundStyle(i == current ? Color(uiColor: Theme.actionLabel) : Color.hkLabel)
+                        .frame(maxWidth: .infinity, minHeight: 34)
+                        .background(i == current ? Color(uiColor: Theme.action) : Color.hkKey.opacity(0.6),
+                                    in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func switchRow(_ title: String, _ on: Bool, set: @escaping (Bool) -> Void) -> some View {
+        Button { set(!on) } label: {
+            HStack {
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.hkLabel)
+                Spacer()
+                Text(on ? "On" : "Off")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(on ? Color(uiColor: Theme.actionLabel) : Color.hkLabel)
+                    .frame(width: 56, height: 30)
+                    .background(on ? Color(uiColor: Theme.action) : Color.hkKey.opacity(0.6),
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
