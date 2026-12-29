@@ -36,6 +36,15 @@ extension Prefs {
         get { (defaults.dictionary(forKey: "emojiTones") as? [String: String]) ?? [:] }
         set { defaults.set(newValue, forKey: "emojiTones") }
     }
+
+    /// Moves `emoji` to the front of `emojiRecents` (used by both the emoji panel and suggestion bar).
+    static func recordEmojiRecent(_ emoji: String) {
+        guard !emoji.isEmpty else { return }
+        var list = emojiRecents
+        list.removeAll { $0 == emoji }
+        list.insert(emoji, at: 0)
+        emojiRecents = list
+    }
 }
 
 // MARK: - The section

@@ -129,6 +129,36 @@ check(chicken == "달가", "HangulComposer splits double final ㄷㅏㄹㄱㅏ -
 hangul.deleteBackward()
 check(hangul.text == "ㄱ", "HangulComposer deleteBackward removes vowel leaving ㄱ (got \(hangul.text))")
 
+// MARK: 5. EmojiWords, EmojiNameIndex & EmojiCatalog.search
+
+check(EmojiWords.emoji(for: "lol").contains("😂"), "EmojiWords matches 'lol' -> 😂")
+check(EmojiWords.emoji(for: "omw").contains("🏃"), "EmojiWords matches 'omw' -> 🏃")
+check(EmojiWords.emoji(for: "exhausted").contains("🫩"), "EmojiWords matches 'exhausted' -> 🫩")
+check(EmojiWords.emoji(for: "boba").contains("🧋"), "EmojiWords matches 'boba' -> 🧋")
+check(EmojiWords.emoji(for: "hugging").contains("🤗"), "EmojiWords stems 'hugging' -> 🤗")
+check(EmojiWords.emoji(for: "puppies").contains("🐶"), "EmojiWords stems 'puppies' -> 🐶")
+check(Array(EmojiWords.emoji(forPhrase: ["happy", "birthday"]).prefix(2)) == ["🎂", "🥳"], "EmojiWords phrase 'happy birthday'")
+check(EmojiWords.emoji(forPhrase: ["on", "my", "way"]).contains("🏃"), "EmojiWords 3-word phrase 'on my way'")
+check(EmojiWords.emoji(forPhrase: ["ice", "cream"]).contains("🍦"), "EmojiWords phrase 'ice cream'")
+check(EmojiWords.emoji(forPhrase: ["red", "flags"]).contains("🚩"), "EmojiWords stems phrase 'red flags'")
+
+if let emojiText = try? String(contentsOf: res.appendingPathComponent("emoji.txt"), encoding: .utf8) {
+    let idx = EmojiNameIndex.build(from: emojiText)
+    check(idx.emojis(for: "giraffe").first == "🦒", "EmojiNameIndex matches 'giraffe' -> 🦒")
+    check(idx.emojis(for: "cherries").contains("🍒"), "EmojiNameIndex stems 'cherries' -> 🍒")
+    check(idx.emojis(for: "sandwiches").contains("🥪"), "EmojiNameIndex stems 'sandwiches' -> 🥪")
+    check(idx.emojis(forPhrase: ["polar", "bear"]).contains("🐻‍❄️"), "EmojiNameIndex 2-word phrase 'polar bear'")
+    check(idx.emojis(for: "japan").contains("🇯🇵"), "EmojiNameIndex strips 'flag ' for 'japan' -> 🇯🇵")
+
+    let loaded = EmojiCatalog.Loaded(categories: EmojiCatalog.parse(emojiText), fromFile: true)
+    let coffeeHits = EmojiCatalog.search("coffee", in: loaded)
+    check(coffeeHits.first?.emoji == "☕", "EmojiCatalog.search('coffee') finds ☕ via curated synonyms")
+    let lolHits = EmojiCatalog.search("lol", in: loaded)
+    check(lolHits.contains(where: { $0.emoji == "😂" }), "EmojiCatalog.search('lol') finds 😂")
+} else {
+    check(false, "Could not load Keyboard/Resources/emoji.txt")
+}
+
 if failures > 0 {
     print("Unit tests failed: \(failures) failure(s)")
     exit(1)

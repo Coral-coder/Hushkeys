@@ -1227,16 +1227,21 @@ extension KeyboardModel: KeyGridHost {
             var slots = [Suggestion(text: swipe.word, kind: .swipe, isDefault: true)]
             if let first = others.first { slots.insert(Suggestion(text: first, kind: .swipe), at: 0) }
             if others.count > 1 { slots.append(Suggestion(text: others[1], kind: .swipe)) }
-            // An emoji for the swiped word too, like typed words get.
-            if let emoji = emojiSuggestion(for: swipe.word) {
-                if slots.count == 3 { slots[2] = emoji } else { slots.append(emoji) }
-            }
+            let beforeSwipe = String(text.dropLast(swipe.word.count))
+            let emojis = emojiSuggestions(for: swipe.word, previousWords: trailingWords(in: beforeSwipe, limit: 2), limit: 2)
+            appendEmojis(emojis, to: &slots)
             setSuggestions(slots)
             return
         }
         let word = currentWord
         if word.isEmpty {
-            guard learning, text.isEmpty || text.last?.isWhitespace == true else {
+            if !text.isEmpty, text.last?.isWhitespace != true {
+                // Right after punctuation ("happy birthday!", "lol.", "omg?"): still offer matching emoji.
+                let emojis = emojisAfterText(text)
+                setSuggestions(emojis)
+                return
+            }
+            guard learning else {
                 setSuggestions([])
                 return
             }
@@ -1260,11 +1265,9 @@ extension KeyboardModel: KeyGridHost {
                 Suggestion(text: shift == .on ? $0.prefix(1).uppercased() + $0.dropFirst() : $0, kind: .prediction,
                            isDefault: $0 == words.first && words.count == 3)
             }
-            // Right after one space, the word just finished keeps its emoji: tapping it adds the emoji
-            // after the word ("pizza " becomes "pizza 🍕 "). A second space or a new word moves on.
-            if let emoji = emojiAfterSpace(text) {
-                if slots.count == 3 { slots[2] = emoji } else { slots.append(emoji) }
-            }
+            // Right after one space (or punctuation + space), offer up to 2 emoji for the finished word or phrase.
+            let emojis = emojisAfterText(text)
+            appendEmojis(emojis, to: &slots)
             setSuggestions(slots)
             return
         }
@@ -1272,6 +1275,7 @@ extension KeyboardModel: KeyGridHost {
         var slots: [Suggestion] = []
         let known = corrector.isKnown(word)
         let fix = autocorrectOn ? corrector.autocorrection(for: word, around) : nil
+        var topCompletion: String?
         if let fix, fix != word {
             slots.append(Suggestion(text: "“\(word)”", kind: .typed))
             let kind: Suggestion.Kind = corrector.replacement(for: word) != nil ? .replacement : .fix
@@ -1280,20 +1284,26 @@ extension KeyboardModel: KeyGridHost {
             if let other = more.first(where: { $0 != fix && $0 != word }) { slots.append(Suggestion(text: other, kind: .word)) }
         } else if known {
             slots.append(Suggestion(text: "“\(word)”", kind: .typed))
-            for completion in corrector.completions(for: word, limit: 2, around) {
+            let completions = corrector.completions(for: word, limit: 2, around)
+            topCompletion = completions.first
+            for completion in completions {
                 slots.append(Suggestion(text: completion, kind: .word))
             }
         } else {
             slots.append(Suggestion(text: "“\(word)”", kind: .typed))
-            let more = corrector.completions(for: word, limit: 1, around) + corrector.corrections(for: word, limit: 2, around)
+            let completions = corrector.completions(for: word, limit: 1, around)
+            topCompletion = completions.first
+            let more = completions + corrector.corrections(for: word, limit: 2, around)
             for other in more where !slots.contains(where: { $0.text == other }) && slots.count < 3 {
                 slots.append(Suggestion(text: other, kind: .word))
             }
         }
         var shown = Array(slots.prefix(3))
-        if let emoji = emojiSuggestion(for: word) {
-            if shown.count == 3 { shown[2] = emoji } else { shown.append(emoji) }
-        }
+        let fallback: String? = (fix != nil && fix != word) ? fix : (word.count >= 3 ? topCompletion : nil)
+        let beforeWord = String(text.dropLast(word.count))
+        let emojis = emojiSuggestions(for: word, previousWords: trailingWords(in: beforeWord, limit: 2),
+                                      fallbackWord: fallback, limit: 2)
+        appendEmojis(emojis, to: &shown)
         setSuggestions(shown)
     }
 
@@ -1465,13 +1475,58 @@ extension KeyboardModel: KeyGridHost {
         return nil
     }
 
-    /// The emoji for the word before the cursor, when the text ends in that word and exactly one space.
-    private func emojiAfterSpace(_ text: String) -> Suggestion? {
-        guard text.hasSuffix(" "), !text.hasSuffix("  ") else { return nil }
-        let body = text.dropLast()
-        let word = String(body.reversed().prefix(while: { $0.isLetter || $0 == "'" || $0 == "’" }).reversed())
-        guard !word.isEmpty, word.count == body.count || body.dropLast(word.count).last?.isLetter == false else { return nil }
-        return emojiSuggestion(for: word)
+    /// Places up to 2 emoji suggestions on the right side of the suggestion bar while preserving the top 2 text slots.
+    private func appendEmojis(_ emojis: [Suggestion], to slots: inout [Suggestion]) {
+        guard !emojis.isEmpty else { return }
+        if slots.count > 2 { slots = Array(slots.prefix(2)) }
+        slots.append(contentsOf: emojis.prefix(2))
+    }
+
+    /// Up to `limit` words right before the end of `text` (stopping at sentence breaks or emoji).
+    private func trailingWords(in text: String, limit: Int) -> [String] {
+        guard limit > 0, !text.isEmpty else { return [] }
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return [] }
+        var words: [String] = []
+        var i = trimmed.endIndex
+        while i > trimmed.startIndex, words.count < limit {
+            while i > trimmed.startIndex, trimmed[trimmed.index(before: i)].isWhitespace {
+                i = trimmed.index(before: i)
+            }
+            let end = i
+            while i > trimmed.startIndex {
+                let prev = trimmed.index(before: i)
+                let ch = trimmed[prev]
+                if ch.isLetter || ch.isNumber || ch == "'" || ch == "\u{2019}" {
+                    i = prev
+                } else {
+                    break
+                }
+            }
+            guard i < end else { break }
+            words.append(String(trimmed[i..<end]))
+            if i > trimmed.startIndex {
+                let sep = trimmed[trimmed.index(before: i)]
+                if !sep.isWhitespace { break }
+            }
+        }
+        return words.reversed()
+    }
+
+    /// Up to 2 emoji for the finished word or phrase before the cursor, right after a single space or punctuation.
+    private func emojisAfterText(_ text: String) -> [Suggestion] {
+        guard !text.isEmpty, !text.hasSuffix("  ") else { return [] }
+        var body = Substring(text)
+        if body.hasSuffix(" ") { body = body.dropLast() }
+        let trailingPunct = CharacterSet(charactersIn: "!?.,…;:\")”")
+        while let last = body.last, last.unicodeScalars.allSatisfy({ trailingPunct.contains($0) }) {
+            body = body.dropLast()
+        }
+        // Only trigger when a real word immediately preceded the space/punctuation (never right after another emoji).
+        guard let lastChar = body.last, lastChar.isLetter || lastChar.isNumber else { return [] }
+        let words = trailingWords(in: String(body), limit: 3)
+        guard let lastWord = words.last else { return [] }
+        return emojiSuggestions(for: lastWord, previousWords: Array(words.dropLast()), limit: 2)
     }
 
     /// Remembers a word you finished, for your own predictions and the subject you're writing about.
@@ -1490,10 +1545,17 @@ extension KeyboardModel: KeyGridHost {
             case .candidate:
                 self.pickCandidate(suggestion)
             case .emoji:
-                // "lol" becomes 😂: the word goes and the emoji takes its place.
+                // While typing a word ("lol"), replace it with the emoji; after space or punctuation, append it cleanly.
                 let word = self.currentWord
-                for _ in 0..<word.count { proxy.deleteBackward() }
-                proxy.insertText(suggestion.text + " ")
+                if !word.isEmpty {
+                    for _ in 0..<word.count { proxy.deleteBackward() }
+                    proxy.insertText(suggestion.text + " ")
+                } else {
+                    let before = proxy.documentContextBeforeInput ?? ""
+                    let needsSpace = !(before.isEmpty || before.last?.isWhitespace == true)
+                    proxy.insertText((needsSpace ? " " : "") + suggestion.text + " ")
+                }
+                Prefs.recordEmojiRecent(suggestion.text)
                 self.clearWordState()
                 self.lastSpaceWasAuto = true
             case .reply:

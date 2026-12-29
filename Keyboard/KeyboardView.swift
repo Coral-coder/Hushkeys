@@ -178,13 +178,20 @@ struct KeyboardView: View {
             CandidateBar(model: model)
         } else {
         HStack(spacing: 0) {
+            let compactEmoji = model.suggestions.count > 3
             ForEach(Array(model.suggestions.enumerated()), id: \.offset) { index, suggestion in
                 if index > 0 {
                     Rectangle().fill(Color.hkSecondary.opacity(0.35)).frame(width: 1, height: 22)
                 }
                 Button { model.pick(suggestion) } label: {
                     Group {
-                        if Theme.vfd {
+                        if suggestion.kind == .emoji {
+                            Text(suggestion.text)
+                                .font(.system(size: 21))
+                                .frame(minWidth: compactEmoji ? 44 : nil,
+                                       maxWidth: compactEmoji ? 44 : .infinity,
+                                       maxHeight: .infinity)
+                        } else if Theme.vfd {
                             // The likeliest word lights in the highlight colour, like the preview.
                             VFDText(suggestion.text, color: suggestion.isDefault ? Color(uiColor: Theme.action) : .hkLabel)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)

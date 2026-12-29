@@ -7,9 +7,10 @@ echo "Dictation checks: typed words are never deleted, and a pause keeps earlier
 out="$(mktemp -d)"
 xcrun swiftc -O Shared/LiveWords.swift Shared/SpeechSegments.swift Tests/LiveWords/main.swift -o "$out/livewords"
 "$out/livewords"
-echo "Unit checks: mmap Lexicon, Bigrams, CharModel, SwipeDecoder, HangulComposer"
+echo "Unit checks: mmap Lexicon, Bigrams, CharModel, SwipeDecoder, HangulComposer, Emoji"
 xcrun swiftc -swift-version 5 -O Keyboard/Lexicon.swift Keyboard/Bigrams.swift Keyboard/CharModel.swift \
   Keyboard/SwipeDecoder.swift Keyboard/Languages/HangulComposer.swift \
+  Keyboard/EmojiWords.swift Keyboard/EmojiCatalog.swift \
   Tests/Corrector/Stubs.swift Tests/Unit/main.swift -o "$out/unit"
 "$out/unit"
 echo "Autocorrect samples (her typing through the corrector on a simulator; reports only, never stops the build)"

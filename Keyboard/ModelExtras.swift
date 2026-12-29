@@ -112,13 +112,78 @@ extension KeyboardModel {
 
     // MARK: Emoji for words
 
+    /// Up to `limit` emoji suggestions for the current/finished word, considering trailing 2-3 word phrases,
+    /// autocorrect/completion fallbacks, the user's saved skin tones, and recents personalization.
+    func emojiSuggestions(for word: String, previousWords: [String] = [], fallbackWord: String? = nil,
+                          limit: Int = 2) -> [Suggestion] {
+        guard emojiOn, limit > 0 else { return [] }
+        let cleanWord = EmojiWords.normalize(word)
+        let cleanFallback = fallbackWord.map(EmojiWords.normalize)
+        guard cleanWord.count >= 2 || (cleanFallback?.count ?? 0) >= 2 else { return [] }
+
+        var raw: [String] = []
+        var seen = Set<String>()
+        func add(_ list: [String]) {
+            for e in list where seen.insert(e).inserted { raw.append(e) }
+        }
+
+        // 1. Multi-word phrase matches ("good morning", "happy birthday", "on my way", "ice cream", "polar bear").
+        if !previousWords.isEmpty {
+            if !cleanWord.isEmpty {
+                let seq = previousWords + [cleanWord]
+                add(EmojiWords.emoji(forPhrase: seq))
+                add(EmojiNameIndex.shared.emojis(forPhrase: seq, limit: 2))
+            }
+            if let fb = cleanFallback, !fb.isEmpty, fb != cleanWord {
+                let seq = previousWords + [fb]
+                add(EmojiWords.emoji(forPhrase: seq))
+                add(EmojiNameIndex.shared.emojis(forPhrase: seq, limit: 2))
+            }
+        }
+
+        // 2. Single-word matches (curated slang/synonyms first, then Unicode name index with full stemming).
+        if cleanWord.count >= 2 {
+            add(EmojiWords.emoji(for: cleanWord))
+            if cleanWord.count >= 3 { add(EmojiNameIndex.shared.emojis(for: cleanWord, limit: 3)) }
+        }
+
+        // 3. Fallback word (autocorrect fix like "piza" -> "pizza" or completion like "birthd" -> "birthday").
+        if raw.count < limit, let fb = cleanFallback, fb.count >= 2, fb != cleanWord {
+            add(EmojiWords.emoji(for: fb))
+            if fb.count >= 3 { add(EmojiNameIndex.shared.emojis(for: fb, limit: 2)) }
+        }
+
+        guard !raw.isEmpty else { return [] }
+
+        // Apply the user's chosen skin tones and deduplicate again in case two base entries map to the same tone.
+        let tones = Prefs.emojiTones
+        var toned: [String] = []
+        var seenToned = Set<String>()
+        for glyph in raw {
+            let applied = tones[glyph] ?? glyph
+            if seenToned.insert(applied).inserted { toned.append(applied) }
+        }
+
+        // Personalize: if the user recently used one of the matching emoji, float their favorite to slot #1.
+        let recents = Prefs.emojiRecents
+        if !recents.isEmpty, toned.count > 1 {
+            var rankByEmoji: [String: Int] = [:]
+            for (i, r) in recents.enumerated() where rankByEmoji[r] == nil { rankByEmoji[r] = i }
+            if toned.contains(where: { rankByEmoji[$0] != nil }) {
+                toned = toned.enumerated().sorted { a, b in
+                    let ra = rankByEmoji[a.element] ?? Int.max
+                    let rb = rankByEmoji[b.element] ?? Int.max
+                    if ra != rb { return ra < rb }
+                    return a.offset < b.offset
+                }.map(\.element)
+            }
+        }
+
+        return toned.prefix(limit).map { Suggestion(text: $0, kind: .emoji) }
+    }
+
     func emojiSuggestion(for word: String) -> Suggestion? {
-        guard emojiOn, word.count >= 2 else { return nil }
-        let lower = word.lowercased()
-        // The hand-made list first (it knows "lol" and "omw"), then the emoji's own names.
-        guard let emoji = EmojiWords.emoji(for: lower).first ?? (lower.count >= 3 ? EmojiNameIndex.shared.emoji(for: lower) : nil)
-        else { return nil }
-        return Suggestion(text: emoji, kind: .emoji)
+        emojiSuggestions(for: word, limit: 1).first
     }
 
     // MARK: Tone check
