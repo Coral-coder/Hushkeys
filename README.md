@@ -6,7 +6,6 @@ An offline, voice-first iPhone keyboard (iOS 26+). It opens as a strip with one 
 
 - **In the keyboard (primary):** The keyboard records audio inside its own extension through a tiny hidden `WKWebView` (`WebMicCapture`) streaming compact 16 kHz Int16 PCM, then transcribes locally using Apple's on-device speech models (`BlendedRecognizer` / `KeyboardRecognizer`). Audio stops immediately when you stop talking; the idle web view stays warm briefly for quick follow-up takes and tears down when the keyboard closes.
 - **Through the app (fallback & Control Center / Action Button):** When started from Control Center, the Lock Screen, Action Button, Siri/Shortcuts, or if in-keyboard capture isn't available, the companion app listens locally with NVIDIA **Parakeet TDT 0.6B v3** (via [FluidAudio](https://github.com/FluidInference/FluidAudio)), **Whisper** models (via [WhisperKit](https://github.com/argmaxinc/argmax-oss-swift)), or Apple Speech, and streams transcripts back through the App Group `group.com.lightwave.hush` and Darwin notifications.
-- **Personal TestFlight helpers:** The companion app includes optional **Stay ready in the background** (zero-height PiP keep-alive in `App/PiPKeeper.swift`) and **Jump back to my app** (`App/HostReturn.swift`) switches for private TestFlight builds. Both can be turned off in **Dictation** settings (and would need to be removed for public App Store submission).
 
 ## Typing & customization
 

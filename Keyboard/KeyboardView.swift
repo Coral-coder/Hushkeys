@@ -388,7 +388,7 @@ struct KeyGrid: UIViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: KeyGridView, context: Context) -> CGSize? {
-        CGSize(width: proposal.width ?? 320, height: model.gridHeight)
+        CGSize(width: proposal.width ?? (model.keyboardWidth > 0 ? model.keyboardWidth : 320), height: model.gridHeight)
     }
 }
 

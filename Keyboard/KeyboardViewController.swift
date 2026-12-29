@@ -84,7 +84,7 @@ final class KeyboardViewController: UIInputViewController {
         model.hasFullAccess = hasFullAccess
         if hasFullAccess { Prefs.noteKeyboardHasFullAccess() }
         model.isLandscape = traitCollection.verticalSizeClass == .compact
-        model.hostApp = hostBundleID
+        model.hostApp = nil
         applyAppearance()
         if Theme.reload() { model.themeVersion += 1 }
         model.keyboardWillAppear()
@@ -185,20 +185,6 @@ final class KeyboardViewController: UIInputViewController {
         return needs
     }
 
-    /// The app this keyboard is typing into. Private and empty since iOS 26.4; the app has its own way then.
-    private var hostBundleID: String? {
-        // Older iOS answers to the first name, iOS 16 to 26.3 to the second; iOS 26.4 and later answer nil.
-        for key in [["_host", "Bundle", "ID"].joined(), ["_host", "Application", "Bundle", "Identifier"].joined()] {
-            for object in [parent as NSObject?, self as NSObject?] {
-                guard let object, object.responds(to: NSSelectorFromString(key)),
-                      let value = object.value(forKey: key) as? String,
-                      !value.isEmpty, value != "<null>" else { continue }
-                return value
-            }
-        }
-        return nil
-    }
-
     private func updateHeight() {
         heightConstraint?.constant = model.height
         view.setNeedsLayout()
@@ -206,12 +192,6 @@ final class KeyboardViewController: UIInputViewController {
 
     /// Fallback only. Apple DTS's suggested way for a keyboard to open its containing app (needs Full Access on iOS 26).
     private func openContainingApp(_ url: URL) {
-        var url = url
-        // Tell the app where to send you back to, when iOS still says (before iOS 26.4).
-        if let host = hostBundleID, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
-            parts.queryItems = (parts.queryItems ?? []) + [URLQueryItem(name: "host", value: host)]
-            url = parts.url ?? url
-        }
         var responder: UIResponder? = self
         while let current = responder {
             if let application = current as? UIApplication {

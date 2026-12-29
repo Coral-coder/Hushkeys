@@ -310,9 +310,7 @@ struct DictationSettingsScreen: View {
     @EnvironmentObject private var setup: KeyboardSetup
     @State private var startListening = Prefs.startListening
     @State private var sessionMinutes = Prefs.sessionMinutes
-    @State private var stayReady = Prefs.stayReady
     @State private var bluetoothMic = Prefs.bluetoothMic
-    @State private var jumpBack = Prefs.jumpBack
     @State private var micProblem = Prefs.keyboardMicProblem
     @State private var micProblemAt = Prefs.keyboardMicProblemAt
     @State private var micTrace = MicTrace.steps
@@ -378,9 +376,8 @@ struct DictationSettingsScreen: View {
             } header: {
                 Text("Keyboard dictation")
             } footer: {
-                Text("The keyboard records by itself through a tiny hidden web view, using Apple's on-device speech recognition, "
-                     + "so you never leave the app you're typing in. The mic and the web view exist only while you dictate, "
-                     + "so nothing runs and your music is left alone when the mic is off. A future iOS update could stop it working.")
+                Text("The keyboard records locally using on-device speech recognition so you stay right in the app you're typing in. "
+                     + "The microphone runs only while you dictate, and your audio never leaves your iPhone.")
             }
 
             Section {
@@ -391,31 +388,8 @@ struct DictationSettingsScreen: View {
                     .font(.footnote)
                 Text("Back Tap or Siri: \"Start Hushkeys\" is in the Shortcuts app.")
                     .font(.footnote)
-                Text("There's no Lock Screen or Dynamic Island card. iOS expects one when recording starts this way, "
-                     + "so a start from Control Center or the Action Button may stop on its own.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             } header: {
                 Text("Start without opening the app")
-            }
-            Section {
-                Toggle(isOn: $stayReady) {
-                    InfoLabel("Stay ready in the background", "On, Hushkeys keeps running with a hidden Picture in Picture window, for when you start dictation from the Action Button or Control Center. The keyboard records by itself and never needs this. On by default.")
-                }
-                    .onChange(of: stayReady) { _, on in
-                        Prefs.stayReady = on
-                    }
-                Toggle(isOn: $jumpBack) {
-                    InfoLabel("Jump back to my app", "On, after dictating through this app, it returns you to the app you were typing in. On by default.")
-                }
-                    .onChange(of: jumpBack) { _, on in Prefs.jumpBack = on }
-            } header: {
-                Text("Dictating through this app")
-            } footer: {
-                Text("Stay ready keeps Hushkeys running with a hidden, zero-height Picture in Picture window, for when you start "
-                     + "dictation from the Action Button or Control Center. The keyboard records by itself and never needs this. "
-                     + "Jump back uses private iOS calls to return you to the app you were typing in. "
-                     + "Neither would pass App Review; that's fine for a build just for the two of you.")
             }
 
             Section("Fallback: dictating through this app") {

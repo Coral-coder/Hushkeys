@@ -4,8 +4,6 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var session: DictationSession
     @EnvironmentObject private var setup: KeyboardSetup
-    @State private var jumpBack = Prefs.jumpBack
-    @State private var stayReady = Prefs.stayReady
     @State private var showWalkthrough = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -20,15 +18,10 @@ struct ContentView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Listening", systemImage: "waveform")
                                 .font(.title2.weight(.semibold))
-                            Text(jumpBack
-                                 ? "Sending you back to your app. If you're still here in a second, swipe right along the bottom edge."
-                                 : "Swipe right along the bottom edge of the screen to go back to your app. "
-                                   + "Your words will appear there as you speak.")
+                            Text("Swipe right along the bottom edge of the screen to go back to your app. "
+                                 + "Your words will appear there as you speak.")
                                 .font(.body)
-                            Text(stayReady
-                                 ? "Hushkeys now stays ready in the background, so the Talk button works without coming here. "
-                                   + "The mic turns off when the keyboard closes and comes back when you tap Talk."
-                                 : "The mic stays on while the keyboard is open and turns off when it closes.")
+                            Text("The mic stays on while the keyboard is open and turns off when it closes.")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -80,18 +73,14 @@ struct ContentView: View {
                         Label("Touch log and learning", systemImage: "hand.point.up.left")
                     }
                 }
-                Section("Credits") {
-                    Text("Word frequencies from wordfreq by Robyn Speer (CC BY-SA 4.0), checked against SCOWL by Kevin Atkinson.")
+                Section("Credits & Acknowledgements") {
+                    Text("On-device speech engines powered by FluidAudio (Parakeet) and WhisperKit (MIT, Argmax). Emoji catalog from Unicode (Unicode License v3). Word frequencies from wordfreq by Robyn Speer (CC BY-SA 4.0), checked against SCOWL by Kevin Atkinson.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Hushkeys")
-            // The hidden Picture in Picture window starts from this layer, so it has to be on screen.
-            .background(alignment: .topLeading) { PiPSource().frame(width: 369, height: 1).allowsHitTesting(false) }
             .onAppear {
-                jumpBack = Prefs.jumpBack
-                stayReady = Prefs.stayReady
                 // The walkthrough opens by itself once, the first time the app opens with the keyboard set up.
                 if setup.ready, !Prefs.walkthroughShown {
                     Prefs.walkthroughShown = true
@@ -112,8 +101,6 @@ struct ContentView: View {
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 setup.refresh()
-                jumpBack = Prefs.jumpBack
-                stayReady = Prefs.stayReady
             }
         }
     }

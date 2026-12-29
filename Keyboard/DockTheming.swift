@@ -15,14 +15,8 @@ import UIKit
 /// wrapped so an Objective-C exception becomes a log line instead of a crash.
 @MainActor
 enum DockTheming {
-    /// Private selectors people have guessed at for hiding the dock. None of them appear in UIKit's header
-    /// dumps; they're checked and logged, never called.
-    private static let probes = [
-        "_setDockHidden:", "setHasDockView:", "_hostWantsDock", "_setAutosizeToCurrentKeyboard:",
-        "_alignsToContentViewController",
-    ]
     /// Class-name fragments of the system's keyboard backdrop views.
-    private static let backdropHints = ["Backdrop", "VisualEffect", "KBInputBackdrop", "KeyboardDock"]
+    private static let backdropHints = ["Backdrop", "VisualEffect"]
     /// How far up the superview chain to look. The chain in an extension is short; this only bounds a surprise.
     private static let maxDepth = 12
 
@@ -48,8 +42,6 @@ enum DockTheming {
         log.append("fill: \(hideBackdrops ? "theme color" : "clear (system glass shows through)")")
         log.append("globe needed: \(controller.needsInputModeSwitchKey), own mic: \(controller.hasDictationKey)")
 
-        // Our own root view. In an extension it's a UIInputView; its style and self-sizing don't move the dock,
-        // but they're logged so a change in a later iOS shows up.
         if let input = root as? UIInputView {
             log.append("root \(name(of: input)) style=\(input.inputViewStyle.rawValue) "
                 + "selfSizing=\(input.allowsSelfSizing) frame=\(input.frame.integral)")
@@ -58,8 +50,6 @@ enum DockTheming {
         }
         root.backgroundColor = fill
 
-        // The superviews between our view and our window, all in this process. Paint each one; for anything
-        // beside the chain that looks like a system backdrop, hide it while a theme color is set.
         var child: UIView = root
         var current = root.superview
         var depth = 0
@@ -79,28 +69,15 @@ enum DockTheming {
             log.append("no window yet; call again after the view appears")
             return
         }
-        // If our window is taller than our view, the painted window covers the gap. Reports say it isn't:
-        // the window matches our view and the strips are outside it, in the host app.
         let inWindow = root.convert(root.bounds, to: window)
         let above = inWindow.minY - window.bounds.minY
         let below = window.bounds.maxY - inWindow.maxY
         log.append("window \(name(of: window)) bounds=\(window.bounds.integral) "
             + "gap above=\(Int(above.rounded())) below=\(Int(below.rounded())) safe=\(window.safeAreaInsets)")
-        if let hosted = boolValue(window, "_isHostedInAnotherProcess") {
-            log.append("window hosted in another process: \(hosted)")
-        }
         if let screen = window.windowScene?.screen {
             log.append("screen height=\(Int(screen.bounds.height)), our view ends \(Int(inWindow.maxY.rounded()))"
                 + " pt into the window")
         }
-
-        // Private selectors: presence only.
-        let found = probes.filter { controller.responds(to: NSSelectorFromString($0)) }
-        log.append("private selectors on controller: \(found.isEmpty ? "none" : found.joined(separator: ", "))")
-        let dockClasses = ["UIKeyboardDockView", "UIInputSetHostView", "UIKBInputBackdropView",
-                           "_UIRemoteKeyboardPlaceholderView"].filter { NSClassFromString($0) != nil }
-        log.append("system classes loaded here: \(dockClasses.isEmpty ? "none" : dockClasses.joined(separator: ", "))"
-            + " (loaded is not the same as in our window)")
     }
 
     private static func looksLikeBackdrop(_ view: UIView) -> Bool {
@@ -110,11 +87,5 @@ enum DockTheming {
 
     private static func name(of object: AnyObject) -> String {
         NSStringFromClass(type(of: object))
-    }
-
-    /// Reads a BOOL getter only if the object answers to it, through KVC, inside the caller's exception catch.
-    private static func boolValue(_ object: NSObject, _ getter: String) -> Bool? {
-        guard object.responds(to: NSSelectorFromString(getter)) else { return nil }
-        return (object.value(forKey: getter) as? NSNumber)?.boolValue
     }
 }

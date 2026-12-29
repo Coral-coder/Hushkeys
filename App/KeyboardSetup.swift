@@ -35,10 +35,8 @@ final class KeyboardSetup: ObservableObject {
         micAllowed = AVAudioApplication.shared.recordPermission == .granted
         speechAllowed = SFSpeechRecognizer.authorizationStatus() == .authorized
         // The keyboards you've turned on. Ours shows up here once it's on in Settings.
-        keyboardAdded = UITextInputMode.activeInputModes.contains { mode in
-            guard mode.responds(to: NSSelectorFromString("identifier")) else { return false }
-            return ((mode.value(forKey: "identifier") as? String) ?? "").contains(Self.keyboardBundleID)
-        }
+        let enabled = UserDefaults.standard.stringArray(forKey: "AppleKeyboards") ?? []
+        keyboardAdded = enabled.contains { $0.contains(Self.keyboardBundleID) }
         fullAccessOn = Prefs.keyboardFullAccessSeenAt != nil
         share()
     }
