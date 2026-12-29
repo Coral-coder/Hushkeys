@@ -1556,6 +1556,7 @@ extension KeyboardModel: KeyGridHost {
                     proxy.insertText((needsSpace ? " " : "") + suggestion.text + " ")
                 }
                 Prefs.recordEmojiRecent(suggestion.text)
+                self.noteEmojiTyped(suggestion.text)
                 self.clearWordState()
                 self.lastSpaceWasAuto = true
             case .reply:

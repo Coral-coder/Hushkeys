@@ -23,6 +23,7 @@ enum TypingProfile {
         Prefs.autoTuneLast = ""
         Prefs.autoTuneHistory = []
         Prefs.autoTuneUndo = [:]
+        Prefs.emojiCounts = [:]
         let files = FileManager.default
         try? files.removeItem(at: Prefs.learnedWordsURL)
         if let group = files.containerURL(forSecurityApplicationGroupIdentifier: Bridge.appGroup) {
@@ -63,7 +64,7 @@ enum TypingProfile {
         "autoTune", "autocorrect", "autocorrectStrength", "backgroundDim", "besideTouching", "blendEdges",
         "blendSpeechModels", "bluetoothMic", "causticsLightBrightness", "causticsLightColor",
         "causticsWaterBrightness", "causticsWaterColor", "clipboardTray", "contextHours", "doubleSpacePeriod",
-        "duoSplit", "edgeToEdge", "emojiSuggestions", "emojiTones", "fade", "fixDigitInWord", "fixesToContext",
+        "duoSplit", "edgeToEdge", "emojiRow", "emojiRowCount", "emojiSuggestions", "emojiTones", "fade", "fixDigitInWord", "fixesToContext",
         "gifSearchOn", "glassKeys", "gooLimit", "gooMelt", "gooMisses", "gooNextLetter", "gooRound",
         "gooShrinkLimit", "hapticFeel", "hapticStrength", "haptics", "heatAtFinger", "heatOverlay", "jumpBack",
         "keySize", "keySound", "keySoundPitch", "keySoundVolume", "likelyKeys", "oneHanded", "onlyMyVoice",

@@ -347,6 +347,38 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "emojiSuggestions") }
     }
 
+    /// Dec 29 (her pick, build 88): a row of your most-used emoji above the letters. On by default.
+    static var emojiRow: Bool {
+        get { defaults.object(forKey: "emojiRow") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "emojiRow") }
+    }
+
+    /// How many emoji the row holds. 8 by default.
+    static var emojiRowCount: Int {
+        get { defaults.object(forKey: "emojiRowCount") as? Int ?? 8 }
+        set { defaults.set(newValue, forKey: "emojiRowCount") }
+    }
+
+    /// How many times you typed each emoji (as typed, with its skin tone), on this iPhone only. The emoji row
+    /// shows the most typed. Kept to the 200 most typed.
+    static var emojiCounts: [String: Int] {
+        get { (defaults.dictionary(forKey: "emojiCounts") as? [String: Int]) ?? [:] }
+        set { defaults.set(newValue, forKey: "emojiCounts") }
+    }
+
+    /// Counts one more use of `emoji` for the emoji row.
+    static func countEmoji(_ emoji: String) {
+        guard !emoji.isEmpty else { return }
+        var counts = emojiCounts
+        counts[emoji, default: 0] += 1
+        if counts.count > 200 {
+            let kept = counts.sorted { $0.value > $1.value }.prefix(200)
+            counts = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
+            if counts[emoji] == nil { counts[emoji] = 1 }
+        }
+        emojiCounts = counts
+    }
+
     /// Shake the phone to take back the last thing the keyboard typed.
     static var shakeToUndo: Bool {
         get { defaults.object(forKey: "shakeToUndo") as? Bool ?? true }

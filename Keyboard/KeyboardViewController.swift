@@ -397,6 +397,10 @@ final class KeyboardModel: ObservableObject {
     /// The app being typed into, when iOS still says (not since iOS 26.4).
     var hostApp: String?
     var emojiOn = Prefs.emojiSuggestions
+    /// The emoji row above the letters (Keyboard extras > Emoji row).
+    @Published var emojiRowOn = Prefs.emojiRow { didSet { if emojiRowOn != oldValue { onResize?() } } }
+    /// What the emoji row shows: read when the keyboard opens, so emoji don't move under your finger.
+    @Published var rowEmoji: [String] = [] { didSet { if rowEmoji.isEmpty != oldValue.isEmpty { onResize?() } } }
 
     // Typing languages (see Languages/LanguageInput.swift). English alone until you pick others in the app.
     @Published var language: KeyboardLanguage = KeyboardLanguages.english
@@ -503,6 +507,10 @@ final class KeyboardModel: ObservableObject {
     /// Extra height for the space bar row only. Zero: a taller space bar looked taller, which isn't wanted.
     var bottomRowExtra: CGFloat { 0 }
 
+    /// The emoji row: on, not a number pad, and at least one emoji typed so far.
+    var showsEmojiRow: Bool { emojiRowOn && !isNumeric && !rowEmoji.isEmpty }
+    var emojiRowHeight: CGFloat { isLandscape ? 30 : 36 }
+
     /// The number row shows unless this app or kind of field is set to slim.
     var showsNumberRow: Bool { size == .full }
 
@@ -513,7 +521,7 @@ final class KeyboardModel: ObservableObject {
 
     var height: CGFloat {
         guard showsKeys else { return 58 }
-        return toolbarHeight + gridHeight
+        return toolbarHeight + (showsEmojiRow ? emojiRowHeight : 0) + gridHeight
     }
 
     func toggleExpanded() {
@@ -654,6 +662,8 @@ final class KeyboardModel: ObservableObject {
         oneHanded = Prefs.oneHanded
         emojiOn = Prefs.emojiSuggestions
         if emojiOn { EmojiNameIndex.shared.prepare() }
+        emojiRowOn = Prefs.emojiRow
+        readEmojiRow()
         toneOn = Prefs.toneCheck
         overlayStamp += 1
         panelOpen = false

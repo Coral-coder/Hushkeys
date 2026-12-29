@@ -12,9 +12,46 @@ extension KeyboardModel {
             self.feedback.keyDown(.text(""))
             self.markUndoPoint()
             proxy.insertText(emoji)
+            self.noteEmojiTyped(emoji)
             self.clearWordState()
             self.refresh()
         }
+    }
+
+    /// A tap on the emoji row: types it like the emoji section does, and it counts as recently used too.
+    func typeRowEmoji(_ emoji: String) {
+        insertEmoji(emoji)
+        Prefs.recordEmojiRecent(emoji)
+    }
+
+    /// Counts an emoji you typed for the emoji row. The row is read again only when the keyboard opens, unless
+    /// it had nothing in it yet.
+    func noteEmojiTyped(_ emoji: String) {
+        Prefs.countEmoji(emoji)
+        if rowEmoji.isEmpty { readEmojiRow() }
+    }
+
+    /// The row's emoji: most typed first, ties going to the most recently used; recently used emoji fill in
+    /// after them when fewer have been counted.
+    func readEmojiRow() {
+        guard emojiRowOn else {
+            if !rowEmoji.isEmpty { rowEmoji = [] }
+            return
+        }
+        let want = min(16, max(1, Prefs.emojiRowCount))
+        let counts = Prefs.emojiCounts
+        let recents = Prefs.emojiRecents
+        func recency(_ emoji: String) -> Int { recents.firstIndex(of: emoji) ?? Int.max }
+        var list = counts.keys.sorted { a, b in
+            let countA = counts[a] ?? 0, countB = counts[b] ?? 0
+            if countA != countB { return countA > countB }
+            let recentA = recency(a), recentB = recency(b)
+            if recentA != recentB { return recentA < recentB }
+            return a < b
+        }
+        for emoji in recents where counts[emoji] == nil { list.append(emoji) }
+        let shown = Array(list.prefix(want))
+        if shown != rowEmoji { rowEmoji = shown }
     }
 
     /// The delete key in the emoji section.

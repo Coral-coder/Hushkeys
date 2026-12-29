@@ -8,6 +8,10 @@ struct KeyboardView: View {
             if model.showsKeys {
                 toolbar
                     .frame(height: model.toolbarHeight)
+                if model.showsEmojiRow {
+                    emojiRow
+                        .frame(height: model.emojiRowHeight)
+                }
                 ZStack(alignment: .top) {
                     // The keys stay put while emoji or the panel is up, moved out of sight rather than removed.
                     // Removed and added back, every key's glass was made again and faded in, and on iOS 26.1
@@ -55,6 +59,25 @@ struct KeyboardView: View {
             }
         }
         .id(model.themeVersion)
+    }
+
+    /// Dec 29 (her pick, build 88): your most-used emoji in a row above the letters. A tap types one.
+    private var emojiRow: some View {
+        HStack(spacing: 0) {
+            ForEach(model.rowEmoji, id: \.self) { emoji in
+                Button {
+                    model.typeRowEmoji(emoji)
+                } label: {
+                    Text(emoji)
+                        .font(.system(size: model.isLandscape ? 22 : 26))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(emoji)
+            }
+        }
+        .padding(.horizontal, 4)
     }
 
     /// Emoji or the panel is showing where the keys go.
