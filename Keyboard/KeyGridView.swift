@@ -250,6 +250,9 @@ final class KeyGridView: UIView {
     private var glassCorners: [Double] = []
     /// The glass container's merge distance as last set: 0 (keys never melt together) unless goo melting is on.
     private var glassSpacing: CGFloat = 0
+    /// The bounds size `glassContainer` was last configured for, so widening from the initial 320 pt
+    /// keyboard width (or unfolding / rotating) rebuilds the combined glass surface across the full width.
+    private var glassContainerSize: CGSize = .zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -259,6 +262,10 @@ final class KeyGridView: UIView {
         trail.isUserInteractionEnabled = false
         addSubview(trail)
         glassContainer.isUserInteractionEnabled = false
+        glassContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        glassContainer.clipsToBounds = false
+        glassContainer.contentView.clipsToBounds = false
+        glassContainer.frame = bounds
         // Keys sit 6 points apart: with no merge distance, neighbouring keys' glass never melts together.
         let containerEffect = UIGlassContainerEffect()
         containerEffect.spacing = 0
@@ -288,8 +295,9 @@ final class KeyGridView: UIView {
         super.didMoveToWindow()
         // Off screen (closed, or an app switch): fingers iOS never reported lifting are dropped, so a stale
         // press can't type later, keep a delete repeating, or stop swipes (which need exactly one finger).
-        if window == nil { cancelAllTouches(); stopHeatLink(); liveHeat.removeAll(); clearSpots() }
-        guard window != nil, Theme.vfd else { return }
+        if window == nil { cancelAllTouches(); stopHeatLink(); liveHeat.removeAll(); clearSpots(); return }
+        if Theme.glass { refreshGlass() }
+        guard Theme.vfd else { return }
         // The screen's scale is known now, so the dot grid can be drawn at the right size.
         refreshColors()
         keys.forEach { $0.view.setNeedsLayout() }
@@ -696,6 +704,12 @@ final class KeyGridView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         trail.frame = bounds
+        if glassContainer.frame != bounds {
+            UIView.performWithoutAnimation {
+                glassContainer.frame = bounds
+                glassContainer.layoutIfNeeded()
+            }
+        }
         let layoutKey = LayoutKey(size: bounds.size, rows: config.rows,
                                   numberRowHeight: config.numberRowHeight, rowHeight: config.rowHeight,
                                   keyGap: config.keyGap, bottomTrim: config.bottomTrim, bottomRowExtra: config.bottomRowExtra,
@@ -808,6 +822,11 @@ final class KeyGridView: UIView {
                 if config.gooMelt, reach > 0.01 {
                     glassFrame = glassFrame.insetBy(dx: -reach * max(0, gap / 2 - 0.5), dy: 0)
                 }
+                if bounds.width > 0 {
+                    let maxW = min(glassFrame.width, bounds.width)
+                    let clampedX = min(max(0, glassFrame.minX), bounds.width - maxW)
+                    glassFrame = CGRect(x: clampedX, y: glassFrame.minY, width: maxW, height: glassFrame.height)
+                }
                 keys[index].glass.frame = glassFrame
                 if config.gooRound, abs(reach) > 0.01 {
                     let base = Theme.keyCorner
@@ -869,17 +888,30 @@ final class KeyGridView: UIView {
     }
 
     private func applyGlass() {
-        if glassContainer.frame != bounds { glassContainer.frame = bounds }
+        if glassContainer.frame != bounds {
+            glassContainer.frame = bounds
+            glassContainer.layoutIfNeeded()
+        }
         if glassContainer.isHidden != !Theme.glass { glassContainer.isHidden = !Theme.glass }
-        guard Theme.glass else { return }
+        // Wait until the grid is in a window with real dimensions before installing UIGlassEffect:
+        // creating glass at 0x0 or while detached leaves UIKit's container clipped or invisible.
+        guard Theme.glass, window != nil, bounds.width > 1, bounds.height > 1 else { return }
         // Goo melting: glass closer than this to its neighbour runs into it. Below the gap between keys, so only
         // a swelling key's glass, which reaches into the gap, melts. Off, nothing melts (as always before).
         let spacing: CGFloat = config.gooMelt ? config.keyGap * 0.8 : 0
-        if spacing != glassSpacing {
+        let previousSize = glassContainerSize
+        let sizeChanged = abs(bounds.width - previousSize.width) > 0.5
+            || abs(bounds.height - previousSize.height) > 0.5
+        let sizeExpanded = previousSize.width > 1
+            && (bounds.width > previousSize.width + 1 || bounds.height > previousSize.height + 1)
+        if spacing != glassSpacing || sizeChanged {
             glassSpacing = spacing
+            glassContainerSize = bounds.size
             let containerEffect = UIGlassContainerEffect()
             containerEffect.spacing = spacing
             glassContainer.effect = containerEffect
+            glassContainer.setNeedsLayout()
+            glassContainer.layoutIfNeeded()
         }
         let radius = Double(Theme.keyCorner)
         if glassTints.count != keys.count { glassTints = Array(repeating: nil, count: keys.count); glassRadius = -1 }
@@ -891,6 +923,16 @@ final class KeyGridView: UIView {
             glassCorners.removeLast(glassCorners.count - keys.count)
         }
         for (i, key) in keys.enumerated() {
+            // If the container widened (e.g., initial 320 pt -> full width, or folded -> unfolded),
+            // re-attach keys that previously sat past the old right edge so UIKit creates their glass surface.
+            let needsReattach = sizeExpanded && (key.glass.frame.maxX > previousSize.width - 1
+                                                 || key.glass.frame.maxY > previousSize.height - 1)
+            if needsReattach {
+                key.glass.removeFromSuperview()
+                glassContainer.contentView.addSubview(key.glass)
+                glassTints[i] = nil
+                glassCorners[i] = -1
+            }
             let tint = glassTint(for: key.spec.kind)
             if key.glass.effect == nil || !Self.same(glassTints[i], tint) {
                 let effect = UIGlassEffect(style: .regular)

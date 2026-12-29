@@ -8,8 +8,6 @@ struct HushkeysApp: App {
     init() {
         // Dec 27: the Typing settings go back to the new defaults once, on whichever opens first.
         TypingProfile.resetSettingsOnce()
-        // Watches for the app the keyboard hops from, which UIKit only shows briefly (iOS 26.4 and later).
-        HostAppObserver.shared.start()
     }
 
     var body: some Scene {
@@ -28,9 +26,7 @@ struct HushkeysApp: App {
                 .onOpenURL { url in
                     // hushkeys://start comes from the keyboard's mic button when no session is alive.
                     guard url.scheme == Bridge.urlScheme, url.host == "start" else { return }
-                    let host = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                        .queryItems?.first { $0.name == "host" }?.value
-                    Task { await session.startFromKeyboard(host: host) }
+                    Task { await session.startFromKeyboard() }
                 }
         }
     }
