@@ -188,7 +188,8 @@ struct KeyboardView: View {
                         if suggestion.kind == .emoji {
                             Text(suggestion.text)
                                 .font(.system(size: 21))
-                                .frame(width: compactEmoji ? 44 : nil, maxWidth: compactEmoji ? nil : .infinity,
+                                .frame(minWidth: compactEmoji ? 44 : nil,
+                                       maxWidth: compactEmoji ? 44 : .infinity,
                                        maxHeight: .infinity)
                         } else if Theme.vfd {
                             // The likeliest word lights in the highlight colour, like the preview.
