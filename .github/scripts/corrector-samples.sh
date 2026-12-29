@@ -8,7 +8,7 @@ sdk="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -O -target arm64-apple-ios17.0-simulator -sdk "$sdk" \
   Keyboard/Corrector.swift Keyboard/Lexicon.swift Keyboard/Bigrams.swift Keyboard/CharModel.swift \
   Tests/Corrector/Stubs.swift Tests/Corrector/main.swift -o "$out/samples" || exit 1
-cp Keyboard/Resources/words_en.txt Keyboard/Resources/bigrams_en.dat Keyboard/Resources/charlm_en.dat "$out/"
+cp Keyboard/Resources/words_en.dat Keyboard/Resources/words_en.txt Keyboard/Resources/bigrams_en.dat Keyboard/Resources/charlm_en.dat "$out/"
 udid="$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 for runtime, devices in json.load(sys.stdin)["devices"].items():

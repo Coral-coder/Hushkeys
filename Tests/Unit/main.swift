@@ -1,0 +1,136 @@
+import CoreGraphics
+import Foundation
+
+// Fast host-side checks for core pure-Swift keyboard engines (no Simulator needed).
+// Runs in pre-build.sh and build.yml.
+
+var failures = 0
+
+func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+    if condition() {
+        print("PASS  \(label)")
+    } else {
+        print("FAIL  \(label)")
+        failures += 1
+    }
+}
+
+// MARK: 1. HKW1 binary Lexicon vs text fallback
+
+let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+let res = root.appendingPathComponent("Keyboard/Resources")
+
+guard let dat = try? Data(contentsOf: res.appendingPathComponent("words_en.dat"), options: .alwaysMapped),
+      let binLex = Lexicon(data: dat) else {
+    print("FAIL  Could not load Keyboard/Resources/words_en.dat")
+    exit(1)
+}
+guard let txt = try? String(contentsOf: res.appendingPathComponent("words_en.txt"), encoding: .utf8) else {
+    print("FAIL  Could not load Keyboard/Resources/words_en.txt")
+    exit(1)
+}
+let txtLex = Lexicon(text: txt)
+
+check(binLex.count == txtLex.count && binLex.count >= 50_000, "Lexicon count matches (\(binLex.count))")
+check(binLex.words[0] == txtLex.words[0], "Top word matches (\(binLex.words[0]))")
+check(binLex.index(of: "autocorrect") != nil, "Modern word 'autocorrect' present")
+check(binLex.index(of: "autocorrection") != nil, "Modern word 'autocorrection' present")
+check(binLex.index(of: "the") == txtLex.index(of: "the"), "index(of: 'the') matches")
+check(binLex.index(of: "KEYBOARD") == binLex.index(of: "keyboard"), "Case-insensitive index lookup")
+check(binLex.withApostrophe("dont") == "don't", "withApostrophe('dont') == \"don't\"")
+check(binLex.withApostrophe("im") == "I'm", "withApostrophe('im') == \"I'm\"")
+check(binLex.withApostrophe("zzzzz") == nil, "withApostrophe unknown returns nil")
+
+if let bOdds = binLex.nextLetterOdds(after: "th"), let tOdds = txtLex.nextLetterOdds(after: "th") {
+    let maxDiff = zip(bOdds, tOdds).map { abs($0 - $1) }.max() ?? 99
+    check(maxDiff < 0.001, "nextLetterOdds(after: 'th') matches text fallback (maxDiff \(maxDiff))")
+    // 'e' (index 4) should be far more likely after 'th' than 'z' (index 25).
+    check(bOdds[4] > bOdds[25] + 2, "nextLetterOdds ranks 'e' well above 'z' after 'th'")
+} else {
+    check(false, "nextLetterOdds(after: 'th') returned nil")
+}
+
+let completions = binLex.completions(of: "keyb", limit: 5)
+check(completions.contains("keyboard"), "completions(of: 'keyb') includes 'keyboard'")
+
+var sawKeyboard = false
+binLex.forEachASCIIWord(ofLength: 8) { buf in
+    if String(decoding: buf, as: UTF8.self) == "keyboard" { sawKeyboard = true }
+}
+check(sawKeyboard, "forEachASCIIWord(ofLength: 8) yields 'keyboard'")
+
+// MARK: 2. Bigrams + CharModel
+
+if let bData = try? Data(contentsOf: res.appendingPathComponent("bigrams_en.dat"), options: .alwaysMapped),
+   let bigrams = Bigrams(data: bData),
+   let theIdx = binLex.index(of: "the") {
+    check(bigrams.knows(theIdx), "Bigrams knows 'the' at preserved index \(theIdx)")
+    check(!bigrams.followers(of: theIdx).isEmpty, "Bigrams has followers for 'the'")
+} else {
+    check(false, "Could not load bigrams_en.dat")
+}
+
+if let cData = try? Data(contentsOf: res.appendingPathComponent("charlm_en.dat"), options: .alwaysMapped),
+   let charLM = CharModel(data: cData) {
+    check(!charLM.looksLikeTypo("keyboard", cutoff: 0), "CharModel accepts 'keyboard'")
+    check(charLM.looksLikeTypo("keybkurd", cutoff: 0), "CharModel flags 'keybkurd'")
+} else {
+    check(false, "Could not load charlm_en.dat")
+}
+
+// MARK: 3. SwipeDecoder
+
+let qwertyRows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+let rowShifts: [CGFloat] = [0, 0.5, 1.5]
+let unit: CGFloat = 40
+var keyMap: [Character: CGPoint] = [:]
+for (r, row) in qwertyRows.enumerated() {
+    for (i, ch) in row.enumerated() {
+        keyMap[ch] = CGPoint(x: (CGFloat(i) + rowShifts[r] + 0.5) * unit, y: (CGFloat(r) + 0.5) * unit)
+    }
+}
+func syntheticSwipe(_ word: String) -> [CGPoint] {
+    let pts = word.compactMap { keyMap[$0] }
+    var dense: [CGPoint] = []
+    for i in 0..<(pts.count - 1) {
+        let a = pts[i], b = pts[i + 1]
+        for s in 0..<8 {
+            let t = CGFloat(s) / 8.0
+            dense.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+        }
+    }
+    if let last = pts.last { dense.append(last) }
+    return dense
+}
+let decoder = SwipeDecoder(keys: keyMap, unit: unit)
+for target in ["hello", "world", "keyboard", "autocorrect"] {
+    let top = decoder.decode(syntheticSwipe(target), lexicon: binLex, learned: [], limit: 3)
+    check(top.first?.lowercased() == target, "SwipeDecoder decodes '\(target)' (got \(top.first ?? "nil"))")
+}
+
+// MARK: 4. HangulComposer
+
+var hangul = HangulComposer()
+var out = ""
+for jamo in Array("ㅎㅏㄴㅏ") {
+    out += hangul.type(jamo)
+}
+out += hangul.text
+check(out == "하나", "HangulComposer composes ㅎㅏㄴㅏ -> 하나 (got \(out))")
+
+hangul.clear()
+var chicken = ""
+for jamo in Array("ㄷㅏㄹㄱㅏ") {
+    chicken += hangul.type(jamo)
+}
+chicken += hangul.text
+check(chicken == "달가", "HangulComposer splits double final ㄷㅏㄹㄱㅏ -> 달가 (got \(chicken))")
+
+hangul.deleteBackward()
+check(hangul.text == "ㄱ", "HangulComposer deleteBackward removes vowel leaving ㄱ (got \(hangul.text))")
+
+if failures > 0 {
+    print("Unit tests failed: \(failures) failure(s)")
+    exit(1)
+}
+print("All unit tests passed.")

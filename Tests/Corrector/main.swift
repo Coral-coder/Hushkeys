@@ -126,13 +126,26 @@ func square(_ word: String) -> [[Character: Float]] { taps(word, word.map { _ in
     fresh.learned.approve("teh")
     check("teh once put back after a fix", nil) { fresh.autocorrection(for: "teh", c) }
 
-    // Her own word in a several-slips fix: "autocorrect" isn't in the word list, so it's found only as hers.
+    // Her own word in a several-slips fix: "autocorrect" is now in the word list too, and works either way.
     let mine = Corrector()
     mine.lexicon = lexicon
     mine.learned.approve("autocorrect")
     c = light("the", nil, taps("autocotrext", [(-0.02, -0.14), (-0.27, 0.18), (0.02, -0.12), (-0.16, 0.20), (-0.03, 0.13),
         (-0.13, 0.26), (-0.57, -0.02), (-0.05, 0.03), (-0.58, -0.05), (0.57, 0.03), (-0.18, -0.18)]))
     check("autocotrext, with autocorrect one of her words", "autocorrect") { mine.autocorrection(for: "autocotrext", c) }
+
+    // Strong mode (the default since build 84): also covers rareShortSlip and touchFix on space.
+    func strong(_ previous: String?, _ previous2: String? = nil, _ t: [[Character: Float]]? = nil) -> TypingContext {
+        TypingContext(previous: previous, previous2: previous2, taps: t, readTouches: t != nil, light: false)
+    }
+    c = strong("in", nil, slips("tb", [1: (0.2, 0.6)]))
+    check("Strong: in tb -> the (rareShortSlip)", "the", c, "tb") { corrector.autocorrection(for: "tb", c) }
+    c = strong("the", nil, slips("keybkurd", [4: (0.4, -0.6)]))
+    check("Strong: keybkurd -> keyboard", "keyboard", c, "keybkurd") { corrector.autocorrection(for: "keybkurd", c) }
+    c = strong("these", nil, slips("typis", [3: (0.6, 0)]))
+    check("Strong: typis -> typos", "typos", c, "typis") { corrector.autocorrection(for: "typis", c) }
+    c = strong("most", nil, square("id"))
+    check("Strong: Most id the hit squarely stays", nil) { corrector.autocorrection(for: "id", c) }
 
     print("Autocorrect samples: \(passed) came out right, \(failed) didn't")
     try? FileManager.default.removeItem(at: Prefs.learnedWordsURL)

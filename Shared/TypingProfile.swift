@@ -21,6 +21,8 @@ enum TypingProfile {
         Prefs.keyContext = [:]
         Prefs.autoTuneCounts = [:]
         Prefs.autoTuneLast = ""
+        Prefs.autoTuneHistory = []
+        Prefs.autoTuneUndo = [:]
         let files = FileManager.default
         try? files.removeItem(at: Prefs.learnedWordsURL)
         if let group = files.containerURL(forSecurityApplicationGroupIdentifier: Bridge.appGroup) {
