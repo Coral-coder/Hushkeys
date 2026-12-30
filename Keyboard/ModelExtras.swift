@@ -168,8 +168,9 @@ extension KeyboardModel {
             }
         }
 
-        // 2. Single-word matches (curated slang/synonyms first, then Unicode name index with full stemming).
-        if cleanWord.count >= 2 {
+        // 2. Single-word matches (deferred if clause lookback is active and the trailing word is a filler word).
+        let deferFillerWord = allowClauseLookback && !cleanPrev.isEmpty && EmojiWords.fillerTailWords.contains(cleanWord)
+        if cleanWord.count >= 2, !deferFillerWord {
             add(lookupWord(cleanWord))
         }
 

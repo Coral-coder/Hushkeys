@@ -155,6 +155,9 @@ check(EmojiWords.contextMatches(in: ["i'm", "so", "tired", "right", "now"]).cont
 check(EmojiWords.contextMatches(in: ["love", "you", "so", "much"]).contains("❤️"), "Clause lookback 'love you so much' -> ❤️")
 check(EmojiWords.contextMatches(in: ["happy", "birthday", "to", "you"]).contains("🎂"), "Clause lookback 'happy birthday to you' -> 🎂")
 check(EmojiWords.contextMatches(in: ["that", "was", "so", "funny", "honestly"]).contains("😂"), "Clause lookback 'so funny honestly' -> 😂")
+check(EmojiWords.contextMatches(in: ["i'm", "so", "tired", "seriously"]).contains("🫩"), "Clause lookback 'so tired seriously' -> 🫩")
+check(EmojiWords.contextMatches(in: ["seriously"]).contains("🙄"), "Standalone filler 'seriously' still matches 🙄")
+check(EmojiWords.contextMatches(in: ["you", "are", "pretty"]).contains("😍"), "Standalone 'you are pretty' still matches 😍")
 check(EmojiWords.contextMatches(in: ["hope", "you", "feel", "better", "soon"]).contains("💐"), "Clause phrase 'feel better soon' -> 💐")
 check(EmojiWords.contextMatches(in: ["did", "you", "see", "what", "happened", "yesterday"]).isEmpty, "Clause lookback avoids noisy false positives")
 

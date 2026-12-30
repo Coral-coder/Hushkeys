@@ -58,10 +58,21 @@ enum EmojiWords {
             return out
         }
 
-        let direct = directAt(clean.count, allowWeakSingle: true)
-        if !direct.isEmpty { return direct }
+        // 1. Always prefer a direct multi-word phrase ending at the cursor ("feel better soon", "for real").
+        if clean.count >= 2 {
+            let directPhrase = phraseLookup(clean)
+            if !directPhrase.isEmpty { return directPhrase }
+        }
 
-        // Only look back past trailing filler words (pronouns, intensifiers, time adverbs) up to 3 words.
+        // 2. If the final word isn't a trailing filler word, return its direct single-word match.
+        let lastWord = clean[clean.count - 1]
+        let lastIsFiller = fillerTailWords.contains(lastWord)
+        if !lastIsFiller, lastWord.count >= 2 {
+            let directWord = wordLookup(lastWord)
+            if !directWord.isEmpty { return directWord }
+        }
+
+        // 3. Look back past up to 3 trailing filler words (pronouns, intensifiers, time adverbs).
         var end = clean.count - 1
         var stepped = 0
         while end >= 1, stepped < 3 {
@@ -71,6 +82,11 @@ enum EmojiWords {
             if !hit.isEmpty { return hit }
             end -= 1
             stepped += 1
+        }
+
+        // 4. Standalone fallback when a filler word itself has a meaning ("you are pretty", "seriously?").
+        if lastIsFiller, lastWord.count >= 2 {
+            return wordLookup(lastWord)
         }
         return []
     }
@@ -734,7 +750,7 @@ enum EmojiWords {
         nerd,geek,nerdy,geeky 🤓 💻 📚
         sus,suspicious,sketchy,shady 🤨 👀 🕵️ 🚩
         cap,lie,lying,liar 🧢 🤥 👀
-        nocap,fr,frfr,legit,valid,real,truth,honest 💯 🙌 ✅ 🔥
+        nocap,fr,frfr,legit,valid,truth 💯 🙌 ✅ 🔥
         slay,slaying,iconic,fierce,ate,legend,legendary,elite 💅 ✨ 👑 🔥
         vibe,vibes,vibing,aesthetic ✨ 😌 🪩 🌸
         mood,relatable 😌 🫠 💀 ✨
