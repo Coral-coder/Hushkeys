@@ -347,9 +347,9 @@ extension Prefs {
         set { defaults.set(newValue, forKey: "emojiSuggestions") }
     }
 
-    /// Dec 29 (her pick, build 88): a row of your most-used emoji above the letters. On by default.
+    /// Optional row of your most-used emoji above the letters. Off by default (turn on in Keys, layout and helpers).
     static var emojiRow: Bool {
-        get { defaults.object(forKey: "emojiRow") as? Bool ?? true }
+        get { defaults.object(forKey: "emojiRow") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "emojiRow") }
     }
 

@@ -201,7 +201,7 @@ struct KeyboardView: View {
             CandidateBar(model: model)
         } else {
         HStack(spacing: 0) {
-            let compactEmoji = model.suggestions.count > 3
+            let compactEmoji = model.suggestions.count > 3 && model.suggestions.contains(where: { $0.kind != .emoji })
             ForEach(Array(model.suggestions.enumerated()), id: \.offset) { index, suggestion in
                 if index > 0 {
                     Rectangle().fill(Color.hkSecondary.opacity(0.35)).frame(width: 1, height: 22)
