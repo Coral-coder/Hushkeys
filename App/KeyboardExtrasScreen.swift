@@ -117,20 +117,21 @@ struct KeyboardExtrasScreen: View {
                 }
                     .onChange(of: tone) { _, on in Prefs.toneCheck = on }
                 Toggle(isOn: $emoji) {
-                    InfoLabel("Emoji for words", "When on, the suggestion bar offers an emoji for words like lol or pizza. On by default.")
+                    InfoLabel("Emoji for words", "When on, the suggestion bar offers matching emoji as you type words, phrases, and sentences—personalized to your favorites and skin tones. On by default.")
                 }
                     .onChange(of: emoji) { _, on in Prefs.emojiSuggestions = on }
                 Toggle(isOn: $emojiRow) {
-                    InfoLabel("Emoji row", "When on, a row of the emoji you type most sits above the letters, and a tap types one. Hushkeys counts them on this iPhone only. The row shows once you've typed an emoji, and its order updates each time the keyboard opens. On by default.")
+                    InfoLabel("Always show emoji row", "When on, a fixed row of your most-used emoji sits above the letters. Off by default.")
                 }
                     .onChange(of: emojiRow) { _, on in Prefs.emojiRow = on }
-                Picker(selection: $emojiRowCount) {
-                    ForEach([6, 8, 10, 12], id: \.self) { Text("\($0)").tag($0) }
-                } label: {
-                    InfoLabel("Emoji in the row", "How many emoji the emoji row holds. 8 by default.")
+                if emojiRow {
+                    Picker(selection: $emojiRowCount) {
+                        ForEach([6, 8, 10, 12], id: \.self) { Text("\($0)").tag($0) }
+                    } label: {
+                        InfoLabel("Emoji in the row", "How many emoji the emoji row holds. 8 by default.")
+                    }
+                    .onChange(of: emojiRowCount) { _, count in Prefs.emojiRowCount = count }
                 }
-                .disabled(!emojiRow)
-                .onChange(of: emojiRowCount) { _, count in Prefs.emojiRowCount = count }
                 Toggle(isOn: $shake) {
                     InfoLabel("Shake to undo", "When on, shaking the phone takes back the last thing the keyboard typed. On by default.")
                 }

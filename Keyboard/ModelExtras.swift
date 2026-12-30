@@ -113,13 +113,44 @@ extension KeyboardModel {
     // MARK: Emoji for words
 
     /// Up to `limit` emoji suggestions for the current/finished word, considering trailing 2-3 word phrases,
-    /// autocorrect/completion fallbacks, the user's saved skin tones, and recents personalization.
-    func emojiSuggestions(for word: String, previousWords: [String] = [], fallbackWord: String? = nil,
-                          limit: Int = 2) -> [Suggestion] {
+    /// optional clause lookback past filler words ("so tired right now", "love you so much"), autocorrect and
+    /// completion fallbacks, the user's saved skin tones, and frequency/recents personalization.
+    func emojiSuggestions(
+        for word: String,
+        previousWords: [String] = [],
+        fallbackWords: [String] = [],
+        allowClauseLookback: Bool = false,
+        limit: Int = 2
+    ) -> [Suggestion] {
         guard emojiOn, limit > 0 else { return [] }
         let cleanWord = EmojiWords.normalize(word)
-        let cleanFallback = fallbackWord.map(EmojiWords.normalize)
-        guard cleanWord.count >= 2 || (cleanFallback?.count ?? 0) >= 2 else { return [] }
+        let cleanPrev = previousWords.map(EmojiWords.normalize).filter { !$0.isEmpty }
+        var cleanFallbacks: [String] = []
+        for fb in fallbackWords {
+            let n = EmojiWords.normalize(fb)
+            if n.count >= 2, n != cleanWord, !cleanFallbacks.contains(n) { cleanFallbacks.append(n) }
+        }
+        guard cleanWord.count >= 2 || !cleanFallbacks.isEmpty || (allowClauseLookback && !cleanPrev.isEmpty) else {
+            return []
+        }
+
+        func lookupPhrase(_ seq: [String]) -> [String] {
+            var hits = EmojiWords.emoji(forPhrase: seq)
+            for e in EmojiNameIndex.shared.emojis(forPhrase: seq, limit: 2) where !hits.contains(e) {
+                hits.append(e)
+            }
+            return hits
+        }
+
+        func lookupWord(_ w: String) -> [String] {
+            var hits = EmojiWords.emoji(for: w)
+            if w.count >= 3 {
+                for e in EmojiNameIndex.shared.emojis(for: w, limit: 3) where !hits.contains(e) {
+                    hits.append(e)
+                }
+            }
+            return hits
+        }
 
         var raw: [String] = []
         var seen = Set<String>()
@@ -128,29 +159,32 @@ extension KeyboardModel {
         }
 
         // 1. Multi-word phrase matches ("good morning", "happy birthday", "on my way", "ice cream", "polar bear").
-        if !previousWords.isEmpty {
+        if !cleanPrev.isEmpty {
             if !cleanWord.isEmpty {
-                let seq = previousWords + [cleanWord]
-                add(EmojiWords.emoji(forPhrase: seq))
-                add(EmojiNameIndex.shared.emojis(forPhrase: seq, limit: 2))
+                add(lookupPhrase(cleanPrev + [cleanWord]))
             }
-            if let fb = cleanFallback, !fb.isEmpty, fb != cleanWord {
-                let seq = previousWords + [fb]
-                add(EmojiWords.emoji(forPhrase: seq))
-                add(EmojiNameIndex.shared.emojis(forPhrase: seq, limit: 2))
+            for fb in cleanFallbacks {
+                add(lookupPhrase(cleanPrev + [fb]))
             }
         }
 
         // 2. Single-word matches (curated slang/synonyms first, then Unicode name index with full stemming).
         if cleanWord.count >= 2 {
-            add(EmojiWords.emoji(for: cleanWord))
-            if cleanWord.count >= 3 { add(EmojiNameIndex.shared.emojis(for: cleanWord, limit: 3)) }
+            add(lookupWord(cleanWord))
         }
 
-        // 3. Fallback word (autocorrect fix like "piza" -> "pizza" or completion like "birthd" -> "birthday").
-        if raw.count < limit, let fb = cleanFallback, fb.count >= 2, fb != cleanWord {
-            add(EmojiWords.emoji(for: fb))
-            if fb.count >= 3 { add(EmojiNameIndex.shared.emojis(for: fb, limit: 2)) }
+        // 3. Fallback words (autocorrect fix like "piza" -> "pizza" or completions like "birthd" -> "birthday").
+        if raw.count < limit {
+            for fb in cleanFallbacks {
+                add(lookupWord(fb))
+                if raw.count >= limit + 2 { break }
+            }
+        }
+
+        // 4. Clause lookback past trailing filler words ("I'm so tired right now", "love you so much!").
+        if raw.isEmpty, allowClauseLookback {
+            let full = cleanPrev + (cleanWord.isEmpty ? [] : [cleanWord])
+            add(EmojiWords.contextMatches(in: full, wordLookup: lookupWord, phraseLookup: lookupPhrase))
         }
 
         guard !raw.isEmpty else { return [] }
@@ -160,22 +194,32 @@ extension KeyboardModel {
         var toned: [String] = []
         var seenToned = Set<String>()
         for glyph in raw {
-            let applied = tones[glyph] ?? glyph
+            let applied = tones[glyph] ?? tones[glyph.replacingOccurrences(of: "\u{FE0F}", with: "")] ?? glyph
             if seenToned.insert(applied).inserted { toned.append(applied) }
         }
 
-        // Personalize: if the user recently used one of the matching emoji, float their favorite to slot #1.
-        let recents = Prefs.emojiRecents
-        if !recents.isEmpty, toned.count > 1 {
-            var rankByEmoji: [String: Int] = [:]
-            for (i, r) in recents.enumerated() where rankByEmoji[r] == nil { rankByEmoji[r] = i }
-            if toned.contains(where: { rankByEmoji[$0] != nil }) {
-                toned = toned.enumerated().sorted { a, b in
-                    let ra = rankByEmoji[a.element] ?? Int.max
-                    let rb = rankByEmoji[b.element] ?? Int.max
-                    if ra != rb { return ra < rb }
-                    return a.offset < b.offset
-                }.map(\.element)
+        // Personalize: float emoji the user actually uses (by tap count, then recency) ahead of unused ones.
+        if toned.count > 1 {
+            let counts = Prefs.emojiCounts
+            let recents = Prefs.emojiRecents
+            if !counts.isEmpty || !recents.isEmpty {
+                var recentRank: [String: Int] = [:]
+                for (i, r) in recents.enumerated() where recentRank[r] == nil { recentRank[r] = i }
+                let hasPersonalized = toned.contains { (counts[$0] ?? 0) > 0 || recentRank[$0] != nil }
+                if hasPersonalized {
+                    toned = toned.enumerated().sorted { a, b in
+                        let ca = counts[a.element] ?? 0
+                        let cb = counts[b.element] ?? 0
+                        let ra = recentRank[a.element]
+                        let rb = recentRank[b.element]
+                        let usedA = ca > 0 || ra != nil
+                        let usedB = cb > 0 || rb != nil
+                        if usedA != usedB { return usedA }
+                        if ca != cb { return ca > cb }
+                        if ra != rb { return (ra ?? Int.max) < (rb ?? Int.max) }
+                        return a.offset < b.offset
+                    }.map(\.element)
+                }
             }
         }
 
