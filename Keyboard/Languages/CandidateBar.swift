@@ -26,6 +26,10 @@ struct CandidateBar: View {
             }
             .padding(.horizontal, 4)
         }
+        // Since iOS 26 a scroll view blurs its content at its edges by default (the scroll edge effect, made for
+        // lists under toolbars). This row is the only scroll view in the bar, and its candidates came out
+        // blurred where the three plain suggestions never did, so the effect is off here on every edge.
+        .scrollEdgeEffectHidden(true, for: .all)
         // New candidates start from the left again.
         .id(model.suggestions.prefix(3).map(\.text).joined(separator: "\u{1F}") + "\(model.suggestions.count)")
     }
