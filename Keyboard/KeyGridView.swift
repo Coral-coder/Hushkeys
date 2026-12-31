@@ -1725,7 +1725,7 @@ final class KeyGridView: UIView {
     private func showAlternates(_ state: TouchState) {
         guard state.mode == .tap, let k = state.key else { return }
         let isLanguage = keys[k].spec.kind == .language
-        let options = isLanguage ? config.languageChoices
+        var options = isLanguage ? config.languageChoices
             : Layouts.alternates(for: keys[k].spec.kind, shifted: config.shift != .off, language: config.language)
         guard !options.isEmpty else { return }
         state.mode = .alternates
@@ -1738,7 +1738,21 @@ final class KeyGridView: UIView {
         if isLanguage { cell = max(24, min(max(key.width, 44), (bounds.width - 4) / CGFloat(options.count))) }
         let width = cell * CGFloat(options.count)
         var x = key.midX - cell / 2
-        if x + width > bounds.width - 2 { x = max(2, bounds.width - 2 - width) }
+        if x + width > bounds.width - 2 {
+            var isPinyinLetter = false
+            if case .letter = keys[k].spec.kind {
+                isPinyinLetter = config.language.input == .pinyinSimplified || config.language.input == .pinyinTraditional
+            }
+            if isPinyinLetter, options.count > 1 {
+                // Pinyin tones on a key near the right edge (u, i, o): the list opens to the left instead, the
+                // tones still in order (ō ó ǒ ò) and the key's own letter last, under the finger, so letting go
+                // without moving types the plain letter as it does on the keys further left.
+                options = Array(options.dropFirst()) + [options[0]]
+                x = max(2, key.midX + cell / 2 - width)
+            } else {
+                x = max(2, bounds.width - 2 - width)
+            }
+        }
         alternates.frame = CGRect(x: x, y: key.minY - key.height - 8, width: width, height: key.height + 4)
         alternates.show(options, cellWidth: cell)
         _ = alternates.select(atX: alternates.convert(state.start, from: self).x)

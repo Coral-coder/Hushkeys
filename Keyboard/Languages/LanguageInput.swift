@@ -11,6 +11,9 @@ final class CompositionState {
     var romaji = RomajiComposer()
     /// Chinese: pinyin letters and ' marks.
     var pinyin = ""
+    /// Chinese: a tone was picked from a held vowel, so the word being typed is pinyin written out (nǐ). Its
+    /// other letters go in as letters until the word ends (space, return, punctuation, delete, cursor move).
+    var pinyinWritten = false
     /// What the text field shows as marked (underlined) text right now.
     var marked = ""
     var candidates: [CompositionCandidate] = []
@@ -55,6 +58,7 @@ final class CompositionState {
         hangulShown = ""
         romaji.clear()
         pinyin = ""
+        pinyinWritten = false
         marked = ""
         candidates = []
     }
@@ -196,11 +200,24 @@ extension KeyboardModel {
                 finishComposition()
                 return false
             }
+            // A word that already has a tone mark is pinyin written out: its other letters go in as letters.
+            if !composition.isComposing, composition.pinyinWritten || wordHasPinyinTone { return false }
             if composition.pinyin.count >= 40 { commitAll(best: true) }
             composition.pinyin += key
             showComposition()
             return true
         }
+    }
+
+    /// Chinese: the letters right before the cursor (with ' marks) already hold a tone mark or ü from a held
+    /// vowel, so the word is pinyin written out and not letters waiting to become characters.
+    private var wordHasPinyinTone: Bool {
+        guard let before = proxy()?.documentContextBeforeInput else { return false }
+        for character in before.reversed() {
+            if KeyboardLanguages.pinyinToneLetters.contains(String(character)) { return true }
+            guard character == "'" || (character.isASCII && character.isLetter) else { return false }
+        }
+        return false
     }
 
     /// A key that types text (punctuation, digits, ' or ー). Returns true when it was used by the composition.
@@ -225,7 +242,26 @@ extension KeyboardModel {
             commitAll(best: true)
             return false
         case .pinyinSimplified, .pinyinTraditional:
-            guard c.isComposing else { return false }
+            // Held on a key and let go on the key's own letter: the letter, as a tap types it.
+            if text.count == 1, let first = text.first, first.isASCII, first.isLetter { return composeLetter(text) }
+            // A tone picked from a held vowel (nǐ): this word is pinyin written out. The letters composed so
+            // far stay as letters, the toned letter goes in after them, and no characters are offered for it.
+            if KeyboardLanguages.pinyinToneLetters.contains(text) {
+                guard c.isComposing else {
+                    c.pinyinWritten = true
+                    return false
+                }
+                commitMarked(c.pinyin + text)
+                c.reset()
+                c.pinyinWritten = true
+                clearWordState()
+                return true
+            }
+            guard c.isComposing else {
+                // Anything but the ' between syllables ends a word written out in pinyin.
+                if text != "'" { c.pinyinWritten = false }
+                return false
+            }
             if text == "'" {
                 if c.pinyin.last != "'" {
                     c.pinyin += "'"
@@ -254,6 +290,7 @@ extension KeyboardModel {
             if c.isComposing {
                 commitAll(best: true)
             } else {
+                c.pinyinWritten = false
                 proxy()?.insertText(" ")
                 clearWordState()
                 if layer == .symbols || layer == .moreSymbols { layer = .letters }
@@ -274,7 +311,10 @@ extension KeyboardModel {
             c.hangulShown = ""
             return false
         case .kana, .pinyinSimplified, .pinyinTraditional:
-            guard c.isComposing else { return false }
+            guard c.isComposing else {
+                c.pinyinWritten = false
+                return false
+            }
             commitAll(best: false)
             return true
         }
@@ -308,7 +348,11 @@ extension KeyboardModel {
             showComposition()
             return true
         case .pinyinSimplified, .pinyinTraditional:
-            guard c.isComposing else { return false }
+            guard c.isComposing else {
+                // After a delete, the text before the cursor says whether the word still has a tone mark.
+                c.pinyinWritten = false
+                return false
+            }
             if !c.pinyin.isEmpty { c.pinyin.removeLast() }
             showComposition()
             return true

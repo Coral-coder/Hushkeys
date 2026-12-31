@@ -143,6 +143,18 @@ enum KeyboardLanguages {
         spellCheck: "en")
 
     static let qwerty = ["q w e r t y u i o p", "a s d f g h j k l", "z x c v b n m"]
+
+    /// Pinyin: hold a vowel for its four tones, in tone order. v stands for ü (lv, nv), so it holds ü and its tones.
+    static let pinyinTones: [String: [String]] = [
+        "a": ["ā", "á", "ǎ", "à"],
+        "e": ["ē", "é", "ě", "è"],
+        "i": ["ī", "í", "ǐ", "ì"],
+        "o": ["ō", "ó", "ǒ", "ò"],
+        "u": ["ū", "ú", "ǔ", "ù"],
+        "v": ["ü", "ǖ", "ǘ", "ǚ", "ǜ"],
+    ]
+    /// Every letter a hold on a pinyin key can type, apart from the key's own letter.
+    static let pinyinToneLetters: Set<String> = Set(pinyinTones.values.flatMap { $0 })
     static let qwertz = ["q w e r t z u i o p", "a s d f g h j k l", "y x c v b n m"]
 
     static let all: [KeyboardLanguage] = [
@@ -494,11 +506,13 @@ enum KeyboardLanguages {
         KeyboardLanguage(
             id: "zh-Hans-pinyin", name: "Chinese, Simplified (Pinyin)", nativeName: "简体中文", shortLabel: "简",
             rows: ["q w e r t y u i o p", "a s d f g h j k l", "z x c v b n m '"],
+            alternates: pinyinTones,
             punctuationAlternates: ["，": [",", "、", "；", "："], "。": [".", "？", "！", "…"]],
             input: .pinyinSimplified, shiftMode: .none, spellCheck: nil, comma: "，", period: "。"),
         KeyboardLanguage(
             id: "zh-Hant-pinyin", name: "Chinese, Traditional (Pinyin)", nativeName: "繁體中文", shortLabel: "繁",
             rows: ["q w e r t y u i o p", "a s d f g h j k l", "z x c v b n m '"],
+            alternates: pinyinTones,
             punctuationAlternates: ["，": [",", "、", "；", "："], "。": [".", "？", "！", "…"]],
             input: .pinyinTraditional, shiftMode: .none, spellCheck: nil, comma: "，", period: "。"),
     ]

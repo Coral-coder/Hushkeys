@@ -22,8 +22,8 @@ narrower keys; extra letters go on long-press.
 | Hindi | InScript, second layer on shift | spelling where iOS has a checker |
 | Korean | 2-set (Dubeolsik), double consonants on shift | jamo compose into syllables as you type |
 | Japanese | QWERTY romaji + ー | romaji → kana, kanji/kana candidates from the bundled dictionary |
-| Chinese, Simplified | QWERTY pinyin + ' | candidates from the bundled dictionary |
-| Chinese, Traditional | QWERTY pinyin + ' | candidates from the bundled dictionary (converted with OpenCC) |
+| Chinese, Simplified | QWERTY pinyin + ', tones on long-press of a e i o u, and of v for ü | candidates from the bundled dictionary; a word with a tone mark stays pinyin as typed (nǐ hǎo) |
+| Chinese, Traditional | QWERTY pinyin + ', tones on long-press as for Simplified | candidates from the bundled dictionary (converted with OpenCC); a word with a tone mark stays pinyin as typed |
 
 "Spelling" means Apple's on-device checker (`UITextChecker`) for that language, used for autocorrect and
 suggestions only when the phone has it. Swipe typing and the bundled word list stay English-only.
