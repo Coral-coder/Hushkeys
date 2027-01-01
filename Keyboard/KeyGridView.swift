@@ -191,6 +191,8 @@ final class KeyGridView: UIView {
     private final class TouchState {
         var key: Int?
         var start: CGPoint
+        /// Where the finger was at its last sample (the iPhone Duo's jump check reads it).
+        var last: CGPoint
         var points: [CGPoint]
         var mode: Mode = .tap
         var committed = false
@@ -215,7 +217,7 @@ final class KeyGridView: UIView {
         var segmentOpenStart = false
         var onSpace = false
         var sentenceWords = 0
-        init(start: CGPoint) { self.start = start; self.points = [start] }
+        init(start: CGPoint) { self.start = start; self.last = start; self.points = [start] }
     }
 
     private var touches: [ObjectIdentifier: TouchState] = [:]
@@ -1230,77 +1232,85 @@ final class KeyGridView: UIView {
             state.lagMs = max(0, Int((CACurrentMediaTime() - touch.timestamp) * 1000))
             if state.lagMs > 50 { Self.tally.slow += 1 }
             Self.tally.maxLagMs = max(Self.tally.maxLagMs, state.lagMs)
-            likelyMovedFrom = nil
-            guard let k = keyIndex(at: point, landing: true) else {
-                state.mode = .inert
-                diag("no keys laid out yet, press dropped", problem: true)
-                continue
+            land(state, at: point, with: event)
+        }
+    }
+
+    /// A finger has come down at `point`: finds its key and starts whatever that key does on touch (delete,
+    /// shift and the globe act at once; a letter shows its popup and may arm its hold).
+    /// `again`: the same press, read a second time where it jumped to (the iPhone Duo only, see `jumped`).
+    private func land(_ state: TouchState, at point: CGPoint, with event: UIEvent?, again: Bool = false) {
+        likelyMovedFrom = nil
+        guard let k = keyIndex(at: point, landing: true) else {
+            state.mode = .inert
+            diag("no keys laid out yet, press dropped", problem: true)
+            return
+        }
+        if config.writing, case .letter = keys[k].spec.kind {
+            // Writing: a finger on the pad starts a stroke, read as a letter when it lifts.
+            state.mode = .stroke
+            state.cancelHold()
+            bringSubviewToFront(trail)
+            trail.begin(at: point)
+            return
+        }
+        state.key = k
+        let kind = keys[k].spec.kind
+        if config.diagnostics {
+            // Where the finger landed in the keys' own space, so a log shows a finger that lands on one key
+            // as drawn but is read on another.
+            state.notes.append("finger at x \(Int(point.x)) y \(Int(point.y)) of \(Int(bounds.width))x\(Int(bounds.height))")
+            if let from = likelyMovedFrom {
+                state.notes.append("likelier next letter than \(diagName(from))")
+            } else if let under = owner(of: point) {
+                if under != k { state.notes.append("calibration moved it from \(diagName(under))") }
+            } else {
+                state.notes.append("landed outside the keys, nearest is \(diagName(k))")
             }
-            if config.writing, case .letter = keys[k].spec.kind {
-                // Writing: a finger on the pad starts a stroke, read as a letter when it lifts.
-                state.mode = .stroke
-                state.cancelHold()
-                bringSubviewToFront(trail)
-                trail.begin(at: point)
-                continue
+            if touches.count > 1 { state.notes.append("\(touches.count) fingers down") }
+        }
+        if kind == .delete || kind == .shift || kind == .globe {
+            Self.tally.pressedOnDown += 1
+            diag("\(diagName(k)) on touch  lag \(state.lagMs)ms" + diagNotes(state), problem: state.lagMs > 50)
+        }
+        // A press read again where it jumped to (the iPhone Duo) has already clicked once.
+        if !again { host?.keyDown(kind) }
+        keys[k].view.setPressed(true)
+        if config.heatAtFinger { stampSpot(at: point) } else { countHeat(k) }
+        if let name = Self.calibrationName(kind) {
+            let v = keys[k].visual
+            host?.noteKeyTap(name, dx: Double((point.x - v.midX) / max(unit, 1)),
+                             dy: Double((point.y - v.midY) / max(config.rowHeight, 1)),
+                             isLetter: { if case .letter = kind { return true }; return false }())
+        }
+        host?.keyTouched(kind == .shift ? "shift" : (kind.isCharacter ? "letter" : "key"))
+        switch kind {
+        case .globe:
+            state.mode = .globe
+            host?.globe(from: self, with: event)
+        case .delete:
+            state.mode = .delete
+            strokeDeleted()
+            host?.deleteBackward(word: false)
+            startRepeating(state)
+        case .shift:
+            state.mode = .inert
+            let double = lastShiftTap.map { Date().timeIntervalSince($0) < 0.35 } ?? false
+            lastShiftTap = double ? nil : Date()
+            host?.shiftTapped(double: double)
+        case .space:
+            scheduleHold(state, after: 0.45) { [weak self] in self?.enterCursorMode(state) }
+        case .letter, .text:
+            showPopup(for: k)
+            if !Layouts.alternates(for: kind, shifted: config.shift != .off, language: config.language).isEmpty {
+                scheduleHold(state, after: 0.38) { [weak self] in self?.showAlternates(state) }
             }
-            state.key = k
-            let kind = keys[k].spec.kind
-            if config.diagnostics {
-                // Where the finger landed in the keys' own space, so a log shows a finger that lands on one key
-                // as drawn but is read on another.
-                state.notes.append("finger at x \(Int(point.x)) y \(Int(point.y)) of \(Int(bounds.width))x\(Int(bounds.height))")
-                if let from = likelyMovedFrom {
-                    state.notes.append("likelier next letter than \(diagName(from))")
-                } else if let under = owner(of: point) {
-                    if under != k { state.notes.append("calibration moved it from \(diagName(under))") }
-                } else {
-                    state.notes.append("landed outside the keys, nearest is \(diagName(k))")
-                }
-                if touches.count > 1 { state.notes.append("\(touches.count) fingers down") }
+        case .language:
+            if config.languageChoices.count > 1 {
+                scheduleHold(state, after: 0.45) { [weak self] in self?.showAlternates(state) }
             }
-            if kind == .delete || kind == .shift || kind == .globe {
-                Self.tally.pressedOnDown += 1
-                diag("\(diagName(k)) on touch  lag \(state.lagMs)ms" + diagNotes(state), problem: state.lagMs > 50)
-            }
-            host?.keyDown(kind)
-            keys[k].view.setPressed(true)
-            if config.heatAtFinger { stampSpot(at: point) } else { countHeat(k) }
-            if let name = Self.calibrationName(kind) {
-                let v = keys[k].visual
-                host?.noteKeyTap(name, dx: Double((point.x - v.midX) / max(unit, 1)),
-                                 dy: Double((point.y - v.midY) / max(config.rowHeight, 1)),
-                                 isLetter: { if case .letter = kind { return true }; return false }())
-            }
-            host?.keyTouched(kind == .shift ? "shift" : (kind.isCharacter ? "letter" : "key"))
-            switch kind {
-            case .globe:
-                state.mode = .globe
-                host?.globe(from: self, with: event)
-            case .delete:
-                state.mode = .delete
-                strokeDeleted()
-                host?.deleteBackward(word: false)
-                startRepeating(state)
-            case .shift:
-                state.mode = .inert
-                let double = lastShiftTap.map { Date().timeIntervalSince($0) < 0.35 } ?? false
-                lastShiftTap = double ? nil : Date()
-                host?.shiftTapped(double: double)
-            case .space:
-                scheduleHold(state, after: 0.45) { [weak self] in self?.enterCursorMode(state) }
-            case .letter, .text:
-                showPopup(for: k)
-                if !Layouts.alternates(for: kind, shifted: config.shift != .off, language: config.language).isEmpty {
-                    scheduleHold(state, after: 0.38) { [weak self] in self?.showAlternates(state) }
-                }
-            case .language:
-                if config.languageChoices.count > 1 {
-                    scheduleHold(state, after: 0.45) { [weak self] in self?.showAlternates(state) }
-                }
-            case .ret, .layer, .t9, .t9Next:
-                break
-            }
+        case .ret, .layer, .t9, .t9Next:
+            break
         }
     }
 
@@ -1308,6 +1318,12 @@ final class KeyGridView: UIView {
         for touch in set {
             guard let state = touches[ObjectIdentifier(touch)] else { continue }
             let point = touch.location(in: self)
+            if state.mode == .tap, !state.committed, let jump = jumped(state, touch, with: event) {
+                reland(state, at: point, jump: jump, with: event)
+                state.last = point
+                continue
+            }
+            state.last = point
             switch state.mode {
             case .tap:
                 // Already typed because another finger came down: this finger lifting changes nothing.
@@ -1369,6 +1385,9 @@ final class KeyGridView: UIView {
     override func touchesEnded(_ set: Set<UITouch>, with event: UIEvent?) {
         for touch in set {
             guard let state = touches.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
+            if state.mode == .tap, !state.committed, let jump = jumped(state, touch, with: event) {
+                reland(state, at: touch.location(in: self), jump: jump, with: event)
+            }
             state.cancelHold()
             state.repeatTimer?.invalidate()
             switch state.mode {
@@ -1433,6 +1452,42 @@ final class KeyGridView: UIView {
             if let k = state.key { keys[k].view.setPressed(false) }
             if touches.values.allSatisfy({ $0.mode != .tap }) { popup.isHidden = true }
         }
+    }
+
+    /// The iPhone Duo only (no other iPhone is touched by this). How far this press's position jumped between
+    /// two samples in a row, when that is farther than a key's width, and nil otherwise.
+    ///
+    /// On the open Duo, upright after a turn, one press on backspace typed "NL": the only way these keys type
+    /// those capitals is the word list's "NL" as a swiped word, which takes a slide that starts by N and ends
+    /// by L. L is the letter nearest backspace, and N sits about one sideways-minus-upright width (146 pt) to
+    /// its left. So the press was handed to the keys by N, and its next sample was on backspace, where the
+    /// finger was. A finger can't cross a key between two samples (they come 8 to 17 ms apart), so a jump that
+    /// far is the same press reported in the wrong place first. Why iOS reports it there isn't known.
+    ///
+    /// The first sample since the last one these keys saw is the one compared, so samples that arrive late
+    /// and bundled (a busy moment) still count one by one and a real, fast slide is left alone.
+    private func jumped(_ state: TouchState, _ touch: UITouch, with event: UIEvent?) -> CGFloat? {
+        guard DuoScreen.isDuo else { return nil }
+        let next = (event?.coalescedTouches(for: touch)?.first ?? touch).location(in: self)
+        let jump = hypot(next.x - state.last.x, next.y - state.last.y)
+        return jump > max(unit, 44) ? jump : nil
+    }
+
+    /// The iPhone Duo only: a press that jumped (see `jumped`) is read again where it jumped to, as if it had
+    /// come down there. What it had started on the key it was first read on (the pressed look, the popup, a
+    /// pending hold) is dropped, and nothing was typed for it yet.
+    private func reland(_ state: TouchState, at point: CGPoint, jump: CGFloat, with event: UIEvent?) {
+        state.cancelHold()
+        if let k = state.key, keys.indices.contains(k) { keys[k].view.setPressed(false) }
+        popup.isHidden = true
+        if config.diagnostics {
+            state.notes.append("jumped \(Int(jump))pt between two samples from \(diagName(state.key)), read again where it went")
+        }
+        state.key = nil
+        state.start = point
+        state.last = point
+        state.points = [point]
+        land(state, at: point, with: event, again: true)
     }
 
     override func touchesCancelled(_ set: Set<UITouch>, with event: UIEvent?) {
