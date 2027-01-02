@@ -5,13 +5,16 @@ import Foundation
 /// models screen (SpeechModelPrefs):
 /// - NVIDIA Parakeet TDT (Core ML, through FluidAudio), the default. It downloads once, then runs offline.
 /// - Apple's SFSpeechRecognizer, on-device only.
-/// - A Whisper model you downloaded from Hugging Face (WhisperKit).
+/// - A model you downloaded from Hugging Face: Whisper (WhisperKit) or another Parakeet (FluidAudio).
 /// If your pick can't run (its files are gone, say), Parakeet writes the text and the reason is saved in
 /// SpeechModelPrefs.fallbackNote for the screen to show.
 actor Transcriber {
     private var manager: AsrManager?
     private var whisper: WhisperEngine?
     private var whisperID: String?
+    /// A downloaded Parakeet, loaded from its own folder.
+    private var localParakeet: AsrManager?
+    private var localParakeetID: String?
 
     /// The engine that wrote, or will write, the last take.
     private(set) var activeEngine: SpeechEngineChoice = .parakeet
@@ -43,6 +46,7 @@ actor Transcriber {
                 try await prepareParakeet()
             } else if AppleSpeechEngine.runsOnDevice {
                 await dropWhisper()
+                await dropLocalParakeet()
                 await dropParakeet()
                 activeEngine = .apple
             } else {
@@ -53,11 +57,15 @@ actor Transcriber {
         case .downloaded:
             guard let model = resolved.model else { try await prepareParakeet(); return }
             do {
-                try await prepareWhisper(model)
+                switch model.kind {
+                case .whisper: try await prepareWhisper(model)
+                case .parakeet: try await prepareLocalParakeet(model)
+                }
             } catch {
                 SpeechModelPrefs.fallbackNote = "\(model.displayName) didn't load (\(error.localizedDescription)), "
                     + "so Parakeet is writing your text."
                 await dropWhisper()
+                await dropLocalParakeet()
                 try await prepareParakeet()
             }
         }
@@ -70,14 +78,12 @@ actor Transcriber {
         case .apple:
             return try await AppleSpeechEngine.transcribe(samples)
         case .downloaded:
-            guard let whisper else { return "" }
-            return try await whisper.transcribe(samples)
+            if let whisper { return try await whisper.transcribe(samples) }
+            if let localParakeet { return try await LocalParakeet.transcribe(samples, with: localParakeet) }
+            return ""
         case .parakeet:
             guard let manager else { return "" }
-            // Each take is independent, so it starts from a fresh decoder state.
-            var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
-            let result = try await manager.transcribe(samples, decoderState: &state)
-            return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return try await LocalParakeet.transcribe(samples, with: manager)
         }
     }
 
@@ -85,6 +91,7 @@ actor Transcriber {
 
     private func prepareParakeet() async throws {
         await dropWhisper()
+        await dropLocalParakeet()
         activeEngine = .parakeet
         guard manager == nil else { return }
         // .v3 is multilingual (25 European languages, so German works); .v2 is English only.
@@ -104,6 +111,20 @@ actor Transcriber {
             whisperID = model.id
         }
         // Only one big model in memory at a time.
+        await dropLocalParakeet()
+        await dropParakeet()
+        activeEngine = .downloaded
+    }
+
+    private func prepareLocalParakeet(_ model: DownloadedSpeechModel) async throws {
+        if localParakeetID != model.id || localParakeet == nil {
+            await dropLocalParakeet()
+            localParakeet = try await LocalParakeet.load(folder: SpeechModelFiles.folder(for: model.id),
+                                                         flavor: model.flavor)
+            localParakeetID = model.id
+        }
+        // Only one big model in memory at a time.
+        await dropWhisper()
         await dropParakeet()
         activeEngine = .downloaded
     }
@@ -113,6 +134,13 @@ actor Transcriber {
         await whisper.unload()
         self.whisper = nil
         whisperID = nil
+    }
+
+    private func dropLocalParakeet() async {
+        guard let localParakeet else { return }
+        await localParakeet.cleanup()
+        self.localParakeet = nil
+        localParakeetID = nil
     }
 
     private func dropParakeet() async {
