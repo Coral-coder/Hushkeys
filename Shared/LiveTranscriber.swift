@@ -17,7 +17,16 @@ final class LiveTranscriber {
 
     /// Starts a take. Feed the returned feeder from the audio thread with buffers in `inputFormat`.
     func start(inputFormat: AVAudioFormat) async throws -> AnalyzerFeeder {
-        let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
+        // The live words follow the keyboard's language. On the iPhone's own language this is as it always was.
+        let keyboard = Prefs.currentLanguage
+        let locale: Locale
+        if DictationLocales.isPhoneLanguage(keyboard) {
+            locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
+        } else {
+            // No live words in the wrong language: the engine that writes the final text still types it all.
+            guard let found = await DictationLocales.newer(for: keyboard) else { throw Failure.modelNotInstalled }
+            locale = found
+        }
         let installed = await SpeechTranscriber.installedLocales
         guard installed.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) else {
             throw Failure.modelNotInstalled

@@ -17,8 +17,15 @@ enum AppleSpeechEngine {
         }
     }
 
+    /// Apple's recognizer for the keyboard's language when this iPhone can run it, or for the iPhone's own
+    /// language (as before) when the keyboard is on that one or its language isn't on this iPhone.
     static func recognizer() -> SFSpeechRecognizer? {
-        SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        let keyboard = Prefs.currentLanguage
+        if !DictationLocales.isPhoneLanguage(keyboard),
+           let recognizer = DictationLocales.onDeviceRecognizer(for: keyboard) {
+            return recognizer
+        }
+        return SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     }
 
     static var isAuthorized: Bool { SFSpeechRecognizer.authorizationStatus() == .authorized }

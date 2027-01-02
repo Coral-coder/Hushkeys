@@ -29,6 +29,18 @@ final class InKeyboardDictation {
     private var startID = 0
     /// Listen with the newer speech model alone instead of two, when the keyboard is short of memory.
     var singleModel = false
+
+    /// Why a take is listening in the iPhone's language when the keyboard is on another one.
+    enum LanguageFallback {
+        /// Apple has dictation for the keyboard's language, but its files aren't on this iPhone yet.
+        case needsDownload
+        /// Apple has no on-device dictation for the keyboard's language.
+        case noModel
+    }
+    /// Set by `start` when the keyboard's language has no dictation on this iPhone, so the iPhone's own
+    /// language is listening in its place; nil when the take listens in the language it was asked for.
+    private(set) var languageFallback: LanguageFallback?
+    private struct LanguageMissing: Error { let fallback: LanguageFallback }
     /// How likely a lowercase word is after the one before (from the keyboard's corrector), for the blend.
     var score: ((String, String?) -> Float)? {
         get { blended.score }
@@ -40,38 +52,35 @@ final class InKeyboardDictation {
     /// calls made inside a keyboard, which closed it in builds 14 to 17. Not checked yet still tries.
     static var micGranted: Bool { Prefs.appSawMicAllowed != false }
 
-    func start() async throws {
+    /// `language`: the keyboard's language when it isn't the iPhone's own (see KeyboardModel.dictationLanguage),
+    /// so dictation listens in that one. When this iPhone has no dictation for it, the iPhone's own language
+    /// stands in and `languageFallback` says why.
+    func start(language: String? = nil) async throws {
         startID += 1
         let id = startID
         MicTrace.step("checking permissions")
         guard Self.micGranted else { throw Failure.noMicPermission }
         guard let host else { throw Failure.noHostView }
         usingBlend = false
+        languageFallback = nil
         if Prefs.blendStarting {
             // The last blended take never heard a word: the keyboard closed while it started. Step aside.
             Prefs.blendStarting = false
             Prefs.blendStoodDown = true
             KeyboardHealth.appendNow("Blended dictation turned itself off: the keyboard closed while it was starting")
         }
-        if Prefs.blendSpeechModels, !Prefs.blendStoodDown {
-            MicTrace.step(singleModel ? "starting the newer speech model alone (memory is tight)" : "starting the blended speech models")
-            Prefs.blendStarting = true
-            blended.onText = { [weak self] text in self?.onLiveText?(text) }
-            blended.onFirstWords = { Prefs.blendStarting = false }
+        if let language {
             do {
-                try await blended.start(single: singleModel)
-                usingBlend = true
-            } catch {
-                // Called off while the models started: cancel() already cleaned up, and nothing else may start.
+                try await startEngines(language: language, id: id)
+            } catch let missing as LanguageMissing {
+                // Called off meanwhile: cancel() already cleaned up, and nothing else may start.
                 guard id == startID else { throw CancellationError() }
-                Prefs.blendStarting = false
-                MicTrace.step("blended speech unavailable (\(error)), using Apple's dictation model")
+                MicTrace.step("no dictation for \(language) on this iPhone (\(missing.fallback)), listening in the iPhone's language")
+                try await startEngines(language: nil, id: id)
+                languageFallback = missing.fallback
             }
-        }
-        if !usingBlend {
-            MicTrace.step("starting speech recognition")
-            words.onText = { [weak self] text in self?.onLiveText?(text) }
-            try words.start()
+        } else {
+            try await startEngines(language: nil, id: id)
         }
         MicTrace.step("speech recognition ready")
         let meter = LevelMeter { [weak self] value in
@@ -91,6 +100,40 @@ final class InKeyboardDictation {
             capture.onSamples = nil
             await stopEngines()
             throw error
+        }
+    }
+
+    /// Starts the blended models, or Apple's older recognizer when they can't start. With a `language`,
+    /// throws LanguageMissing when neither has that language on this iPhone.
+    private func startEngines(language: String?, id: Int) async throws {
+        usingBlend = false
+        var blendSaid: BlendedRecognizer.Failure?
+        if Prefs.blendSpeechModels, !Prefs.blendStoodDown {
+            MicTrace.step(singleModel ? "starting the newer speech model alone (memory is tight)" : "starting the blended speech models")
+            Prefs.blendStarting = true
+            blended.onText = { [weak self] text in self?.onLiveText?(text) }
+            blended.onFirstWords = { Prefs.blendStarting = false }
+            do {
+                try await blended.start(single: singleModel, language: language)
+                usingBlend = true
+            } catch {
+                // Called off while the models started: cancel() already cleaned up, and nothing else may start.
+                guard id == startID else { throw CancellationError() }
+                Prefs.blendStarting = false
+                blendSaid = error as? BlendedRecognizer.Failure
+                MicTrace.step("blended speech unavailable (\(error)), using Apple's dictation model")
+            }
+        }
+        guard !usingBlend else { return }
+        MicTrace.step("starting speech recognition")
+        words.onText = { [weak self] text in self?.onLiveText?(text) }
+        do {
+            try words.start(language: language)
+        } catch let failure as KeyboardRecognizer.Failure
+                    where language != nil && (failure == .noLanguage || failure == .notOnDevice) {
+            // Apple has a model for the language that isn't on this iPhone, or has none for it at all.
+            let downloadable = blendSaid == .notInstalled || failure == .notOnDevice
+            throw LanguageMissing(fallback: downloadable ? .needsDownload : .noModel)
         }
     }
 

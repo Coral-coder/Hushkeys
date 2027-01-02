@@ -319,7 +319,8 @@ final class DictationSession: ObservableObject {
     private func startLive() {
         guard let format = inputFormat else { return }
         Bridge.publishPartial("")
-        usingParakeetLive = parakeetLiveReady
+        // The streaming model is English only: on another keyboard language Apple's live words stand in.
+        usingParakeetLive = parakeetLiveReady && DictationLanguage.code(of: Prefs.currentLanguage) == "en"
         if usingParakeetLive {
             // One task feeds the model, so chunks arrive in order and never overlap.
             let (stream, feed) = AsyncStream<[Float]>.makeStream()

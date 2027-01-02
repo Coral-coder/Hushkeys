@@ -162,9 +162,11 @@ extension KeyboardModel {
         listeningLocally = true
         startingLocally = true
         dropAppTranscript = false
+        let spoken = dictationLanguage
+        let keyboardLanguage = language
         Task {
             do {
-                try await local.start()
+                try await local.start(language: spoken)
                 guard take == takeID else {
                     // Called off while the mic was opening (a tap, a sent message, the keyboard closing). That
                     // cancel can land before the recorder exists, so the mic may have opened after it: close it
@@ -177,6 +179,11 @@ extension KeyboardModel {
                 MicTrace.step("listening")
                 Prefs.clearKeyboardMicProblem()
                 watchMemoryWhileListening()
+                // The keyboard's language has no dictation on this iPhone: the mic is open in the iPhone's
+                // own language, and this says so and where to get the model.
+                if let fallback = local.languageFallback {
+                    showNotice(Self.languageNotice(fallback, for: keyboardLanguage), seconds: 8, whileListening: true)
+                }
             } catch {
                 // Called off by a tap or a sent message: not a problem, and nothing else to start.
                 guard take == takeID else { return }
@@ -225,13 +232,58 @@ extension KeyboardModel {
         }
     }
 
-    private func showNotice(_ text: String, seconds: Double = 5) {
+    /// `whileListening`: the notice shows above the keys during a take too, in place of "Listening".
+    private func showNotice(_ text: String, seconds: Double = 5, whileListening: Bool = false) {
         micNotice = text
+        micNoticeWhileListening = whileListening
         noticeClear?.cancel()
         noticeClear = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
             self?.micNotice = nil
+            self?.micNoticeWhileListening = false
+        }
+    }
+
+    /// The keyboard's language for dictation when it isn't the iPhone's own, so the mic listens in the
+    /// language the keyboard is on; nil on the iPhone's language, where dictation starts as it always has.
+    var dictationLanguage: String? {
+        DictationLocales.isPhoneLanguage(language.id) ? nil : language.id
+    }
+
+    private static func languageNotice(_ fallback: InKeyboardDictation.LanguageFallback,
+                                       for language: KeyboardLanguage) -> String {
+        let name = DictationLanguage.plainName(language.name)
+        switch fallback {
+        case .needsDownload:
+            return "\(name) dictation needs a model download: open Hushkeys > Languages. Listening in your iPhone's language for now."
+        case .noModel:
+            return "Apple has no \(name) dictation for this iPhone. Listening in your iPhone's language. See Hushkeys > Languages."
+        }
+    }
+
+    /// The language key was used: dictation follows the keyboard. A take that's listening ends, keeping its
+    /// words, and a new one starts in the new language.
+    func dictationLanguageChanged() {
+        guard listeningLocally, mic == .listening else { return }
+        if startingLocally {
+            // Still opening the mic in the old language: call that off and open it in the new one.
+            takeID += 1
+            let take = takeID
+            memoryWatch?.cancel()
+            listeningLocally = false
+            startingLocally = false
+            MicTrace.end("language changed while starting")
+            mic = .idle
+            level = 0
+            Task {
+                await local.cancel()
+                // A tap, a sent message or the keyboard closing meanwhile decides instead.
+                guard take == takeID, mic == .idle else { return }
+                startLocal(automatic: true)
+            }
+        } else {
+            stopLocal { [weak self] in self?.startLocal(automatic: true) }
         }
     }
 

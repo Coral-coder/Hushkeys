@@ -47,3 +47,13 @@ Rebuild:
 
     python3 -I Design/languages/build_dicts.py pinyin pinyin_simp.dict.yaml STCharacters.txt STPhrases.txt Keyboard/Resources
     python3 -I Design/languages/build_dicts.py kana <mozc dictionary_oss dir> Keyboard/Resources
+
+## Dictation
+
+Dictation follows the keyboard's language, not the iPhone's (`Shared/DictationLanguage.swift`,
+`Shared/DictationLocales.swift`). On the iPhone's own language it starts as it always has. On another
+language the mic asks iOS for Apple's speech model in that language; when it isn't on the iPhone, the
+iPhone's own language listens in its place and a notice above the keys says so. The app's Languages screen
+shows, for each language on the keyboard, whether its dictation is on the iPhone and downloads Apple's model
+where there is one (`App/DictationModels.swift`). Switching language during a take ends it, keeps its words
+and starts a new take in the new language.

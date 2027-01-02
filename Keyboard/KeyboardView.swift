@@ -96,7 +96,8 @@ struct KeyboardView: View {
                 .disabled(model.isNumeric)
 
             Group {
-                if model.mic == .listening || model.mic == .transcribing {
+                if (model.mic == .listening || model.mic == .transcribing)
+                    && !(model.micNoticeWhileListening && model.micNotice != nil) {
                     listeningBanner
                 } else if let notice = model.micNotice {
                     Text(notice)

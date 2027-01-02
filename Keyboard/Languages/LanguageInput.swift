@@ -98,7 +98,8 @@ extension KeyboardModel {
 
     func setLanguage(_ new: KeyboardLanguage) {
         finishComposition()
-        if new != language {
+        let switched = new != language
+        if switched {
             language = new
             corrector.use(new)
             // Autocorrect follows the language's spell checker.
@@ -108,6 +109,8 @@ extension KeyboardModel {
             if layer != .letters && layer != .numberPad { layer = .letters }
         }
         Prefs.currentLanguage = new.id
+        // Dictation follows the keyboard's language: a take in progress carries on in the new one.
+        if switched { dictationLanguageChanged() }
         // The space bar says which language this is for a moment.
         spaceFlash = new.nativeName
         spaceFlashTask?.cancel()
