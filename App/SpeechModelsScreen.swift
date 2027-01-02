@@ -31,7 +31,7 @@ struct SpeechModelsScreen: View {
                 }
                 ForEach(store.installed) { model in
                     EngineRow(title: model.displayName,
-                              detail: "Whisper from \(model.repo) · \(SpeechModelFormat.bytes(model.bytes))",
+                              detail: "\(model.kind.name) from \(model.repo) · \(SpeechModelFormat.bytes(model.bytes))",
                               selected: store.engine == .downloaded && store.selectedModelID == model.id) {
                         store.use(model)
                     }
@@ -197,13 +197,19 @@ enum SpeechModelFormat {
 
 // MARK: Hugging Face browser
 
-/// Searches the public Hugging Face Hub for WhisperKit models, the only downloaded format Hushkeys runs.
+/// Every public speech model on Hugging Face that Hushkeys can load on this iPhone, most downloaded first,
+/// ten at a time, with search. A repo is listed only after its files were read and something in it runs here.
 struct HubBrowserScreen: View {
     @State private var query = ""
-    @State private var results: [HuggingFaceHub.RepoSummary] = []
+    @State private var catalog = HubCatalog(text: "")
+    @State private var pageIndex = 0
+    @State private var listings: [HubListing] = []
+    @State private var more = false
     @State private var loading = false
     @State private var problem: String?
-    @State private var searchedOnce = false
+    @State private var loadedOnce = false
+    /// Marks the newest request, so an older one that finishes late doesn't overwrite it.
+    @State private var request = UUID()
 
     var body: some View {
         List {
@@ -211,50 +217,97 @@ struct HubBrowserScreen: View {
                 Section { Text(problem).foregroundStyle(.red) }
             }
             Section {
-                if loading && results.isEmpty {
-                    HStack { Spacer(); ProgressView(); Spacer() }
-                } else if searchedOnce && results.isEmpty && problem == nil {
-                    Text("No WhisperKit models match.").foregroundStyle(.secondary)
+                if loading {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                        Text("Checking which models run on this iPhone…").foregroundStyle(.secondary)
+                    }
+                } else if loadedOnce && listings.isEmpty && problem == nil {
+                    Text(more ? "Nothing that runs on this iPhone so far. Tap Next 10 to keep looking."
+                              : "No speech models that run on this iPhone match.")
+                        .foregroundStyle(.secondary)
                 }
-                ForEach(results) { repo in
-                    NavigationLink {
-                        HubRepoScreen(repo: repo)
-                    } label: {
-                        RepoRow(repo: repo)
+                if !loading {
+                    ForEach(listings) { listing in
+                        NavigationLink {
+                            HubRepoScreen(listing: listing)
+                        } label: {
+                            RepoRow(listing: listing)
+                        }
                     }
                 }
+            } header: {
+                if !listings.isEmpty && !loading {
+                    Text("\(pageIndex * HubCatalog.pageSize + 1) to \(pageIndex * HubCatalog.pageSize + listings.count)")
+                }
             } footer: {
-                Text("Only repos tagged for WhisperKit are listed, most downloaded first. Gated repos, which need "
-                     + "a Hugging Face account, are left out.")
+                Text("Speech models on Hugging Face that Hushkeys can load: Whisper and Parakeet in Core ML format, "
+                     + "most downloaded first. Repos with nothing that runs on this iPhone are left out, and so "
+                     + "are gated repos, which need a Hugging Face account.")
+            }
+            Section {
+                HStack {
+                    Button("Previous 10") { Task { await show(page: pageIndex - 1) } }
+                        .buttonStyle(.borderless)
+                        .disabled(loading || pageIndex == 0)
+                    Spacer()
+                    Button("Next 10") { Task { await show(page: pageIndex + 1) } }
+                        .buttonStyle(.borderless)
+                        .disabled(loading || !more)
+                }
             }
         }
         .navigationTitle("Hugging Face")
-        .searchable(text: $query, prompt: "Search WhisperKit models")
+        .searchable(text: $query, prompt: "Search speech models")
         .onSubmit(of: .search) { Task { await search() } }
+        .onChange(of: query) { _, text in
+            // Clearing the search box goes back to the full list.
+            if text.isEmpty && loadedOnce { Task { await search() } }
+        }
         .refreshable { await search() }
         .task {
-            if !searchedOnce { await search() }
+            if !loadedOnce { await search() }
         }
     }
 
+    /// Starts the list over for the text in the search box.
     private func search() async {
+        catalog = HubCatalog(text: query)
+        await show(page: 0)
+    }
+
+    private func show(page: Int) async {
+        guard page >= 0 else { return }
+        let mine = UUID()
+        request = mine
+        let current = catalog
         loading = true
         problem = nil
-        defer { loading = false; searchedOnce = true }
         do {
-            results = try await HuggingFaceHub.search(query)
+            let result = try await current.page(page)
+            guard request == mine else { return }
+            listings = result.listings
+            more = result.more
+            pageIndex = page
         } catch {
-            problem = "Couldn't search Hugging Face: \(error.localizedDescription)"
+            guard request == mine else { return }
+            problem = "Couldn't read Hugging Face: \(error.localizedDescription)"
         }
+        loading = false
+        loadedOnce = true
     }
 }
 
 private struct RepoRow: View {
-    let repo: HuggingFaceHub.RepoSummary
+    let listing: HubListing
 
     var body: some View {
+        let repo = listing.repo
         VStack(alignment: .leading, spacing: 4) {
             Text(repo.id).lineLimit(2)
+            Text("\(listing.kinds) · \(listing.rows.count) \(listing.rows.count == 1 ? "model" : "models") for this iPhone")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             HStack(spacing: 12) {
                 Label {
                     Text(repo.downloads, format: .number.notation(.compactName))
@@ -280,22 +333,14 @@ private struct RepoRow: View {
     }
 }
 
-/// The models inside one repo that can run on this iPhone, with their sizes and a Download button.
+/// The models inside one repo that can run on this iPhone, with their sizes and a Download button. The list
+/// was worked out before the repo was shown, so it's never empty.
 struct HubRepoScreen: View {
-    let repo: HuggingFaceHub.RepoSummary
+    let listing: HubListing
 
     @ObservedObject private var store = SpeechModelStore.shared
-    @State private var rows: [VariantRow] = []
-    @State private var hidden = 0
-    @State private var loading = true
-    @State private var problem: String?
 
-    struct VariantRow: Identifiable {
-        let variant: HubModelVariant
-        /// True when the repo's maker (or WhisperKit's own list) names it for this iPhone.
-        let listedForDevice: Bool
-        var id: String { variant.id }
-    }
+    private var repo: HuggingFaceHub.RepoSummary { listing.repo }
 
     var body: some View {
         List {
@@ -315,45 +360,35 @@ struct HubRepoScreen: View {
                 Section { Text(message).font(.footnote) }
             }
 
-            if let problem {
-                Section { Text(problem).foregroundStyle(.red) }
-            }
-
             Section {
-                if loading {
-                    HStack { Spacer(); ProgressView(); Spacer() }
-                } else if rows.isEmpty && problem == nil {
-                    Text("Nothing in this repo runs on this iPhone with Hushkeys.").foregroundStyle(.secondary)
-                }
-                ForEach(rows) { row in
+                ForEach(listing.rows) { row in
                     variantRow(row)
                 }
             } header: {
                 Text("Models")
             } footer: {
                 VStack(alignment: .leading, spacing: 6) {
-                    if hidden > 0 {
-                        Text("\(hidden) more \(hidden == 1 ? "model is" : "models are") left out because "
-                             + "\(hidden == 1 ? "it's" : "they're") too big for this iPhone.")
+                    if listing.hidden > 0 {
+                        Text("\(listing.hidden) more \(listing.hidden == 1 ? "model is" : "models are") left out because "
+                             + "\(listing.hidden == 1 ? "it's" : "they're") too big for this iPhone.")
                     }
-                    Text("After downloading, Hushkeys loads the model once to make sure it runs here, and fetches "
-                         + "Whisper's tokenizer from Hugging Face if the model doesn't include one. A model that "
-                         + "doesn't load is removed.")
+                    Text("After downloading, Hushkeys loads the model once to make sure it runs here (for Whisper, "
+                         + "it also fetches the tokenizer from Hugging Face if the model doesn't include one). "
+                         + "A model that doesn't load is removed.")
                 }
             }
         }
         .navigationTitle(repo.id.split(separator: "/").last.map(String.init) ?? repo.id)
         .navigationBarTitleDisplayMode(.inline)
-        .task { await load() }
     }
 
     @ViewBuilder
-    private func variantRow(_ row: VariantRow) -> some View {
+    private func variantRow(_ row: HubVariantRow) -> some View {
         let variant = row.variant
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(variant.name).lineLimit(2)
-                Text(SpeechModelFormat.bytes(variant.bytes)
+                Text(variant.kind.name + " · " + SpeechModelFormat.bytes(variant.bytes)
                      + (row.listedForDevice ? " · Listed for this iPhone" : " · Checked after download"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -373,42 +408,6 @@ struct HubRepoScreen: View {
                     .buttonStyle(.borderless)
                     .disabled(store.download != nil)
             }
-        }
-    }
-
-    private func load() async {
-        loading = true
-        problem = nil
-        defer { loading = false }
-        do {
-            let entries = try await HuggingFaceHub.files(in: repo.id)
-            let variants = HubModelVariant.find(in: repo.id, entries: entries)
-            // The repo's own device list, if its top-level config.json is in WhisperKit's format.
-            var config: Data?
-            if entries.contains(where: { $0.type == "file" && $0.path == "config.json" }) {
-                config = await HuggingFaceHub.smallFile(repo: repo.id, path: "config.json")
-            }
-            let fit = WhisperEngine.deviceFit(repoConfig: config)
-            // Without the maker's word, a model is offered only if it's at most a quarter of this iPhone's memory.
-            let limit = Int64(ProcessInfo.processInfo.physicalMemory / 4)
-            var kept: [VariantRow] = []
-            var left = 0
-            for variant in variants {
-                let name = variant.folder.isEmpty ? repo.id : variant.folder
-                if fit.supported.contains(name) {
-                    kept.append(VariantRow(variant: variant, listedForDevice: true))
-                } else if fit.disabled.contains(name) {
-                    left += 1
-                } else if variant.bytes > 0 && variant.bytes <= limit {
-                    kept.append(VariantRow(variant: variant, listedForDevice: false))
-                } else {
-                    left += 1
-                }
-            }
-            rows = kept
-            hidden = left
-        } catch {
-            problem = "Couldn't read this repo: \(error.localizedDescription)"
         }
     }
 }

@@ -98,9 +98,9 @@ final class SpeechModelStore: ObservableObject {
 
     // MARK: Downloading
 
-    /// Downloads a model's files, then loads it once to make sure it runs on this iPhone (fetching Whisper's
-    /// tokenizer from the matching openai/whisper repo if the model doesn't ship one). Only a model that
-    /// passes is listed.
+    /// Downloads a model's files, then loads it once to make sure it runs on this iPhone (for Whisper,
+    /// fetching the tokenizer from the matching openai/whisper repo if the model doesn't ship one). Only a
+    /// model that passes is listed.
     func startDownload(_ variant: HubModelVariant, license: String?) {
         guard download == nil else {
             message = "One download at a time. Wait for \(download?.name ?? "the current one") or cancel it."
@@ -168,14 +168,21 @@ final class SpeechModelStore: ObservableObject {
             try fm.moveItem(at: partial, to: finished)
             download?.stage = .checking
 
-            let engine = WhisperEngine(folder: finished)
-            try await engine.load(prewarm: true, allowTokenizerDownload: true)
-            await engine.unload()
-            try Task.checkCancellation()
-            guard SpeechModelFiles.hasTokenizer(in: finished) else { throw StoreFailure.noTokenizer }
+            switch variant.kind {
+            case .whisper:
+                let engine = WhisperEngine(folder: finished)
+                try await engine.load(prewarm: true, allowTokenizerDownload: true)
+                await engine.unload()
+                try Task.checkCancellation()
+                guard SpeechModelFiles.hasTokenizer(in: finished) else { throw StoreFailure.noTokenizer }
+            case .parakeet:
+                try await LocalParakeet.check(folder: finished, flavor: variant.flavor)
+                try Task.checkCancellation()
+            }
 
             let model = DownloadedSpeechModel(id: id, repo: variant.repo, variant: variant.folder, license: license,
-                                              bytes: SpeechModelFiles.size(of: finished), downloadedAt: Date())
+                                              bytes: SpeechModelFiles.size(of: finished), downloadedAt: Date(),
+                                              kind: variant.kind, flavor: variant.flavor)
             try SpeechModelFiles.writeInfo(model, in: finished)
             message = "\(variant.name) downloaded and runs on this iPhone. Tap it under Dictation in the app to use it."
         } catch {

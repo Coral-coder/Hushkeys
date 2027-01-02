@@ -7,7 +7,8 @@ enum SpeechEngineChoice: String, CaseIterable, Identifiable {
     case parakeet
     /// Apple's SFSpeechRecognizer, on-device only.
     case apple
-    /// A Whisper model in WhisperKit's Core ML format, downloaded from Hugging Face.
+    /// A model downloaded from Hugging Face: Whisper in WhisperKit's Core ML format, or a Parakeet in
+    /// FluidAudio's. Which one is in the model's own info.json (DownloadedSpeechModel.kind).
     case downloaded
 
     var id: String { rawValue }
