@@ -240,6 +240,9 @@ final class KeyboardModel: ObservableObject {
     }
     /// A short line shown in place of suggestions when the mic couldn't start.
     @Published var micNotice: String?
+    /// True when `micNotice` should show during a take as well (dictation is listening in another language
+    /// than the keyboard's).
+    @Published var micNoticeWhileListening = false
     var noticeClear: Task<Void, Never>?
     var listeningLocally = false
     /// True from the tap until the mic is open or has failed, so a second tap can't start a second one.

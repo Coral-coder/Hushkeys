@@ -8,7 +8,11 @@ import Speech
 /// Recognition runs in iOS's speech service, not in the keyboard's small memory budget.
 @MainActor
 final class KeyboardRecognizer {
-    enum Failure: Error { case notAuthorized, unavailable, notOnDevice }
+    enum Failure: Error {
+        case notAuthorized, unavailable, notOnDevice
+        /// Apple's recognizer doesn't cover the keyboard's language.
+        case noLanguage
+    }
 
     /// Everything said so far in this take.
     var onText: ((String) -> Void)?
@@ -28,9 +32,16 @@ final class KeyboardRecognizer {
 
     /// Every Speech call goes through `guarded`, so if iOS refuses one inside the keyboard it becomes an
     /// error the keyboard can show, not a crash.
-    func start() throws {
+    ///
+    /// `language`: the keyboard's language when it isn't the iPhone's own, so the recognizer listens in that
+    /// one; nil listens in the iPhone's language.
+    func start(language: String? = nil) throws {
         // The keyboard can't show the permission prompt; the app asks for it.
         guard Self.authorized else { throw Failure.notAuthorized }
+        if let language {
+            try start(inLanguage: language)
+            return
+        }
         let recognizer = try guarded("creating the speech recognizer") {
             SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
         }
@@ -40,6 +51,25 @@ final class KeyboardRecognizer {
         // Nothing leaves the phone: no server recognition.
         let onDevice = try guarded("checking on-device speech") { recognizer.supportsOnDeviceRecognition }
         guard onDevice else { throw Failure.notOnDevice }
+        try guarded("starting the speech recognizer") { try begin(with: recognizer) }
+    }
+
+    /// Listens in the keyboard's language: the first of its locales Apple's recognizer has on this iPhone.
+    /// `noLanguage` when the recognizer doesn't cover the language at all, `notOnDevice` when it does but
+    /// can't run here without a server (its files aren't on this iPhone).
+    private func start(inLanguage language: String) throws {
+        let recognizers: [SFSpeechRecognizer] = try guarded("creating the speech recognizer") {
+            DictationLocales.candidates(for: language).compactMap { SFSpeechRecognizer(locale: $0) }
+                .filter { DictationLanguage.matches($0.locale.identifier, keyboardID: language) }
+        }
+        guard !recognizers.isEmpty else { throw Failure.noLanguage }
+        // Nothing leaves the phone: no server recognition.
+        let onDevice: SFSpeechRecognizer? = try guarded("checking on-device speech") {
+            recognizers.first { $0.supportsOnDeviceRecognition }
+        }
+        guard let recognizer = onDevice else { throw Failure.notOnDevice }
+        let available = try guarded("checking the speech recognizer") { recognizer.isAvailable }
+        guard available else { throw Failure.unavailable }
         try guarded("starting the speech recognizer") { try begin(with: recognizer) }
     }
 

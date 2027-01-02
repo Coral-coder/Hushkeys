@@ -56,9 +56,9 @@ actor WhisperEngine {
         try await load()
         guard let kit else { throw Failure.notLoaded }
         guard !samples.isEmpty else { return "" }
-        // English-only models ignore the language; multilingual ones write in the phone's language.
+        // English-only models ignore the language; multilingual ones write in the keyboard's language.
         let options = DecodingOptions(task: .transcribe,
-                                      language: Locale.current.language.languageCode?.identifier,
+                                      language: DictationLanguage.whisperCode(of: Prefs.currentLanguage),
                                       temperatureFallbackCount: 3,
                                       usePrefillPrompt: true,
                                       skipSpecialTokens: true,

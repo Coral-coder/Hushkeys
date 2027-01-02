@@ -10,7 +10,13 @@ import Speech
 /// two disagree on a stretch of words, the version that reads more like you wins (VoiceBlend).
 @MainActor
 final class BlendedRecognizer {
-    enum Failure: Error { case notInstalled, noAudioFormat }
+    enum Failure: Error {
+        /// Apple has the newer model for the language, but its files aren't on this iPhone.
+        case notInstalled
+        case noAudioFormat
+        /// Apple's newer model doesn't cover the keyboard's language.
+        case noModel
+    }
 
     /// Everything said so far in this take.
     var onText: ((String) -> Void)?
@@ -37,10 +43,18 @@ final class BlendedRecognizer {
     var onFirstWords: (() -> Void)?
 
     /// `single`: the newer model alone, for when the keyboard is short of memory.
-    func start(single: Bool = false) async throws {
+    /// `language`: the keyboard's language when it isn't the iPhone's own, so the models listen in that one;
+    /// nil listens in the iPhone's language.
+    func start(single: Bool = false, language: String? = nil) async throws {
         generation += 1
         let take = generation
-        let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
+        let locale: Locale
+        if let language {
+            guard let found = await DictationLocales.newer(for: language) else { throw Failure.noModel }
+            locale = found
+        } else {
+            locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
+        }
         let installed = await SpeechTranscriber.installedLocales
         guard installed.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) else {
             throw Failure.notInstalled
