@@ -141,14 +141,15 @@ final class KeyGridView: UIView {
         var shade: CGRect = .zero
         let view: KeyView
         /// The key's Liquid Glass, drawn in `glassContainer` behind the key's label.
-        let glass: UIVisualEffectView
+        var glass: UIVisualEffectView
         /// Goo keys: this key's corner radius, or nil for the theme's.
         var corner: CGFloat?
     }
 
     private var keys: [Placed] = []
-    /// Renders all the keys' glass together, the way iOS 26 groups glass controls.
-    private let glassContainer = UIVisualEffectView(effect: UIGlassContainerEffect())
+    /// Renders all the keys' glass together, the way iOS 26 groups glass controls. Replaced by a new one
+    /// whenever the grid is laid out at another size (rebuildGlass).
+    private var glassContainer = UIVisualEffectView(effect: UIGlassContainerEffect())
     /// The touch-area shadows, under the glass.
     private let shadowLayer = CALayer()
     private var shadows: [CALayer] = []
@@ -252,8 +253,9 @@ final class KeyGridView: UIView {
     private var glassCorners: [Double] = []
     /// The glass container's merge distance as last set: 0 (keys never melt together) unless goo melting is on.
     private var glassSpacing: CGFloat = 0
-    /// The bounds size `glassContainer` was last configured for, so widening from the initial 320 pt
-    /// keyboard width (or unfolding / rotating) rebuilds the combined glass surface across the full width.
+    /// The bounds size the glass was last built for. When the grid is laid out at another size (the open
+    /// iPhone Duo lays the keyboard out at the cover screen's width first and at its own a moment later;
+    /// turning the phone; a taller or shorter keyboard), the glass is built again from nothing at that size.
     private var glassContainerSize: CGSize = .zero
 
     override init(frame: CGRect) {
@@ -292,6 +294,48 @@ final class KeyGridView: UIView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Builds the glass again from nothing at the grid's size now: a new container and a new glass view for
+    /// every key, where the old ones were.
+    ///
+    /// Why (Jan 2, from her reports and the layout, not seen in a debugger): on the open iPhone Duo the
+    /// keyboard is laid out at the cover screen's 461 points and, about 20 ms later, at its own 655, so the
+    /// glass was made at 461 and then stretched. A band 461 points wide in the middle of 655 runs from 97 to
+    /// 558. The keys she named as losing their glass, 0, P, L and backspace, are exactly the ones whose glass
+    /// starts at or past 558, and she sees it on the left edge too; their letters, which aren't glass, stay.
+    /// So glass stretched from one size to another keeps drawing only where the old size reached. Re-setting
+    /// the container's effect and re-attaching the keys past the old edge (build 87) didn't bring them back,
+    /// so nothing of the old glass is kept: the container and every key's glass start out at the final size.
+    private func rebuildGlass(spacing: CGFloat) {
+        let old = glassContainer
+        let effect = UIGlassContainerEffect()
+        effect.spacing = spacing
+        let fresh = UIVisualEffectView(effect: effect)
+        fresh.isUserInteractionEnabled = false
+        fresh.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        fresh.clipsToBounds = false
+        fresh.contentView.clipsToBounds = false
+        fresh.frame = bounds
+        fresh.isHidden = old.isHidden
+        // Where the old one was: over the touch-area shadows, under the writing pad and the keys' labels.
+        insertSubview(fresh, aboveSubview: old)
+        for i in keys.indices {
+            let was = keys[i].glass
+            let glass = UIVisualEffectView()
+            glass.isUserInteractionEnabled = false
+            glass.frame = was.frame
+            glass.isHidden = was.isHidden
+            fresh.contentView.addSubview(glass)
+            keys[i].glass = glass
+        }
+        old.removeFromSuperview()
+        glassContainer = fresh
+        glassSpacing = spacing
+        // Every key's glass is new: its tint and corners are set again below.
+        glassTints = Array(repeating: nil, count: keys.count)
+        glassCorners = Array(repeating: -1, count: keys.count)
+        glassRadius = -1
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -904,8 +948,8 @@ final class KeyGridView: UIView {
         let previousSize = glassContainerSize
         let sizeChanged = abs(bounds.width - previousSize.width) > 0.5
             || abs(bounds.height - previousSize.height) > 0.5
-        let sizeExpanded = previousSize.width > 1
-            && (bounds.width > previousSize.width + 1 || bounds.height > previousSize.height + 1)
+        // Glass built for another size: none of it is kept (see rebuildGlass).
+        if sizeChanged, previousSize.width > 1, previousSize.height > 1 { rebuildGlass(spacing: spacing) }
         if spacing != glassSpacing || sizeChanged {
             glassSpacing = spacing
             glassContainerSize = bounds.size
@@ -925,16 +969,6 @@ final class KeyGridView: UIView {
             glassCorners.removeLast(glassCorners.count - keys.count)
         }
         for (i, key) in keys.enumerated() {
-            // If the container widened (e.g., initial 320 pt -> full width, or folded -> unfolded),
-            // re-attach keys that previously sat past the old right edge so UIKit creates their glass surface.
-            let needsReattach = sizeExpanded && (key.glass.frame.maxX > previousSize.width - 1
-                                                 || key.glass.frame.maxY > previousSize.height - 1)
-            if needsReattach {
-                key.glass.removeFromSuperview()
-                glassContainer.contentView.addSubview(key.glass)
-                glassTints[i] = nil
-                glassCorners[i] = -1
-            }
             let tint = glassTint(for: key.spec.kind)
             if key.glass.effect == nil || !Self.same(glassTints[i], tint) {
                 let effect = UIGlassEffect(style: .regular)
